@@ -10,7 +10,8 @@
  *   … submit server|client --after <id> [--world-job <id>] … — следующий шаг цепочки: идёт, только если <id> прошёл;
  *     --world-job — мир, сохранённый тем заданием (--save-world)
  *   npm run stand-queue -- wait <id> [--timeout 600] [--until <re>]  |  list  |  log <id> [--grep re] [--tail N]
- *   npm run stand-queue -- cancel <id>
+ *   npm run stand-queue -- cancel <id>  |  runtime  |  update-runtime [--no-wait]
+ *   update-runtime — одна безопасная команда обновления свободного runtime очереди (dev #429).
  *
  * Флаги прогона — как у pack-stand.mjs (server) и client-stand.mjs run (client). Код стенда на хосте — main
  * (клон ~/tfc-stand/print-worker/repo); проверить правку самого стенда — прямой прогон npm run client-stand.
@@ -189,6 +190,11 @@ export async function waitJob(id, { timeout = 600, since = 0, until = null } = {
 }
 
 export const listJobs = () => hostAsync(['list']);
+/** Статус checkout очереди на хосте */
+export const runtimeStatusRemote = () => hostAsync(['runtime']);
+/** Одна безопасная команда обновления свободного runtime (dev #429); wait — дождаться нового worker.head */
+export const updateRuntimeRemote = ({ wait = true } = {}) =>
+  hostAsync(['update-runtime', ...(wait ? [] : ['--no-wait'])], { timeoutSec: wait ? 600 : 180 });
 export const jobLog = (id, { grep = null, tail = 80, source = 'wrapper', step = null } = {}) =>
   declarationId(id)
     ? logDeclaration(id, { grep, tail, source, step })
@@ -275,6 +281,38 @@ export function listText(r) {
   return rows.join('\n');
 }
 
+/** Статус checkout очереди — строкой */
+export function runtimeText(r) {
+  if (!r) return 'Runtime очереди: версия неизвестна; проверьте связь с test1a.';
+  const short = (v) => String(v ?? '?').slice(0, 8);
+  const rows = [
+    `Runtime очереди: ${r.ok ? 'актуален' : 'ТРЕБУЕТ ОБНОВЛЕНИЯ'} — HEAD ${short(r.head)}, origin/main ${short(r.upstream)}, ветка ${r.branch || '—'}, впереди ${r.ahead ?? '?'}, позади ${r.behind ?? '?'}, изменения ${r.dirty ? 'есть' : 'нет'}`,
+  ];
+  if (r.worker) rows.push(`Исполнитель ${r.worker.pid} загрузил ${short(r.worker.head)}.`);
+  else rows.push('Исполнитель не запущен.');
+  if (r.indexLock) rows.push(`В checkout лежит index.lock (${r.indexLock.file ?? '?'}).`);
+  if (!r.ok)
+    rows.push(
+      'Обновить одной командой: stand_runtime update=true (MCP) или npm run stand-queue -- update-runtime; --recover — только для старого index.lock.',
+    );
+  return rows.join('\n');
+}
+
+/** Итог обновления runtime — строкой */
+export function updateText(r) {
+  const short = (v) => String(v ?? '?').slice(0, 8);
+  if (r.action === 'current') return `Runtime уже актуален: ${short(r.to)} (origin/main ${short(r.upstream)}).`;
+  const rows = [
+    `Runtime обновлён: ${short(r.from)} → ${short(r.to)} (${
+      r.action === 'archived' ? `прежний HEAD сохранён в ветке ${r.archive}` : 'fast-forward'
+    })${r.npmCi ? ', зависимости переустановлены (npm ci)' : ''}.`,
+  ];
+  if (r.stopWorkerPid) rows.push(`Свободный исполнитель ${r.stopWorkerPid} остановлен; блокировка очереди была взята.`);
+  if (r.worker) rows.push(`Новый исполнитель ${r.worker.pid} поднялся на ${short(r.worker.head)}.`);
+  else rows.push('Исполнитель ещё не поднялся — cron запустит его в течение минуты; проверьте stand_jobs.');
+  return rows.join('\n');
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const [cmd, ...argv] = process.argv.slice(2);
   const one = (f) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : undefined);
@@ -299,6 +337,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
         }),
       );
     if (cmd === 'list') return listText(await listJobs());
+    if (cmd === 'runtime') return runtimeText(await runtimeStatusRemote());
+    if (cmd === 'update-runtime') return updateText(await updateRuntimeRemote({ wait: !argv.includes('--no-wait') }));
     if (cmd === 'log') {
       const r = await jobLog(argv[0], {
         grep: one('--grep') ?? null,
@@ -308,7 +348,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
       return [`строк: ${r.total}`, ...r.lines].join('\n');
     }
     if (cmd === 'cancel') return JSON.stringify(await cancelJob(argv[0]));
-    throw new Error('команда: submit server|client … | wait <id> | list | log <id> | cancel <id>');
+    throw new Error(
+      'команда: submit server|client … | wait <id> | list | log <id> | cancel <id> | runtime | update-runtime [--no-wait]',
+    );
   };
   run().then(
     (t) => console.log(t),

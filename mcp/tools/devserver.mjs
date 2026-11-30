@@ -18,7 +18,19 @@ import { PACK_CACHE } from '../../pack-cache.mjs';
 import { clientStand, worldKeyword } from '../../client-stand-remote.mjs';
 import { addonStandResult, addonStandRun, addonStandRetry, verdictToTask } from '../../addon-stand.mjs';
 import { runStand } from '../../pack-stand.mjs';
-import { cancelJob, jobLog, listJobs, listText, submit, viewText, waitJob } from '../../stand-queue-remote.mjs';
+import {
+  cancelJob,
+  jobLog,
+  listJobs,
+  listText,
+  runtimeText,
+  runtimeStatusRemote,
+  submit,
+  updateRuntimeRemote,
+  updateText,
+  viewText,
+  waitJob,
+} from '../../stand-queue-remote.mjs';
 import { submitDeclaration, retryDeclaration, listDeclarations, declarationsText } from '../../stand-declaration.mjs';
 import { NICK, str, num } from '../fmt.mjs';
 import { TOOLS_DIR } from '../resources.mjs';
@@ -384,6 +396,12 @@ function waitAnswer(r, images = 2) {
   const all = [...r.pngs, ...r.gameShots];
   const shown = max ? all.slice(-max) : [];
   return { text: viewText(r), images: shown.map((f) => fs.readFileSync(f)) };
+}
+
+/** stand_runtime: статус checkout очереди или одна безопасная команда его обновления (dev #429) */
+async function standRuntime(a) {
+  if (!a.update) return runtimeText(await runtimeStatusRemote());
+  return updateText(await updateRuntimeRemote({ wait: a.wait !== false }));
 }
 
 async function standSubmit(a) {
@@ -790,5 +808,24 @@ export const TOOLS = [
       if (a.standalone) return declarationsText(await listDeclarations());
       return listText(await listJobs());
     },
+  },
+  {
+    name: 'stand_runtime',
+    description:
+      'Queue runtime on test1a (the worker clone ~/tfc-stand/print-worker/repo): status, or update=true — one safe update command. It refuses when a job or print check is active or the checkout has local changes/index.lock; stops the idle worker, holds the queue flock so cron cannot restart mid-update, fetches origin/main, fast-forwards, or preserves a diverged HEAD in branch archive/stand-before-update-* and moves main to origin/main; runs npm ci when package-lock.json changed; verifies the checkout and waits for the new worker.head. Use when stand_submit/addon_stand refuses because the runtime is stale; never repair the checkout by hand.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        update: {
+          type: 'boolean',
+          description: 'perform the safe update (default false — status only)',
+        },
+        wait: {
+          type: 'boolean',
+          description: 'after the update wait for the new worker head (default true); false returns at once',
+        },
+      },
+    },
+    handler: standRuntime,
   },
 ];

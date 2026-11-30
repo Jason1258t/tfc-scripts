@@ -26,6 +26,7 @@
  * прошлого шага без поездки через Mac.
  *   node scripts/stand-queue.mjs wait <id> [--since N] [--timeout 600] [--until <regex>]
  *   node scripts/stand-queue.mjs list | log <id> [--grep re] [--tail 80] | cancel <id>
+ *   node scripts/stand-queue.mjs update-runtime [--no-wait] — безопасно обновить свободный runtime (dev #429).
  *
  * Только встроенные модули Node: сами стенды (pack-stand.mjs, client-stand.mjs) — отдельными процессами.
  */
@@ -38,7 +39,7 @@ import { fileURLToPath } from 'node:url';
 
 import { installCode, freezeCode, describeInputs, verifyCode } from './stand-code.mjs';
 import { selectSnapshot, verifySnapshot } from './stand-snapshot.mjs';
-import { runtimeStatus, requireCurrentRuntime } from './stand-runtime.mjs';
+import { runtimeStatus, requireCurrentRuntime, updateRuntime } from './stand-runtime.mjs';
 import { legacyPassport, digest } from '@tfc/minecraft-stand/passport';
 import { createResult } from '@tfc/minecraft-stand/contract';
 
@@ -785,6 +786,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const run = {
     serve: () => serve({ noPrint: argv.includes('--no-print'), noPull: argv.includes('--no-pull') }),
     runtime: async () => out(queueRuntime(true)),
+    'update-runtime': async () =>
+      out(updateRuntime(path.dirname(HERE), QUEUE, { waitSec: argv.includes('--no-wait') ? 0 : 180 })),
     add: async () => out(await add(JSON.parse(fs.readFileSync(0, 'utf8')))),
     wait: async () =>
       out(
@@ -813,7 +816,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     cancel: async () => out(cancel(argv[0])),
   }[cmd];
   if (!run) {
-    console.error('команда: serve | add | wait <id> | list | log <id> | cancel <id> (см. начало файла)');
+    console.error(
+      'команда: serve | add | wait <id> | list | log <id> | cancel <id> | runtime | update-runtime (см. начало файла)',
+    );
     process.exit(2);
   }
   run().then(

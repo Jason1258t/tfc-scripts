@@ -43,9 +43,21 @@ const CLASSES = [
   },
   { name: 'стартовый индекс', budget: 6 * KB, files: ['docs/STATE.md'] },
   { name: 'скилл', budget: 12 * KB, dir: '.claude/skills', deep: true, ends: '/SKILL.md' },
-  { name: 'справочник', budget: 40 * KB, dir: 'docs', ends: '.md', skip: ['docs/STATE.md'] },
+  {
+    name: 'справочник',
+    budget: 40 * KB,
+    dir: 'docs',
+    ends: '.md',
+    skip: [
+      'docs/STATE.md',
+      // Инструкции для людей (игроков, хоста): агент их не грузит в контекст, бюджет токенов к ним не относится
+      'docs/tfc-app.md',
+      'docs/pack-server.md',
+    ],
+  },
   { name: 'состояние темы', budget: 30 * KB, dir: 'docs/state', ends: '.md' },
-  // Планы прошлых задач: читаются по ссылке из справочников, но это не инструкции — только размер, без бюджета
+  // Инструкции для людей и планы прошлых задач: только размер, без бюджета
+  { name: 'для людей', budget: Infinity, files: ['docs/tfc-app.md', 'docs/pack-server.md'] },
   { name: 'план', budget: Infinity, dir: 'docs/plans', ends: '.md' },
 ];
 

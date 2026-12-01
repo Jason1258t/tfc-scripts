@@ -15,6 +15,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CI = process.argv.includes('--ci');
+const UPDATE = process.argv.includes('--update-baseline');
+/** Файл сверх бюджета, но уже разбитый по смыслу: порог для CI — его зафиксированный размер (храповик: только не расти) */
+const BASELINE_FILE = path.join(ROOT, 'docs', 'agent-docs.baseline.json');
+const baseline = fs.existsSync(BASELINE_FILE) ? JSON.parse(fs.readFileSync(BASELINE_FILE, 'utf8')) : {};
 const KB = 1024;
 const TOKEN = 3.5; // байт на токен, как в плане #28: ориентир, не замер
 
@@ -115,8 +119,13 @@ for (const c of CLASSES) {
     }
     const tok = Math.round(bytes / TOKEN);
     const pct = Math.round((bytes * 100) / c.budget);
-    rows.push({ cls: c.name, rel, bytes, tok, pct, over: bytes > c.budget });
-    if (bytes > c.budget) over.push(`${rel}: ${fmt(bytes)} > ${fmt(c.budget)} (${pct} %) — класс «${c.name}»`);
+    const allowed = Number.isFinite(c.budget) ? Math.max(c.budget, baseline[rel] ?? 0) : Infinity;
+    rows.push({ cls: c.name, rel, bytes, tok, pct, over: bytes > allowed, allowed });
+    if (bytes > allowed)
+      over.push(
+        `${rel}: ${fmt(bytes)} > ${fmt(allowed)} (${pct} % бюджета) — класс «${c.name}»${baseline[rel] ? ' (порог из docs/agent-docs.baseline.json)' : ''}`,
+      );
+    if (Number.isFinite(c.budget) && bytes > c.budget) rows.at(-1).note = 'над бюджетом';
 
     const text = fs.readFileSync(f, 'utf8');
     if (!CI) {
@@ -136,11 +145,27 @@ for (const c of CLASSES) {
   }
 }
 
+if (UPDATE) {
+  const next = {};
+  for (const r of rows) {
+    const c = CLASSES.find((x) => x.name === r.cls);
+    if (Number.isFinite(c.budget) && r.bytes > c.budget) next[r.rel] = r.bytes;
+  }
+  fs.writeFileSync(BASELINE_FILE, `${JSON.stringify(next, null, 2)}\n`);
+  console.log(
+    `Базовый уровень записан: ${BASELINE_FILE} (${Object.keys(next).length} файлов сверх бюджета — им разрешено не расти).`,
+  );
+}
+
 rows.sort((a, b) => b.bytes - a.bytes);
 const totB = rows.reduce((s, r) => s + r.bytes, 0);
 const totT = rows.reduce((s, r) => s + r.tok, 0);
 
 console.log(`Агентские файлы: ${rows.length}, ${fmt(totB)} ≈ ${fmtTok(totT).replace('~', '')} (байты / ${TOKEN})`);
+if (rows.some((r) => r.note && !r.over))
+  console.log(
+    '~ — над бюджетом, но в пределах зафиксированного уровня (храповик): расти нельзя, уменьшать — можно и нужно',
+  );
 console.log('');
 const w = Math.max(...rows.map((r) => r.rel.length));
 for (const c of CLASSES) {
@@ -151,7 +176,7 @@ for (const c of CLASSES) {
   console.log(`${c.name} (${head}) — ${fmt(sum)}:`);
   for (const r of rs)
     console.log(
-      `  ${r.over ? '✗' : ' '} ${r.rel.padEnd(w)}  ${fmt(r.bytes).padStart(9)}  ${fmtTok(r.tok).padStart(16)}  ${Number.isFinite(c.budget) ? `${String(r.pct).padStart(3)} %` : ''}`,
+      `  ${r.over ? '✗' : r.note ? '~' : ' '} ${r.rel.padEnd(w)}  ${fmt(r.bytes).padStart(9)}  ${fmtTok(r.tok).padStart(16)}  ${Number.isFinite(c.budget) ? `${String(r.pct).padStart(3)} %` : ''}`,
     );
   console.log('');
 }
@@ -176,4 +201,4 @@ if (!CI) {
 }
 if (!over.length && (CI || !journal.length)) console.log('Агентские файлы в порядке.');
 
-process.exit(over.length || (!CI && journal.length) ? 1 : 0);
+process.exit(over.length || (!CI && journal.length) ? 1 : 0); // CI: только порог; локально — ещё журнал в state/

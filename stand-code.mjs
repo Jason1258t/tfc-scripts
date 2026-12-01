@@ -89,7 +89,6 @@ export function installCode(source, dest, repo) {
     cli: 'cli',
     scripts: 'scripts',
     'pack-server': 'server/pack-server',
-    'file-server': 'server/file-server',
   }))
     fs.symlinkSync(path.join(dest, folder), path.join(modules, '@tfc', name));
   return { head: manifest.head, sha256: hash(path.join(dest, 'stand-code.json')), source: 'worktree' };

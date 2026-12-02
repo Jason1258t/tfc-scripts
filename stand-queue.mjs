@@ -35,10 +35,11 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installCode, freezeCode, describeInputs, verifyCode } from './stand-code.mjs';
 import { selectSnapshot, verifySnapshot } from './stand-snapshot.mjs';
+import { requestTarget } from '@tfc/minecraft-stand/transport';
 import { runtimeStatus, requireCurrentRuntime, updateRuntime } from './stand-runtime.mjs';
 import { legacyPassport, digest } from '@tfc/minecraft-stand/passport';
 import { createResult } from '@tfc/minecraft-stand/contract';
@@ -125,8 +126,24 @@ function events(id, since = 0) {
 }
 
 /** SHA процесса исполнителя отдельно от HEAD checkout: git pull сам по себе код процесса не меняет. */
-const LOADED_RUNTIME = runtimeStatus(path.dirname(HERE));
-function queueRuntime(refresh = false) {
+const LOADED_RUNTIME = process.env.TFC_STAND_PROFILE ? { head: 'standalone' } : runtimeStatus(path.dirname(HERE));
+async function queueRuntime(refresh = false) {
+  if (process.env.TFC_STAND_PROFILE) {
+    try {
+      const { standaloneProfile, checkStandalone } = await import('./stand-execute.mjs');
+      const profile = await standaloneProfile();
+      await checkStandalone(profile);
+      return {
+        ok: true,
+        standalone: true,
+        head: 'standalone',
+        identity: profile.identity,
+        worker: readJson(path.join(QUEUE, 'worker.json')),
+      };
+    } catch (error) {
+      return { ok: false, standalone: true, error: error.message };
+    }
+  }
   const status = runtimeStatus(path.dirname(HERE), { refresh });
   const worker = readJson(path.join(QUEUE, 'worker.json'));
   let alive = false;
@@ -146,7 +163,7 @@ function queueRuntime(refresh = false) {
 // ---------------------------------------------------------------- команды для Mac
 
 async function add(spec) {
-  const runtime = requireCurrentRuntime(queueRuntime(true));
+  const runtime = requireCurrentRuntime(await queueRuntime(true));
   if (!['server', 'client'].includes(spec?.kind)) throw new Error('kind: server | client');
   if (!Array.isArray(spec.args)) throw new Error('args — массив флагов стенда');
   const refs = [
@@ -185,7 +202,32 @@ async function add(spec) {
   const after = spec.after ? String(spec.after) : null;
   if (after && !readJob(after)) throw new Error(`after: нет задания ${after}`);
   let savedRuntime;
-  if (spec.code) {
+  const sourceJob = spec.retryOf ? readJob(String(spec.retryOf)) : after ? readJob(after) : null;
+  const profile = sourceJob?.runtime?.standalone
+    ? sourceJob.runtime.profile
+    : process.env.TFC_STAND_PROFILE
+      ? await (await import('./stand-execute.mjs')).standaloneProfile()
+      : null;
+  if (profile) {
+    let frontend =
+      !spec.code && sourceJob?.runtime?.frontend
+        ? installCode(path.join(jobDir(sourceJob.id), 'runtime'), path.join(jobDir(id), 'runtime'), path.dirname(HERE))
+        : null;
+    if (spec.code) {
+      const code = fs.realpathSync(spec.code);
+      if (!inputs || !code.startsWith(`${fs.realpathSync(inputs)}/`)) throw new Error('Runtime вне входов задания');
+      frontend = installCode(code, path.join(jobDir(id), 'runtime'), path.dirname(HERE));
+    }
+    savedRuntime = {
+      frontend,
+      standalone: true,
+      head: 'standalone',
+      identity: profile.identity,
+      sha256: profile.identity.sha256,
+      source: 'release',
+      profile,
+    };
+  } else if (spec.code) {
     const code = fs.realpathSync(spec.code);
     if (!inputs || !code.startsWith(`${fs.realpathSync(inputs)}/`)) throw new Error('Runtime вне входов задания');
     savedRuntime = installCode(code, path.join(jobDir(id), 'runtime'), path.dirname(HERE));
@@ -307,6 +349,25 @@ function jobLog(id, { grep = null, tail = 80, source = 'wrapper' }) {
   if (!['wrapper', 'client', 'latest'].includes(source)) throw new Error('источник: wrapper | client | latest');
   if (!Number.isFinite(tail)) throw new Error('tail должен быть числом');
   if (grep && grep.length > 300) throw new Error('grep: не больше 300 символов');
+  if (job.kind !== 'client' && source === 'client') throw new Error('client.log доступен только клиентскому заданию');
+  if (job.runtime?.standalone && source !== 'wrapper' && !FINAL.has(job.state)) {
+    const submitted = readJson(path.join(jobDir(id), 'standalone/submitted.json'));
+    if (!submitted?.job?.id) return { source, available: false, lines: [] };
+    const query = new URLSearchParams({
+      step: job.kind,
+      stream: source === 'latest' ? 'latest' : 'stdout',
+      tail: String(tail),
+    });
+    return requestTarget(job.runtime.profile.target, { path: `/jobs/${submitted.job.id}/log?${query}` }).then(
+      (result) => ({
+        ...result,
+        source,
+        available: true,
+        lines: grep ? result.lines.filter((line) => new RegExp(grep, 'i').test(line)) : result.lines,
+      }),
+    );
+  }
+
   const roots = [jobDir(id)];
   let file = path.join(jobDir(id), 'output.log');
   if (source !== 'wrapper') {
@@ -346,7 +407,9 @@ function jobLog(id, { grep = null, tail = 80, source = 'wrapper' }) {
       }
     } else {
       file = FINAL.has(job.state)
-        ? path.join(jobDir(id), 'logs', name)
+        ? job.runtime?.standalone && job.result
+          ? path.join(job.result, name)
+          : path.join(jobDir(id), 'logs', name)
         : job.minecraftRun
           ? path.join(job.minecraftRun, 'logs', name)
           : null;
@@ -404,7 +467,14 @@ function event(id, text) {
 function finishJob(id, patch) {
   const j = { ...readJob(id), ...patch, endedAt: now() };
   // Старые задания остаются читаемыми; их нельзя объявлять воспроизводимыми задним числом.
-  if (j.passport) {
+  if (j.runtime?.standalone && j.result && readJson(path.join(j.result, 'result.json'))?.job) {
+    const actual = readJson(path.join(j.result, 'result.json'));
+    const passport = readJson(path.join(j.result, 'passport.json'));
+    j.tfcPassport = j.passport;
+    j.passport = { schemaVersion: 1, sha256: digest(passport) };
+    writeJson(path.join(jobDir(id), 'passport.json'), passport);
+    writeJson(path.join(jobDir(id), 'result.json'), { ...actual, tfcJob: id });
+  } else if (j.passport) {
     const status = j.state === 'cancelled' ? 'cancelled' : Number.isInteger(j.code) ? 'exited' : 'error';
     const result = createResult({
       runId: id,
@@ -581,6 +651,53 @@ function hardLimit(args) {
   return t + (u >= 0 ? Number(args[u + 1]) || 0 : 0) + 1200;
 }
 
+async function runStandaloneJob(id, job, cache) {
+  if (job.runtime.frontend) verifyCode(path.join(jobDir(id), 'runtime'), job.runtime.frontend, path.dirname(HERE));
+  const prepare = job.runtime.frontend
+    ? (await import(pathToFileURL(path.join(jobDir(id), 'runtime/scripts/stand-execute.mjs')).href)).prepareStandalone
+    : (await import('./stand-execute.mjs')).prepareStandalone;
+  const previous = job.retryOf ? readJson(path.join(jobDir(job.retryOf), 'standalone/prepared.json')) : null;
+  const directory = path.join(jobDir(id), 'standalone');
+  let prepared;
+  if (previous?.frozen) {
+    fs.mkdirSync(directory, { recursive: true });
+    prepared = { ...previous, directory };
+    const file = path.join(directory, 'prepared.json');
+    writeJson(file, prepared);
+    const bridge = job.runtime.frontend
+      ? path.join(jobDir(id), 'runtime/scripts/stand-execute.mjs')
+      : path.join(HERE, 'stand-execute.mjs');
+    prepared.args = [bridge, '--prepared', file];
+  } else
+    prepared = await prepare({
+      kind: job.kind,
+      args: resolveArgs(job.args),
+      cache,
+      profile: job.runtime.profile,
+      directory: path.join(jobDir(id), 'standalone'),
+      worldSource: job.args.includes('--world-job') ? job.args[job.args.indexOf('--world-job') + 1] : null,
+    });
+  let result = null;
+  const code = await runChild(id, prepared.args, {
+    stdinWatch: true,
+    hardSec: hardLimit(job.args),
+    onStdout: (line) => {
+      try {
+        result = JSON.parse(line);
+      } catch {
+        /* Только итог — JSON. */
+      }
+    },
+  });
+  if (!result) throw new Error('Самостоятельный стенд не вернул результат');
+  return {
+    code: code === 'cancelled' ? code : result.code,
+    summary: result.text,
+    result: result.out,
+    world: result.world,
+  };
+}
+
 async function runServer(id, job, cache) {
   const { stageShm } = await import('./stand-shm.mjs');
   const staged = stageShm(SERVER_STAND, { prefix: 'tfc-queue.', cache });
@@ -655,8 +772,12 @@ async function runJob(job) {
     }
     if (JSON.stringify(describeInputs(job.args)) !== JSON.stringify(job.inputFiles))
       throw new Error('Входы задания изменились после постановки');
-    verifyCode(path.join(jobDir(id), 'runtime'), job.runtime, path.dirname(HERE));
-    const cache = await ensurePack(id, job.snapshot);
+    if (!job.runtime?.standalone) verifyCode(path.join(jobDir(id), 'runtime'), job.runtime, path.dirname(HERE));
+    const frozenRetry =
+      job.runtime?.standalone &&
+      job.retryOf &&
+      readJson(path.join(jobDir(job.retryOf), 'standalone/prepared.json'))?.frozen;
+    const cache = frozenRetry ? null : await ensurePack(id, job.snapshot);
     writeJson(path.join(jobDir(id), 'run-inputs.json'), {
       snapshot: job.snapshot,
       runtime: job.runtime,
@@ -664,10 +785,15 @@ async function runJob(job) {
       inputFiles: job.inputFiles,
     });
     event(id, `запускаю ${job.kind === 'server' ? 'серверный' : 'клиентский'} стенд`);
-    const r = job.kind === 'server' ? await runServer(id, job, cache) : await runClientJob(id, job, cache);
+    const r = job.runtime?.standalone
+      ? await runStandaloneJob(id, job, cache)
+      : job.kind === 'server'
+        ? await runServer(id, job, cache)
+        : await runClientJob(id, job, cache);
     if (r.result) {
       fs.copyFileSync(path.join(jobDir(id), 'run-inputs.json'), path.join(r.result, 'run-inputs.json'));
-      if (job.passport) fs.copyFileSync(path.join(jobDir(id), 'passport.json'), path.join(r.result, 'passport.json'));
+      if (job.passport && !job.runtime?.standalone)
+        fs.copyFileSync(path.join(jobDir(id), 'passport.json'), path.join(r.result, 'passport.json'));
     }
     const summary = `Закреплённый снимок: ${job.snapshot.id}; manifest SHA256 ${job.snapshot.sha256}; runtime ${job.runtime?.head} (${job.runtime?.source}, SHA256 ${job.runtime?.sha256 ?? LOADED_RUNTIME.head})\n${r.summary.trim()}`;
     fs.writeFileSync(path.join(jobDir(id), 'summary.txt'), `${summary}\n`);
@@ -737,6 +863,7 @@ function codeChanged() {
 }
 
 async function serve({ noPrint = false, noPull = false }) {
+  if (process.env.TFC_STAND_PROFILE) noPull = true;
   fs.mkdirSync(JOBS, { recursive: true });
   // Прошлый исполнитель упал посреди прогона (cron держит одного, flock) — задание не завершится само
   for (const j of allJobs().filter((x) => x.state === 'running')) {
@@ -785,7 +912,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const out = (v) => process.stdout.write(JSON.stringify(v) + '\n');
   const run = {
     serve: () => serve({ noPrint: argv.includes('--no-print'), noPull: argv.includes('--no-pull') }),
-    runtime: async () => out(queueRuntime(true)),
+    runtime: async () => out(await queueRuntime(true)),
     'update-runtime': async () =>
       out(updateRuntime(path.dirname(HERE), QUEUE, { waitSec: argv.includes('--no-wait') ? 0 : 180 })),
     add: async () => out(await add(JSON.parse(fs.readFileSync(0, 'utf8')))),
@@ -800,14 +927,14 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     list: async () =>
       out({
         current: readJson(CURRENT),
-        runtime: queueRuntime(true),
+        runtime: await queueRuntime(true),
         jobs: allJobs()
           .slice(-20)
           .map((j) => ({ ...j, position: positionOf(j.id) })),
       }),
     log: async () =>
       out(
-        jobLog(argv[0], {
+        await jobLog(argv[0], {
           grep: one('--grep') ?? null,
           tail: Number(one('--tail') ?? 80),
           source: one('--source') ?? 'wrapper',

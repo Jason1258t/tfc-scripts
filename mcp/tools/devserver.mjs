@@ -625,7 +625,7 @@ export const TOOLS = [
   {
     name: 'stand_submit',
     description:
-      'With declaration=<local JSON>, freeze and queue a self-contained client/server graph on the installed standalone worker (TFC_STAND_TARGET); requestKey deduplicates delivery, retry=<stand-id> repeats frozen inputs. Otherwise queue a legacy whole-pack stand run on test1a (scripts/stand-queue-remote.mjs; one run at a time, agents before background print checks) and return the job id at once. kind=server — production NeoForge dedicated server (like pack_devserver, but on test1a, snapshot staged in RAM): RCON commands, KubeJS counts/errors, deduped latest.log errors, crash. kind=client — full client (like pack_client). The host pins the pack snapshot at submission; chains/retries inherit it; isolated SHA256-verified cache per manifest; own jars/overlay/world are uploaded. Then stand_wait id=… — one call until the result instead of polling logs. wait=N waits right here up to N s.',
+      'With declaration=<local JSON>, freeze and queue a self-contained client/server graph on the installed standalone worker (TFC_STAND_TARGET); requestKey deduplicates delivery, retry=<stand-id> repeats frozen inputs. Otherwise use the compatible whole-pack TFC interface on test1a (TFC_STAND_PROFILE routes execution to the pinned standalone worker) (scripts/stand-queue-remote.mjs; one run at a time, agents before background print checks) and return the job id at once. kind=server — production NeoForge dedicated server (like pack_devserver, but on test1a, snapshot staged in RAM): RCON commands, KubeJS counts/errors, deduped latest.log errors, crash. kind=client — full client (like pack_client). The host pins the pack snapshot at submission; chains/retries inherit it; isolated SHA256-verified cache per manifest; own jars/overlay/world are uploaded. Then stand_wait id=… — one call until the result instead of polling logs. wait=N waits right here up to N s.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -812,7 +812,7 @@ export const TOOLS = [
   {
     name: 'stand_runtime',
     description:
-      'Queue runtime on test1a (the worker clone ~/tfc-stand/print-worker/repo): status, or update=true — one safe update command. It refuses when a job or print check is active or the checkout has local changes/index.lock; stops the idle worker, holds the queue flock so cron cannot restart mid-update, fetches origin/main, fast-forwards, or preserves a diverged HEAD in branch archive/stand-before-update-* and moves main to origin/main; runs npm ci when package-lock.json changed; verifies the checkout and waits for the new worker.head. Use when stand_submit/addon_stand refuses because the runtime is stale; never repair the checkout by hand.',
+      'Queue runtime on test1a: status reports pinned standalone worker health/identity when TFC_STAND_PROFILE is set, without Git; update=true explicitly updates the TFC frontend checkout ~/tfc-stand/print-worker/repo, not the SDK release. It refuses when a job or print check is active or the checkout has local changes/index.lock; stops the idle worker, holds the queue flock so cron cannot restart mid-update, fetches origin/main, fast-forwards, or preserves a diverged HEAD in branch archive/stand-before-update-* and moves main to origin/main; runs npm ci when package-lock.json changed; verifies the checkout and waits for the new worker.head. Use when stand_submit/addon_stand refuses because the runtime is stale; never repair the checkout by hand.',
     inputSchema: {
       type: 'object',
       properties: {

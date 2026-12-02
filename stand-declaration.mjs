@@ -13,10 +13,10 @@ const LOCAL = path.resolve(
 );
 export const declarationId = (id) => QUEUE_ID.test(id);
 async function target() {
-  const file = process.env.TFC_STAND_TARGET;
-  if (!file)
+  const file = process.env.TFC_STAND_TARGET ?? path.join(os.homedir(), '.config/tfc/minecraft-stand-target.json');
+  if (!process.env.TFC_STAND_TARGET && !(await fs.stat(file).catch(() => null)))
     throw new Error(
-      'Самостоятельный worker не настроен: TFC_STAND_TARGET должен указывать на target.json установленного стенда',
+      'Самостоятельный worker не настроен: задайте TFC_STAND_TARGET или ~/.config/tfc/minecraft-stand-target.json',
     );
   return JSON.parse(await fs.readFile(file, 'utf8'));
 }

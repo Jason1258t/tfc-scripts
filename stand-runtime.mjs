@@ -102,6 +102,10 @@ export function runtimeStatus(repo, { refresh = false } = {}) {
 }
 
 export function requireCurrentRuntime(status) {
+  if (status.standalone && !status.ok)
+    throw new Error(
+      `Самостоятельный выпуск недоступен: ${status.error}. Проверьте установленный worker и закреплённый профиль TFC_STAND_PROFILE.`,
+    );
   if (!status.ok)
     throw new Error(
       `Runtime очереди не актуален: ${JSON.stringify(status)}. Обновление одной командой: MCP stand_runtime update=true или node scripts/stand-runtime.mjs --update (docs/state/infra.md, «Восстановление checkout очереди»).`,
@@ -339,7 +343,11 @@ function waitWorker(queue, upstream, sinceIso, waitSec) {
     } catch {
       worker = null;
     }
-    if (worker && worker.head === upstream && (!worker.startedAt || worker.startedAt >= sinceIso))
+    if (
+      worker &&
+      worker.head === (process.env.TFC_STAND_PROFILE ? 'standalone' : upstream) &&
+      (!worker.startedAt || worker.startedAt >= sinceIso)
+    )
       return { pid: worker.pid, head: worker.head, startedAt: worker.startedAt };
     if (Date.now() - t0 >= waitSec * 1000) return null;
     sleepMs(2000);
@@ -354,6 +362,11 @@ function waitWorker(queue, upstream, sinceIso, waitSec) {
 export function updateRuntime(repo, queue, { waitSec = 180, attempts = 4, stopTimeoutSec = 15 } = {}) {
   fs.mkdirSync(queue, { recursive: true });
   const startedAt = new Date().toISOString();
+  if (
+    process.env.TFC_STAND_PROFILE &&
+    queueJobs(queue).some((job) => job.state === 'queued' && !job.runtime?.standalone)
+  )
+    throw new Error('В очереди есть прежние задания: дождитесь их перед включением самостоятельного профиля');
   // Сначала — только чтение: актуальный или заведомо необновляемый checkout не должен трогать исполнителя.
   const pre = runtimeStatus(repo, { refresh: true });
   const blocker =
@@ -373,19 +386,20 @@ export function updateRuntime(repo, queue, { waitSec = 180, attempts = 4, stopTi
     } catch {
       worker = null;
     }
-    return {
-      ok: true,
-      action: 'current',
-      from: pre.head,
-      to: pre.head,
-      upstream: pre.upstream,
-      archive: null,
-      npmCi: false,
-      at: startedAt,
-      stopWorkerPid: null,
-      worker: worker && { pid: worker.pid, head: worker.head, startedAt: worker.startedAt },
-      waitedSec: 0,
-    };
+    if (!process.env.TFC_STAND_PROFILE || !worker || worker.head === 'standalone')
+      return {
+        ok: true,
+        action: 'current',
+        from: pre.head,
+        to: pre.head,
+        upstream: pre.upstream,
+        archive: null,
+        npmCi: false,
+        at: startedAt,
+        stopWorkerPid: null,
+        worker: worker && { pid: worker.pid, head: worker.head, startedAt: worker.startedAt },
+        waitedSec: 0,
+      };
   }
   let lastErr = null;
   for (let attempt = 1; attempt <= attempts; attempt++) {

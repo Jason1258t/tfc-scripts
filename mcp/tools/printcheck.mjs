@@ -294,6 +294,8 @@ export async function printCheck(a) {
       ...(a.port ? { port: Number(a.port) | 0, rconPort: (Number(a.port) | 0) + 1 } : {}),
       onLog: a.onLog,
       waitFor: {
+        pattern: PRINT_DONE,
+        file: 'logs/kubejs/server.log',
         timeout: prep.timeout,
         // «старт» должен появиться сразу после команды: иначе харнесс не загрузился — ждать нечего
         check: (run, sec) => {

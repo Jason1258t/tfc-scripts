@@ -85,12 +85,20 @@ export function installCode(source, dest, repo) {
   }
   for (const [name, folder] of Object.entries({
     core: 'packages/core',
-    'minecraft-stand': 'packages/minecraft-stand',
     cli: 'cli',
     scripts: 'scripts',
     'pack-server': 'server/pack-server',
-  }))
-    fs.symlinkSync(path.join(dest, folder), path.join(modules, '@tfc', name));
+  })) {
+    const local = path.join(dest, folder);
+    const source = fs.existsSync(local)
+      ? local
+      : fs.realpathSync(path.join(dependencies, 'node_modules', '@tfc', name));
+    fs.symlinkSync(source, path.join(modules, '@tfc', name));
+  }
+  fs.symlinkSync(
+    fs.realpathSync(path.join(dependencies, 'node_modules/@tfc/minecraft-stand')),
+    path.join(modules, '@tfc/minecraft-stand'),
+  );
   return { head: manifest.head, sha256: hash(path.join(dest, 'stand-code.json')), source: 'worktree' };
 }
 

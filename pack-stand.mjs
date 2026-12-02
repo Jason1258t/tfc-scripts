@@ -461,6 +461,33 @@ export async function runStand({
   failOn = [],
   onLog = () => {},
 } = {}) {
+  if (process.env.TFC_STAND_PROFILE) {
+    const { standaloneProfile, standaloneArguments, executeStandalone } = await import('./stand-execute.mjs');
+    return executeStandalone(
+      {
+        kind: 'server',
+        cache,
+        profile: await standaloneProfile(),
+        args: standaloneArguments('server', {
+          commands,
+          mods,
+          exclude,
+          include,
+          overlay,
+          levelType,
+          keep,
+          world,
+          saveWorld,
+          timeout,
+          memory,
+          waitFor,
+          failFast,
+          failOn,
+        }),
+      },
+      { onLog },
+    );
+  }
   const scenario = scenarioWanted(commands, { failFast, failOn }) ? { failFast, failOn } : null;
   const ver = packVersion(cache);
   const nf = neoforge || neoforgeVersion(ver.loader) || DEFAULT_NF;
@@ -598,6 +625,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
       ? {
           waitFor: {
             timeout: Number(one('--until-timeout') ?? 1800),
+            pattern: one('--until'),
+            file: one('--until-file') ?? 'logs/kubejs/server.log',
             check: (run) =>
               new RegExp(one('--until')).test(
                 readText(path.join(run, one('--until-file') ?? 'logs/kubejs/server.log')),

@@ -318,6 +318,15 @@ async function ensureFiles(nf, assets) {
 }
 
 export async function prepare({ neoforge = null, installer = null, assets = 'base', cache = PACK_CACHE } = {}) {
+  if (process.env.TFC_STAND_PROFILE) {
+    const { standaloneProfile, checkStandalone } = await import('./stand-execute.mjs');
+    const profile = await standaloneProfile();
+    if (neoforge && ![neoforge, `neoforge-${neoforge}`].includes(profile.environment.loader.version))
+      throw new Error('Для другой версии загрузчика зарегистрируйте новый профиль');
+    if (installer) throw new Error('Установщик заменён закреплённым дистрибутивом профиля; используйте capture');
+    await checkStandalone(profile);
+    return `Самостоятельный worker ${profile.identity.version} доступен. Дистрибутивы клиента проверяются по SHA256 при постановке задания.`;
+  }
   if (process.platform !== 'linux')
     throw new Error('клиентский стенд — для Linux (test1a); с Mac: npm run client-stand');
   const nf = neoforge || neoforgeOf(packVersion(cache).loader) || DEFAULT_NF;
@@ -915,6 +924,36 @@ export async function runClient({
   saveWorld = false,
   cache = PACK_CACHE,
 } = {}) {
+  if (process.env.TFC_STAND_PROFILE) {
+    const { standaloneProfile, standaloneArguments, executeStandalone } = await import('./stand-execute.mjs');
+    return executeStandalone(
+      {
+        kind: 'client',
+        cache,
+        profile: await standaloneProfile(),
+        args: standaloneArguments('client', {
+          size,
+          mods,
+          exclude,
+          overlay,
+          timeout,
+          settle,
+          load,
+          shots,
+          interval,
+          memory,
+          ready,
+          world,
+          ram,
+          keep,
+          gameShots,
+          scene,
+          saveWorld,
+        }),
+      },
+      { signal, onLog: log },
+    );
+  }
   if (process.platform !== 'linux')
     throw new Error('клиентский стенд — для Linux (test1a); с Mac: npm run client-stand');
   const ver = packVersion(cache);

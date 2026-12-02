@@ -17,6 +17,9 @@ set -a
 . "$base/env"
 set +a
 cd "$base/repo"
+if [[ -n "${TFC_STAND_PROFILE:-}" ]]; then
+  exec node scripts/stand-queue.mjs serve --no-pull
+fi
 before=$(git rev-parse HEAD)
 git pull -q --ff-only || { node scripts/stand-runtime.mjs; echo "Обновление runtime не прошло; запуск остановлен, локальные коммиты сохранены"; exit 1; }
 node --input-type=module -e "import {runtimeStatus, requireCurrentRuntime} from './scripts/stand-runtime.mjs'; requireCurrentRuntime(runtimeStatus(process.cwd()));"

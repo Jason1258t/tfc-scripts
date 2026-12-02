@@ -4,9 +4,31 @@ import path from 'node:path';
 import os from 'node:os';
 import { modInfo, selectMods } from './pack-stand.mjs';
 
+const FLAT = {
+  'minecraft:overworld': {
+    type: 'minecraft:overworld',
+    generator: {
+      type: 'minecraft:flat',
+      settings: {
+        biome: 'minecraft:plains',
+        features: false,
+        lakes: false,
+        structure_overrides: [],
+        layers: [
+          { block: 'minecraft:bedrock', height: 1 },
+          { block: 'minecraft:dirt', height: 2 },
+          { block: 'minecraft:grass_block', height: 1 },
+        ],
+      },
+    },
+  },
+};
+
 const switches = new Set(['--keep', '--save-world', '--fail-fast', '--ram', '--no-pack']);
 const repeated = new Set(['--mod', '--exclude', '--include', '--cmd', '--fail-on', '--game-shots']);
 const valued = new Set([
+  '--size',
+  '--ready',
   '--overlay',
   '--world',
   '--timeout',
@@ -58,10 +80,11 @@ export async function tfcProfile({
   runner,
   basePack = { directory: cache },
   world = null,
-  lastWorld = null,
 }) {
   if (!['client', 'server'].includes(kind)) throw new Error('Профиль: client | server');
   const args = profileArgs(argv);
+  for (const prefix of args['--game-shots'] ?? [])
+    if (!/^[\w.-]+$/.test(prefix)) throw new Error('Префикс снимка — буквы, цифры, . _ -');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tfc-stand-profile-'));
   const candidate = path.join(root, 'candidate');
   try {
@@ -108,6 +131,7 @@ export async function tfcProfile({
       ],
       checks: [{ id: 'no-crash', type: 'log-absent', text: 'Minecraft has crashed' }],
       artifacts: ['logs'],
+      optionalArtifacts: ['crashes'],
     };
     const nf = environment.loader.version.replace(/^neoforge-/, '');
     if (kind === 'server') {
@@ -140,11 +164,10 @@ export async function tfcProfile({
       step.checks.push({ id: 'exit', type: 'process-exit' });
     } else {
       const scene = args['--scene'];
-      if (scene && (world || args['--world'])) throw new Error('Сцена сама выбирает мир; scene несовместим с world');
       const requested = world ?? args['--world'];
       step.client = {
         version: `neoforge-${nf}`,
-        size: [1280, 720],
+        size: args['--size'] ? args['--size'].split('x').map(Number) : [1280, 720],
         options: { lang: 'ru_ru', renderDistance: 4, simulationDistance: 4, maxFps: 30 },
       };
       step.adapters.push(
@@ -156,22 +179,34 @@ export async function tfcProfile({
       if (scene) {
         if (!/^[\w.-]+$/.test(scene)) throw new Error('Недопустимое имя сцены');
         await fs.writeFile(path.join(candidate, 'scene'), scene + '\n');
-        ready = `SCENE END PASS`;
-        step.checks.push({ id: 'scene-pass', type: 'log-contains', text: `SCENE END PASS` });
-      } else if (requested) {
+        ready = `SCENE END PASS ${scene}`;
+        const escaped = scene.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        step.checks.push({
+          id: 'scene-pass',
+          type: 'log-matches',
+          pattern: `(?:^|\\s)SCENE END PASS ${escaped}(?:\\s|$)`,
+        });
+      }
+      if (scene && requested) await fs.writeFile(path.join(candidate, 'scene-world'), String(requested) + '\n');
+      if (requested) {
         step.client.quickPlay = true;
-        ready = ' logged in with entity id ';
-        if (['new', 'creative'].includes(requested))
-          step.adapters.push({ name: 'world-preset', options: { gameType: requested === 'creative' ? 1 : 0 } });
+        if (!scene) ready = ' logged in with entity id ';
+        if (requested === 'flat')
+          step.adapters.push({ name: 'world-preset', options: { dimensions: FLAT, gameType: 1 } });
+        else if (requested === 'new' || String(requested).startsWith('new:'))
+          step.adapters.push({
+            name: 'world-preset',
+            options: { gameType: 1, ...(String(requested).startsWith('new:') ? { preset: requested.slice(4) } : {}) },
+          });
         else {
-          const directory = requested === 'last' ? lastWorld : requested;
+          const directory = requested;
           if (!directory) throw new Error('Нет сохранённого последнего мира');
-          step.world = { input: { directory: path.resolve(directory) } };
+          step.world = { input: typeof directory === 'object' ? directory : { directory: path.resolve(directory) } };
         }
       }
       const settle = number(args['--settle'], requested ? 20 : 3, 0, 86400, 'Ожидание кадра');
       const interval = number(args['--interval'], 2, 0, 3600, 'Интервал кадров');
-      const count = number(args['--shots'], scene ? 0 : 1, 0, 32, 'Кадры');
+      const count = scene ? 0 : number(args['--shots'], 1, 0, 32, 'Кадры');
       if (!Number.isInteger(count)) throw new Error('Кадры: целое число');
       step.scenario = {
         inline: {
@@ -185,10 +220,38 @@ export async function tfcProfile({
           holdSeconds: scene ? 0 : 2,
         },
       };
+      if (scene) {
+        delete step.scenario.inline.readyText;
+        step.scenario.inline.readyPattern = step.checks.find((check) => check.id === 'scene-pass').pattern;
+      }
       if (count) step.artifacts.push('frames');
-      if (scene || args['--game-shots']?.length) step.artifacts.push('screenshots');
+      if (scene || args['--game-shots']?.length) step.optionalArtifacts.push('screenshots');
+      if (args['--ready'] && !scene) {
+        delete step.scenario.inline.readyText;
+        step.scenario.inline.readyPattern = args['--ready'];
+      }
+      if (args['--ready'] && scene)
+        step.checks.push({ id: 'custom-ready', type: 'log-matches', pattern: args['--ready'] });
+      if (requested)
+        step.scenario.inline.watch = [
+          {
+            after: 'ScreenCustomizationLayer registered: title_screen',
+            until: ' logged in with entity id ',
+            timeoutSeconds: number(args['--load'], 300, 1, 86400, 'Загрузка мира'),
+          },
+        ];
+      if (scene)
+        step.scenario.inline.watch = [
+          {
+            after: requested ? ' logged in with entity id ' : 'ScreenCustomizationLayer registered: title_screen',
+            until: 'SCENE START ',
+            timeoutSeconds: number(args['--scene-start-timeout'], requested ? 900 : 120, 1, 86400, 'Первый тик сцены'),
+          },
+        ];
     }
-    if (world && kind === 'server') step.world = { input: { directory: path.resolve(world) } };
+    if (args['--keep']) step.artifacts.push('game');
+    const serverWorld = world ?? args['--world'];
+    if (serverWorld && kind === 'server') step.world = { input: { directory: path.resolve(serverWorld) } };
     if (args['--save-world']) {
       step.artifacts.push('world');
       step.checks.push({
@@ -205,7 +268,7 @@ export async function tfcProfile({
       candidate: { directory: candidate },
       environment,
       resources: {
-        memoryMiB: memory(args['--memory']),
+        memoryMiB: memory(args['--memory'] ?? (kind === 'server' ? '6G' : '8G')),
         capabilities: kind === 'client' ? ['java21', 'display'] : ['java21'],
       },
       limits: { prepareSeconds: 900, totalSeconds: step.timeoutSeconds + 1800, archiveSeconds: 300 },
@@ -218,6 +281,7 @@ export async function tfcProfile({
         mods: extra.map((f) => path.basename(f)),
         world: world ?? args['--world'] ?? null,
         scene: args['--scene'] ?? null,
+        gameShots: [...(args['--game-shots'] ?? []), ...(args['--scene'] ? [`scene-${args['--scene']}`] : [])],
       },
       cleanup: () => fs.rm(root, { recursive: true, force: true }),
     };

@@ -15,12 +15,15 @@
  *
  * Защита от гонок (релизы Hosting — «последний выигрывает», 2026-11-05 чужой релиз затёр свежий):
  *   - блокировка на сборку и выпуск, общая для ворктри (deploy-lock.mjs): второй запуск отказывается;
- *   - перед релизом и после него — сверка с текущим релизом (hosting-rest.mjs). Вышла публикация данных или деплой из
- *     коммита, который в этой сборке есть, — шаги 2–4 заново поверх него, иначе его файлы откатились бы. Вышел деплой
- *     сайта без этого коммита — стоп: пересборка поверх него всё равно убрала бы его изменения;
+ *   - аренда на выпуск, общая для всех машин (release-lease.mjs): в Hosting пишет только её держатель, вторая
+ *     выкладка (сервер сборки в том числе) ждёт. Без неё два писателя, выпустившие релиз в одно окно, сверками
+ *     друг друга уже не видят;
+ *   - перед релизом и после него — сверка с живым релизом (hosting-rest.mjs). Вышла публикация данных или деплой из
+ *     коммита, который в этой сборке есть, — шаги 2–4 заново поверх живого релиза, иначе его файлы откатились бы.
+ *     Вышел деплой сайта без этого коммита — стоп: пересборка поверх него всё равно убрала бы его изменения;
  *   - коммит сборки пишется в сообщение релиза (commit=…), и новый деплой обязан его содержать — иначе он откатил бы
- *     чужие изменения. Чтений Firestore нет: только список релизов Hosting. Публикации данных файлы сайта не меняют
- *     и коммита не пишут, поэтому берём последний релиз с отметкой.
+ *     чужие изменения. Публикации данных файлы сайта не меняют и коммита не пишут, поэтому берём последний релиз
+ *     с отметкой.
  *
  *   npm run deploy:site                 — собрать и выложить
  *   npm run deploy:site -- --dry-run    — что будет выложено, ничего не меняя
@@ -36,6 +39,7 @@ import os from 'node:os';
 import { deployLock } from './deploy-lock.mjs';
 import { ROOT } from './firestore-rest.mjs';
 import { isDataPath } from './data-roots.mjs';
+import { acquireReleaseLease } from './release-lease.mjs';
 import {
   createVersion,
   currentRelease,
@@ -96,7 +100,8 @@ function checkForeignRelease({ other, released }, head) {
   const who = `деплой сайта ${other.version.name.split('/').pop()} (${sha ? short(sha) : 'коммит неизвестен'})`;
   throw new Error(
     released
-      ? `этот релиз вышел поверх чужого: ${who}. Его изменения сейчас не на сайте. Обновите копию и выложите снова.`
+      ? `наш релиз перекрыл ${who} (или он наш) — в этой сборке его изменений нет, и на сайте сейчас может быть ` +
+          'не наш сайт. Обновите копию и выложите снова; нарочный откат — --allow-older'
       : `пока шла выкладка, вышел ${who}, а в этой сборке его изменений нет. Эта версия не выпущена, сайт не менялся. ` +
           'Обновите копию и запустите снова; нарочный откат — --allow-older',
   );
@@ -154,25 +159,32 @@ async function deploy() {
   });
   if (!fs.existsSync(path.join(DIST, 'index.html'))) throw new Error('в dist/ нет index.html — сайт не собран');
 
-  let cur = await currentRelease();
-  if (!cur) throw new Error('у сайта нет ни одного релиза — первую выкладку делайте firebase deploy');
-  let must = argv.includes('--force');
-  const own = new Set();
-  for (let retries = RELEASE_RETRIES; ; retries--) {
-    try {
-      return await deployOnto(cur, config, must, own, head);
-    } catch (e) {
-      if (!(e instanceof ReleaseConflict) || !retries) throw e;
-      checkForeignRelease(e, head);
-      log(`${e.message} — собираю версию поверх него`);
-      cur = e.other;
-      must = must || e.released;
+  // В Hosting пишет только держатель аренды (release-lease.mjs): сервер сборки, выпустивший публикацию в то же
+  // окно, своими сверками уже не виден — его файлы пропали бы. Живой релиз читаем уже под арендой.
+  const lease = dryRun ? null : await acquireReleaseLease({ log });
+  try {
+    let cur = await currentRelease();
+    if (!cur) throw new Error('у сайта нет ни одного релиза — первую выкладку делайте firebase deploy');
+    let must = argv.includes('--force');
+    const own = new Set();
+    for (let retries = RELEASE_RETRIES; ; retries--) {
+      try {
+        return await deployOnto(cur, config, must, own, head, lease);
+      } catch (e) {
+        if (!(e instanceof ReleaseConflict) || !retries) throw e;
+        checkForeignRelease(e, head);
+        log(`${e.message} — собираю версию поверх него`);
+        cur = e.other;
+        must = must || e.released;
+      }
     }
+  } finally {
+    await lease?.release();
   }
 }
 
 /** Новая версия поверх релиза cur: файлы сайта из dist/, остальное из cur. must — выложить, даже если отличий нет */
-async function deployOnto(cur, config, must, own, head) {
+async function deployOnto(cur, config, must, own, head, lease) {
   const published = await versionFiles(cur.version.name);
   // Файлы не из сборки сайта: их кладут tfc-dist и сервер сборки — не убираем, если в dist/ их нет
   const serverFile = /^\/(tfc|packs)\//;
@@ -256,6 +268,7 @@ async function deployOnto(cur, config, must, own, head) {
     // Готовая dist/ могла быть собрана из другого коммита — такой релиз коммитом не отмечаем
     message: `${SITE_RELEASE}${noBuild ? '' : ` commit=${head}`}`,
     log: (m) => log(m),
+    lease,
   });
 }
 

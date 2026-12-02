@@ -13,8 +13,11 @@
  * Выкладка сайта (scripts/deploy-site.mjs): новая версия с настройками из firebase.json (createVersion) → те же шаги.
  * Релиз Hosting нельзя выпустить условно, а выкладка от чтения текущего релиза до выпуска идёт минуты: два писателя
  * (сервер сборки и деплой сайта) затирали бы работу друг друга (2026-11-05: деплой сайта откатил публикацию данных).
- * Поэтому release с base сверяется с текущим релизом перед выпуском и с предыдущим после него; расхождение —
- * ReleaseConflict, вызывающий пересобирает версию поверх чужого релиза.
+ * Поэтому в Hosting пишет только держатель аренды на выпуск (scripts/release-lease.mjs, общая для всех машин), а
+ * release с base перед выпуском сверяется с живым релизом и после выпуска проверяет, что живой релиз — наш;
+ * расхождение — ReleaseConflict, и вызывающий пересобирает версию поверх живого релиза (до 5 раз).
+ * Сверки остаются страховкой: без аренды два писателя, выпустившие релиз в одно окно, видят друг друга только после
+ * — проверено на поддельном Hosting, 3 раунда из 5 теряли файлы одного из писателей.
  * versions:clone не используем: 2026-10-23 копия с exclude корней данных вышла без 47 файлов сайта (index-*.js,
  * favicon.svg, tfc/, addons/…), и сайт не открывался до следующего деплоя.
  */
@@ -79,16 +82,30 @@ export async function listReleases(pageSize = 100, site = SITE_ID) {
   return (await call('GET', `sites/${site}/releases?pageSize=${pageSize}`)).releases ?? [];
 }
 
+/** Все последние релизы сайта; own — версии наших прошлых попыток, они чужими не считаются */
+async function recentReleases(own, site) {
+  const { releases = [] } = await call('GET', `sites/${site}/releases?pageSize=20`);
+  return {
+    all: releases,
+    newest: releases[0] ?? null,
+    foreign: releases.find((r) => !own.has(r.version?.name)) ?? null,
+  };
+}
+
 /** Сколько раз пересобирать версию поверх чужого релиза */
 export const RELEASE_RETRIES = 5;
 
 /**
- * Пока шла выкладка, вышел чужой релиз. other — этот релиз: новую версию надо собирать поверх него.
- * released — наш релиз уже вышел и затёр чужой, повторная выкладка обязательна.
+ * Пока шла выкладка, вышел чужой релиз. other — живой релиз: новую версию надо собирать поверх него.
+ * released — наш релиз уже вышел, но живой теперь чужой: без пересборки наши файлы могли пропасть.
  */
 export class ReleaseConflict extends Error {
   constructor(other, released) {
-    super(`вышел чужой релиз ${other.version.name.split('/').pop()}`);
+    super(
+      released
+        ? `наш релиз перекрыт чужим ${other.version.name.split('/').pop()}`
+        : `вышел чужой релиз ${other.version.name.split('/').pop()}`,
+    );
     this.other = other;
     this.released = released;
   }
@@ -158,11 +175,20 @@ export async function createVersion({ config, site = SITE_ID }) {
  * (уже на Hosting, ничего не загружается), внутри них — только то, что в files.
  * Возвращает { version, release, uploaded, populated, kept }.
  */
-export async function deploy({ sourceVersion, roots, files, getGz, message, site = SITE_ID, log = () => {} }) {
+export async function deploy({
+  sourceVersion,
+  roots,
+  files,
+  getGz,
+  message,
+  site = SITE_ID,
+  log = () => {},
+  lease = null,
+}) {
   const own = new Set();
   for (let source = sourceVersion, retries = RELEASE_RETRIES; ; retries--) {
     try {
-      return await deployOnto({ sourceVersion: source, own, roots, files, getGz, message, site, log });
+      return await deployOnto({ sourceVersion: source, own, roots, files, getGz, message, site, log, lease });
     } catch (e) {
       if (!(e instanceof ReleaseConflict) || !retries) throw e;
       log(`${e.message} — собираю версию поверх него`);
@@ -171,7 +197,7 @@ export async function deploy({ sourceVersion, roots, files, getGz, message, site
   }
 }
 
-async function deployOnto({ sourceVersion, own, roots, files, getGz, message, site, log }) {
+async function deployOnto({ sourceVersion, own, roots, files, getGz, message, site, log, lease }) {
   const source = await call('GET', sourceVersion);
   const published = await versionFiles(sourceVersion);
   const re = new RegExp(rootsRegex(roots));
@@ -200,6 +226,7 @@ async function deployOnto({ sourceVersion, own, roots, files, getGz, message, si
     message,
     site,
     log,
+    lease,
   });
   return { ...res, kept };
 }
@@ -217,17 +244,27 @@ async function checkVersion(version, files) {
   return got.size;
 }
 
-/** Вышел ли после base чужой релиз: сразу перед нашим (rel) или, пока rel нет, просто последний. Свои (own) не в счёт */
-async function checkBase(base, own, rel, site, log) {
-  const { releases = [] } = await call('GET', `sites/${site}/releases?pageSize=20`);
-  const at = rel ? releases.findIndex((r) => r.name === rel) : -1;
-  if (rel && at < 0) {
-    // Релиз уже вышел: падать незачем, но и проверить чужие релизы нечем
-    log(`внимание: релиза ${rel} нет среди последних — чужие релизы не проверены`);
+/**
+ * Перед выпуском: живой релиз всё ещё наш base. Иначе наша версия собрана на устаревшем — её файлы затёрли бы
+ * только что вышедшие.
+ */
+async function checkBase(base, own, site) {
+  const { foreign } = await recentReleases(own, site);
+  if (foreign && foreign.version?.name !== base) throw new ReleaseConflict(foreign, false);
+}
+
+/**
+ * После выпуска: живой релиз — наш. Чужой — наша версия перекрыта (его base мог быть наш, мог и не быть), поэтому
+ * пересобираем поверх живого, а не сообщаем об успехе: иначе наши файлы могли остаться только в старом релизе.
+ */
+async function checkLive(rel, site, log) {
+  const { all, newest } = await recentReleases(new Set(), site);
+  if (!newest || newest.name === rel) return;
+  if (!all.some((r) => r.name === rel)) {
+    log(`внимание: релиза ${rel.split('/').pop()} нет среди последних — чужие релизы не проверены`);
     return;
   }
-  const before = releases.slice(at + 1).find((r) => !own.has(r.version?.name));
-  if (before && before.version?.name !== base) throw new ReleaseConflict(before, Boolean(rel));
+  throw new ReleaseConflict(newest, true);
 }
 
 /**
@@ -235,7 +272,17 @@ async function checkBase(base, own, rel, site, log) {
  * base — версия, из которой собрана эта; вышел чужой релиз — ReleaseConflict (см. начало файла). own — версии
  * прошлых попыток этой выкладки: наш релиз, затёрший чужой, чужим не считается, иначе чужие файлы потерялись бы.
  */
-export async function release({ version, base, own, files, getGz, message, site = SITE_ID, log = () => {} }) {
+export async function release({
+  version,
+  base,
+  own,
+  files,
+  getGz,
+  message,
+  site = SITE_ID,
+  log = () => {},
+  lease = null,
+}) {
   const entries = [...files.entries()];
   const required = new Set();
   let uploadUrl = null;
@@ -263,13 +310,15 @@ export async function release({ version, base, own, files, getGz, message, site 
 
   const listed = await checkVersion(version, files);
   log(`сверка: все ${files.size} файлов на месте (в версии ${listed})`);
-  await checkBase(base, own, null, site, log);
+  // FINALIZED — до сверки с живым релизом: между проверкой и выпуском остаётся один запрос, а не два
   await safeCall('PATCH', `${version}?update_mask=status`, { status: 'FINALIZED' });
+  await checkBase(base, own, site);
+  await lease?.assert();
   const rel = await safeCall('POST', `sites/${site}/releases?versionName=${encodeURIComponent(version)}`, {
     message: message ?? 'сервер сборки',
   });
   log(`выпущено: ${rel.name}`);
   own.add(version);
-  await checkBase(base, own, rel.name, site, log);
+  await checkLive(rel.name, site, log);
   return { version, release: rel.name, uploaded, populated: entries.length };
 }

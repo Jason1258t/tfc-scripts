@@ -362,7 +362,8 @@ function jobLog(id, { grep = null, tail = 80, source = 'wrapper' }) {
       (result) => ({
         ...result,
         source,
-        available: true,
+        available: result.available,
+        total: result.lines.length,
         lines: grep ? result.lines.filter((line) => new RegExp(grep, 'i').test(line)) : result.lines,
       }),
     );

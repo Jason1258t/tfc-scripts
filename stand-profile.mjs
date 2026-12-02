@@ -173,7 +173,7 @@ export async function tfcProfile({
       step.adapters.push(
         { name: 'voxy' },
         { name: 'fancymenu' },
-        { name: 'tfc-client', options: { menu: !requested && !scene } },
+        { name: 'tfc-client', options: { menu: !requested && !scene, world: Boolean(requested && !scene) } },
       );
       let ready = 'TFC MENU FRAME ';
       if (scene) {
@@ -190,7 +190,7 @@ export async function tfcProfile({
       if (scene && requested) await fs.writeFile(path.join(candidate, 'scene-world'), String(requested) + '\n');
       if (requested) {
         step.client.quickPlay = true;
-        if (!scene) ready = ' logged in with entity id ';
+        if (!scene) ready = 'TFC WORLD FRAME ';
         if (requested === 'flat')
           step.adapters.push({ name: 'world-preset', options: { dimensions: FLAT, gameType: 1 } });
         else if (requested === 'new' || String(requested).startsWith('new:'))
@@ -232,12 +232,12 @@ export async function tfcProfile({
       }
       if (args['--ready'] && scene)
         step.checks.push({ id: 'custom-ready', type: 'log-matches', pattern: args['--ready'] });
-      if (requested)
+      if (requested && !scene)
         step.scenario.inline.watch = [
           {
-            after: 'ScreenCustomizationLayer registered: title_screen',
-            until: ' logged in with entity id ',
-            timeoutSeconds: number(args['--load'], 300, 1, 86400, 'Загрузка мира'),
+            after: ' logged in with entity id ',
+            until: 'TFC WORLD FRAME ',
+            timeoutSeconds: number(args['--load'], 300, 1, 86400, 'Появление мира'),
           },
         ];
       if (scene)

@@ -42,7 +42,6 @@ const CLASSES = [
       'cli/AGENTS.md',
       'server/AGENTS.md',
       'packages/core/AGENTS.md',
-      'packages/minecraft-stand/AGENTS.md',
     ],
   },
   { name: 'стартовый индекс', budget: 6 * KB, files: ['docs/STATE.md'] },

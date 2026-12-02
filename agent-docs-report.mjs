@@ -82,7 +82,7 @@ const HINT = [
   {
     what: 'прошедшее время',
     re: new RegExp(
-      `^\\s*(?:[-*|]\\s*|\\*\\*)?(?:${PAST})\\b|\\b(?:was|were|has been|have been|is now|are now)\\s+(?:${PAST})\\b|\\bnow (?:supports|provides|reads|uses)\\b`,
+      `^\\s*(?:[-*|]\\s*|\\*\\*)?(?:${PAST})\\s+(?:a|an|the|new|support|own|two|three|four|\\d)\\b|\\b(?:was|were|has been|have been|is now|are now)\\s+(?:${PAST})\\b|\\bnow (?:supports|provides|reads|uses)\\b`,
       'i',
     ),
   },
@@ -92,8 +92,13 @@ const HINT = [
     re: /не провер(ено|ял(а)?\b|ялась)|\bnot (?:checked|verified|tested)\b|\bwas not run\b/i,
   },
 ];
-/** Классы, где подсказка имеет смысл; планы и инструкции для людей — рассказ о работе, прошедшее время там нормально */
-const HINTED = new Set(['правила', 'стартовый индекс', 'скилл', 'справочник', 'состояние темы']);
+/**
+ * Классы, где подсказка имеет смысл: состояние и справочники. В правилах и скиллах «не проверено» — часть процедуры;
+ * планы и инструкции для людей — рассказ о работе, прошедшее время там нормально.
+ */
+const HINTED = new Set(['стартовый индекс', 'справочник', 'состояние темы']);
+/** Ограничение с владельцем — номер задачи, «accepted» или метка интерфейса в кавычках — не подсказка */
+const OWNED = /#\d+|\baccepted\b|«[^»]*не провер[^»]*»/i;
 
 const walk = (dir, out = [], deep = true) => {
   if (!fs.existsSync(dir)) return out;
@@ -152,9 +157,16 @@ for (const c of CLASSES) {
           }
         });
       }
-      const h = new Set();
-      if (HINTED.has(c.name)) for (const l of lines) for (const p of HINT) if (p.re.test(l)) h.add(p.what);
-      if (h.size) hints.push(`${rel}: ${[...h].join(', ')}`);
+      const h = new Map(); // что найдено → первые три номера строк
+      if (HINTED.has(c.name))
+        lines.forEach((l, i) => {
+          if (OWNED.test(l)) return; // ограничение с владельцем (задача или «accepted») — не подсказка
+          for (const p of HINT) {
+            if (!p.re.test(l) || (h.get(p.what)?.length ?? 0) >= 3) continue;
+            h.set(p.what, [...(h.get(p.what) ?? []), i + 1]);
+          }
+        });
+      for (const [what, at] of h) hints.push(`${rel}:${at.join(', ')} — ${what}`);
     }
   }
 }

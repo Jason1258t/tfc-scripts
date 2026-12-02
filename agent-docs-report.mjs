@@ -157,15 +157,22 @@ for (const c of CLASSES) {
           }
         });
       }
+      // абзац или пункт списка целиком: перенос строки не разрывает «tracked as #N … not verified»
+      const blocks = [];
+      lines.forEach((l, i) => {
+        const cont = /^\s+\S/.test(l) && blocks.length && !/^(\s*[-*]\s|#{1,6}\s|\||```)/.test(l);
+        if (cont) blocks.at(-1).text += ` ${l.trim()}`;
+        else blocks.push({ at: i + 1, text: l });
+      });
       const h = new Map(); // что найдено → первые три номера строк
       if (HINTED.has(c.name))
-        lines.forEach((l, i) => {
-          if (OWNED.test(l)) return; // ограничение с владельцем (задача или «accepted») — не подсказка
+        for (const b of blocks) {
+          if (/^#/.test(b.text) || OWNED.test(b.text)) continue; // заголовок и ограничение с владельком — не подсказка
           for (const p of HINT) {
-            if (!p.re.test(l) || (h.get(p.what)?.length ?? 0) >= 3) continue;
-            h.set(p.what, [...(h.get(p.what) ?? []), i + 1]);
+            if (!p.re.test(b.text) || (h.get(p.what)?.length ?? 0) >= 3) continue;
+            h.set(p.what, [...(h.get(p.what) ?? []), b.at]);
           }
-        });
+        }
       for (const [what, at] of h) hints.push(`${rel}:${at.join(', ')} — ${what}`);
     }
   }

@@ -281,9 +281,19 @@ export function listText(r) {
   return rows.join('\n');
 }
 
-/** Статус checkout очереди — строкой */
+/** Состояние закреплённого выпуска или checkout очереди — строкой */
 export function runtimeText(r) {
   if (!r) return 'Runtime очереди: версия неизвестна; проверьте связь с test1a.';
+  if (r.standalone) {
+    const rows = [
+      `Самостоятельный стенд ${r.identity?.version ?? '—'}: ${r.ok ? 'готов' : 'НЕДОСТУПЕН'}.`,
+      ...(r.identity?.sha256 ? [`SHA256 выпуска: ${r.identity.sha256}.`] : []),
+      ...(r.error ? [`Причина: ${r.error}`] : []),
+    ];
+    rows.push(r.worker ? `Исполнитель TFC: ${r.worker.pid}.` : 'Исполнитель TFC не запущен.');
+    if (!r.ok) rows.push('Проверьте установленный worker и закреплённый профиль TFC_STAND_PROFILE.');
+    return rows.join('\n');
+  }
   const short = (v) => String(v ?? '?').slice(0, 8);
   const rows = [
     `Runtime очереди: ${r.ok ? 'актуален' : 'ТРЕБУЕТ ОБНОВЛЕНИЯ'} — HEAD ${short(r.head)}, origin/main ${short(r.upstream)}, ветка ${r.branch || '—'}, впереди ${r.ahead ?? '?'}, позади ${r.behind ?? '?'}, изменения ${r.dirty ? 'есть' : 'нет'}`,

@@ -67,6 +67,7 @@ import { TOOLS as siteTools } from './tools/site.mjs';
 import { TOOLS as schematicsTools } from './tools/schematics.mjs';
 import { TOOLS as printcheckTools } from './tools/printcheck.mjs';
 import { TOOLS as questsTools } from './tools/quests.mjs';
+import { TOOLS as eeTools } from './tools/ee.mjs';
 
 // ---------------------------------------------------------------- предметы
 
@@ -829,6 +830,7 @@ export const TOOLS = [
   ...addonsTools,
   ...devserverTools,
   ...printcheckTools,
+  ...eeTools,
   ...mapTools,
 ];
 

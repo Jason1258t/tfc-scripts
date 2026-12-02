@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { DOCS, fromValue, SITE, token, writeConfigDocs } from './firestore-rest.mjs';
 import { currentRelease, deploy, gzipWithHash, hostingFile, versionFiles } from './hosting-rest.mjs';
 import { packRelease } from './pack-release.mjs';
+import { acquireReleaseLease } from './release-lease.mjs';
 
 /** Больше стольких удалений с хостинга за раз — только с allowRemovals (обычно это сборка, которая чего-то не умеет) */
 export const MAX_REMOVALS = 300;
@@ -143,114 +144,122 @@ export async function publishData({
   } else say('config: конфигов и файлов мира в сборке нет — пропускаю');
 
   // ---- 3. Hosting
-  const release = await currentRelease();
-  if (!release) throw new Error('у сайта нет ни одного релиза — первую выкладку делайте firebase deploy');
-  const published = await versionFiles(release.version.name);
-  say(
-    `hosting: текущий релиз ${release.version.name.split('/').pop()} от ${release.releaseTime}, файлов ${published.size}`,
-  );
-
-  const local = new Map(); // «/путь» → { hash, size, gzSize }
-  const added = [];
-  const changed = [];
-  let stampOnly = 0;
-  let uploadBytes = 0;
-  for (const rel of files) {
-    const p = `/${rel}`;
-    const buf = fs.readFileSync(path.join(dataDir, rel));
-    const { gz, hash, hashes } = hostingFile(buf);
-    const pub = published.get(p);
-    // Тот же файл, сжатый на другой системе, — тот же (на хостинге остаётся прежний вариант)
-    let h = pub && hashes.has(pub) ? pub : hash;
-    if (pub && pub !== h && STAMPS[rel]) {
-      const r = await fetch(`${SITE}${p}`, { cache: 'no-store' });
-      if (r.ok && sameExceptStamp(buf.toString('utf8'), await r.text(), STAMPS[rel])) {
-        h = pub; // на хостинге остаётся прежний файл
-        stampOnly++;
-      }
-    }
-    local.set(p, { hash: h });
-    if (!pub) added.push(p);
-    else if (pub !== h) changed.push(p);
-    if (pub !== h) uploadBytes += gz.length;
-  }
-  const inRoots = (p) => roots.some((r) => (r.dir ? p.startsWith(`/${r.name}/`) : p === `/${r.name}`));
-  let removed = [...published.keys()].filter((p) => inRoots(p) && !local.has(p));
-  // Сборка не рисовала объёмные иконки (старый код, нет jar для генератора) — те, что на сайте, остаются
-  let build = null;
+  // В Hosting пишет только держатель аренды (release-lease.mjs): два писателя, выпустившие релиз в одно окно,
+  // сверками не видят друг друга, и файлы раннего пропадают.
+  const lease = dryRun ? null : await acquireReleaseLease({ log: say });
   try {
-    build = JSON.parse(fs.readFileSync(path.join(dataDir, '.build.json'), 'utf8'));
-  } catch {
-    /* папка не с сервера сборки */
-  }
-  const rendered = build?.render ? build.render.drawn + build.render.cached : files.some((f) => RENDER.test(`/${f}`));
-  let keptRender = 0;
-  if (!rendered) {
-    for (const p of removed.filter((x) => RENDER.test(x))) {
-      local.set(p, { hash: published.get(p) });
-      keptRender++;
-    }
-    removed = removed.filter((p) => !RENDER.test(p));
-    if (keptRender)
-      say(`hosting: сборка без объёмных иконок — оставляю на сайте прежние (${keptRender} в icons/*/render/)`);
-  }
-  report.hosting = {
-    release: release.name,
-    version: release.version.name,
-    files: local.size,
-    added: added.length,
-    changed: changed.length,
-    removed: removed.length,
-    keptRender,
-    stampOnly,
-    uploadBytes,
-    sample: { added: added.slice(0, 30), changed: changed.slice(0, 30), removed: removed.slice(0, 30) },
-  };
-  say(
-    `hosting: файлов данных ${local.size}; новых ${added.length}, изменённых ${changed.length}, ` +
-      `убрать ${removed.length}; к загрузке ≈${kb(uploadBytes)} (gzip)` +
-      (stampOnly ? `; только метка времени — оставляю прежние: ${stampOnly}` : ''),
-  );
-  for (const [sign, list] of [
-    ['+', added],
-    ['~', changed],
-    ['−', removed],
-  ])
-    for (const p of list.slice(0, 30)) say(`  ${sign} ${p}`);
-  for (const [sign, list] of [
-    ['+', added],
-    ['~', changed],
-    ['−', removed],
-  ])
-    if (list.length > 30) say(`  ${sign} … и ещё ${list.length - 30}`);
+    const release = await currentRelease();
+    if (!release) throw new Error('у сайта нет ни одного релиза — первую выкладку делайте firebase deploy');
+    const published = await versionFiles(release.version.name);
+    say(
+      `hosting: текущий релиз ${release.version.name.split('/').pop()} от ${release.releaseTime}, файлов ${published.size}`,
+    );
 
-  if (!added.length && !changed.length && !removed.length) {
-    say('hosting: данные на сайте уже такие — выкладывать нечего');
-    report.hosting.deployed = false;
+    const local = new Map(); // «/путь» → { hash, size, gzSize }
+    const added = [];
+    const changed = [];
+    let stampOnly = 0;
+    let uploadBytes = 0;
+    for (const rel of files) {
+      const p = `/${rel}`;
+      const buf = fs.readFileSync(path.join(dataDir, rel));
+      const { gz, hash, hashes } = hostingFile(buf);
+      const pub = published.get(p);
+      // Тот же файл, сжатый на другой системе, — тот же (на хостинге остаётся прежний вариант)
+      let h = pub && hashes.has(pub) ? pub : hash;
+      if (pub && pub !== h && STAMPS[rel]) {
+        const r = await fetch(`${SITE}${p}`, { cache: 'no-store' });
+        if (r.ok && sameExceptStamp(buf.toString('utf8'), await r.text(), STAMPS[rel])) {
+          h = pub; // на хостинге остаётся прежний файл
+          stampOnly++;
+        }
+      }
+      local.set(p, { hash: h });
+      if (!pub) added.push(p);
+      else if (pub !== h) changed.push(p);
+      if (pub !== h) uploadBytes += gz.length;
+    }
+    const inRoots = (p) => roots.some((r) => (r.dir ? p.startsWith(`/${r.name}/`) : p === `/${r.name}`));
+    let removed = [...published.keys()].filter((p) => inRoots(p) && !local.has(p));
+    // Сборка не рисовала объёмные иконки (старый код, нет jar для генератора) — те, что на сайте, остаются
+    let build = null;
+    try {
+      build = JSON.parse(fs.readFileSync(path.join(dataDir, '.build.json'), 'utf8'));
+    } catch {
+      /* папка не с сервера сборки */
+    }
+    const rendered = build?.render ? build.render.drawn + build.render.cached : files.some((f) => RENDER.test(`/${f}`));
+    let keptRender = 0;
+    if (!rendered) {
+      for (const p of removed.filter((x) => RENDER.test(x))) {
+        local.set(p, { hash: published.get(p) });
+        keptRender++;
+      }
+      removed = removed.filter((p) => !RENDER.test(p));
+      if (keptRender)
+        say(`hosting: сборка без объёмных иконок — оставляю на сайте прежние (${keptRender} в icons/*/render/)`);
+    }
+    report.hosting = {
+      release: release.name,
+      version: release.version.name,
+      files: local.size,
+      added: added.length,
+      changed: changed.length,
+      removed: removed.length,
+      keptRender,
+      stampOnly,
+      uploadBytes,
+      sample: { added: added.slice(0, 30), changed: changed.slice(0, 30), removed: removed.slice(0, 30) },
+    };
+    say(
+      `hosting: файлов данных ${local.size}; новых ${added.length}, изменённых ${changed.length}, ` +
+        `убрать ${removed.length}; к загрузке ≈${kb(uploadBytes)} (gzip)` +
+        (stampOnly ? `; только метка времени — оставляю прежние: ${stampOnly}` : ''),
+    );
+    for (const [sign, list] of [
+      ['+', added],
+      ['~', changed],
+      ['−', removed],
+    ])
+      for (const p of list.slice(0, 30)) say(`  ${sign} ${p}`);
+    for (const [sign, list] of [
+      ['+', added],
+      ['~', changed],
+      ['−', removed],
+    ])
+      if (list.length > 30) say(`  ${sign} … и ещё ${list.length - 30}`);
+
+    if (!added.length && !changed.length && !removed.length) {
+      say('hosting: данные на сайте уже такие — выкладывать нечего');
+      report.hosting.deployed = false;
+      return report;
+    }
+    if (removed.length > MAX_REMOVALS && !allowRemovals) {
+      const why =
+        `с сайта убралось бы ${removed.length} файлов (больше ${MAX_REMOVALS}) — так бывает, когда сборка чего-то не умеет. ` +
+        'Посмотрите список выше; если удаление верное — публикуйте с разрешением удалять (tfc admin publish --live --allow-removals)';
+      report.hosting.blocked = why;
+      if (!dryRun) throw new Error(why);
+      say(`внимание: настоящая публикация остановится — ${why}`);
+    }
+    if (dryRun) {
+      say('пробный запуск: на хостинг ничего не выложено');
+      return report;
+    }
+    const res = await deploy({
+      sourceVersion: release.version.name,
+      roots,
+      files: local,
+      getGz: (p, h) => gzipWithHash(fs.readFileSync(path.join(dataDir, p.slice(1))), h),
+      message: message ?? 'сервер сборки: данные сборки',
+      log: (m) => say(`hosting: ${m}`),
+      lease,
+    });
+    report.hosting = { ...report.hosting, deployed: true, ...res };
     return report;
+  } finally {
+    await lease?.release();
   }
-  if (removed.length > MAX_REMOVALS && !allowRemovals) {
-    const why =
-      `с сайта убралось бы ${removed.length} файлов (больше ${MAX_REMOVALS}) — так бывает, когда сборка чего-то не умеет. ` +
-      'Посмотрите список выше; если удаление верное — публикуйте с разрешением удалять (tfc admin publish --live --allow-removals)';
-    report.hosting.blocked = why;
-    if (!dryRun) throw new Error(why);
-    say(`внимание: настоящая публикация остановится — ${why}`);
-  }
-  if (dryRun) {
-    say('пробный запуск: на хостинг ничего не выложено');
-    return report;
-  }
-  const res = await deploy({
-    sourceVersion: release.version.name,
-    roots,
-    files: local,
-    getGz: (p, h) => gzipWithHash(fs.readFileSync(path.join(dataDir, p.slice(1))), h),
-    message: message ?? 'сервер сборки: данные сборки',
-    log: (m) => say(`hosting: ${m}`),
-  });
-  report.hosting = { ...report.hosting, deployed: true, ...res };
-  return report;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

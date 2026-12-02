@@ -2,7 +2,7 @@
  * Запись в Firestore из скриптов — через REST. Токен — из сервисного ключа, если задан
  * GOOGLE_APPLICATION_CREDENTIALS (сервер сборки), иначе от имени залогиненного firebase CLI (`firebase login`).
  * Правила Firestore на такие запросы не действуют, поэтому скриптами пишутся коллекции, закрытые для сайта:
- * packUpdates, config.
+ * packUpdates, config, locks (аренда на выпуск релиза — release-lease.mjs).
  */
 import { execFileSync } from 'node:child_process';
 import { createSign } from 'node:crypto';

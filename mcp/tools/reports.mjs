@@ -56,7 +56,7 @@ async function reportDocs() {
 const line = (d) =>
   `${d.id} · ${KIND[d.report?.kind] ?? '?'} · ${d.report?.label || d.report?.type} · «${d.name}» ${kb(d.size)} · ${d.author}, ${dateOf(d.createdAt)}` +
   `${d.report?.files?.length > 1 ? ` · файлов: ${d.report.files.length}` : ''}${d.taskId ? ` · задача ${d.taskId}` : ''}` +
-  `${d.report?.meta?.verdict ? ` · приёмка: ${d.report.meta.verdict}` : ''}` +
+  `${d.report?.meta?.verdict ? ` · приёмка: ${{ passed: 'пройдена', failed: 'провалена', unknown: 'неизвестно' }[d.report.meta.verdict] ?? 'неизвестно'}` : ''}` +
   `${d.report?.note ? `\n    «${d.report.note}»` : ''}` +
   `${d.report?.meta?.decision ? `\n    решение: ${d.report.meta.decision}` : ''}`;
 

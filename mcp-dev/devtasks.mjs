@@ -16,13 +16,14 @@ const SITE = 'https://tfc-plans-fd2c.web.app/dev';
 const STATUS_RU = {
   backlog: 'потом',
   todo: 'надо',
+  queued: 'в очереди воркера',
   doing: 'в работе',
   review: 'проверка',
   done: 'готово',
   dropped: 'отменена',
 };
 const KIND_RU = { feature: 'фича', fix: 'фикс', refactor: 'рефакторинг', docs: 'доки', infra: 'инфра', idea: 'идея' };
-const OPEN = ['backlog', 'todo', 'doing', 'review'];
+const OPEN = ['backlog', 'todo', 'queued', 'doing', 'review'];
 
 export async function api(method, pathname, body) {
   const srv = packServer();
@@ -107,7 +108,7 @@ async function devList(a) {
   if (a.query) p.set('q', a.query);
   const { tasks } = await api('GET', `tasks?${p}`);
   // Сначала в работе и важные, потом по свежести
-  const rank = { doing: 0, review: 1, todo: 2, backlog: 3, done: 4, dropped: 5 };
+  const rank = { doing: 0, review: 1, todo: 2, queued: 3, backlog: 4, done: 5, dropped: 6 };
   tasks.sort((x, y) => rank[x.status] - rank[y.status] || y.priority - x.priority || y.updatedAt - x.updatedAt);
   const offset = a.offset ?? 0;
   const limit = a.limit ?? 30;
@@ -169,7 +170,11 @@ const TASK_PROPS = {
   body: str('description, markdown'),
   kind: { type: 'string', enum: Object.keys(KIND_RU), description: 'kind (default feature)' },
   area: { type: 'string', enum: ['site', 'mcp', 'addon', 'server', 'pack', 'app', 'agents', '-'], description: 'area' },
-  status: { type: 'string', enum: Object.keys(STATUS_RU), description: 'status (default todo)' },
+  status: {
+    type: 'string',
+    enum: Object.keys(STATUS_RU),
+    description: 'status (default todo); queued — to the worker queue',
+  },
   priority: int('0 low … 3 urgent (default 1)'),
   assignee: str(`agent/person nick; "me" = you (${NICK}); "-" clears`),
   branch: str('git branch, e.g. feat/dev-tracker; "-" clears'),
@@ -207,12 +212,12 @@ export const DEV_TOOLS = [
   {
     name: 'dev_list',
     description:
-      'Dev tasks (pack server, not Firestore): open ones by default (backlog/todo/doing/review), in-progress and important first. Filter by words, status (comma list), kind, area, assignee ("-" — nobody).',
+      'Dev tasks (pack server, not Firestore): open ones by default (backlog/todo/queued/doing/review), in-progress and important first. Filter by words, status (comma list), kind, area, assignee ("-" — nobody).',
     inputSchema: {
       type: 'object',
       properties: {
         query: str('words in #id, title, description, branch'),
-        status: str('comma list of backlog,todo,doing,review,done,dropped'),
+        status: str('comma list of backlog,todo,queued,doing,review,done,dropped'),
         kind: str('comma list of kinds'),
         area: str('comma list of areas'),
         assignee: str(`nick, "me" (${NICK}) or "-"`),

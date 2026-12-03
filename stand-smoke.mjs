@@ -300,9 +300,16 @@ try {
   fs.utimesSync(indexLock, oldTime, oldTime);
   assert.ok(indexLockStatus(checkout).ageSeconds >= 7200);
   fs.writeFileSync(path.join(queueDir, 'current.json'), 'null');
+  // Другой Git может завершиться между диагностикой и recovery: проверяем причину из самого отказа.
+  const blockedByGit = (error) => {
+    const prefix = 'Блокировка не признана старой и свободной: ';
+    if (!error.message.startsWith(prefix)) return false;
+    const lock = JSON.parse(error.message.slice(prefix.length));
+    return lock.gitProcesses.length > 0;
+  };
   assert.throws(
     () => recoverIndexLock(checkout, queueDir),
-    indexLockStatus(checkout).gitProcesses.length ? /старой/ : /dirty|diverged|неизвестен/,
+    (error) => /dirty|diverged|неизвестен/.test(error.message) || blockedByGit(error),
   );
   assert.ok(fs.existsSync(indexLock));
   fs.rmSync(indexLock);
@@ -314,7 +321,7 @@ try {
   fs.writeFileSync(path.join(queueDir, 'current.json'), JSON.stringify({ id: 'busy' }));
   assert.throws(
     () => recoverIndexLock(clean, queueDir),
-    indexLockStatus(clean).gitProcesses.length ? /старой/ : /занята/,
+    (error) => /занята/.test(error.message) || blockedByGit(error),
   );
   fs.writeFileSync(path.join(queueDir, 'current.json'), 'null');
   const activeGit = spawn('git', ['-C', clean, 'hash-object', '--stdin'], { stdio: ['pipe', 'ignore', 'ignore'] });
@@ -326,14 +333,14 @@ try {
     activeGit.stdin.end();
     await new Promise((resolve) => activeGit.once('close', resolve));
   }
-  // В pre-commit/pre-push родительский Git жив; отказ в восстановлении тогда обязателен.
-  if (indexLockStatus(clean).gitProcesses.length) {
-    assert.throws(() => recoverIndexLock(clean, queueDir), /старой/);
-    assert.ok(fs.existsSync(path.join(clean, '.git/index.lock')));
-  } else {
+  // В hooks родительский Git жив, в CI свободный checkout восстанавливается.
+  try {
     const repaired = recoverIndexLock(clean, queueDir);
     assert.ok(fs.existsSync(repaired.backup));
     assert.equal(repaired.runtime.ok, true);
+  } catch (error) {
+    assert.ok(blockedByGit(error), error.message);
+    assert.ok(fs.existsSync(path.join(clean, '.git/index.lock')));
   }
 
   const snapshots = { 'snapshot-A': manifest, 'snapshot-B': { ...manifest, id: 'snapshot-B' } };

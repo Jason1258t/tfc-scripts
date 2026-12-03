@@ -38,14 +38,17 @@ const save = (file, value) => {
 /** Вызывается снаружи namespace; только потомки конкретной обёртки, без чужих процессов хоста. */
 export function observeWorker(rootPid, proofFile, records = new Map()) {
   const hostNamespace = fs.readlinkSync('/proc/self/ns/net');
-  const activeOutputs = new Set();
+  const activeRoots = new Set();
   const visit = (pid, outputRoot = null) => {
     let children;
     try {
       children = read(`/proc/${pid}/task/${pid}/children`).trim().split(/\s+/).filter(Boolean).map(Number);
       const args = read(`/proc/${pid}/cmdline`).split('\0');
       const at = args.indexOf('--out');
-      if (args.includes('run') && at >= 0) outputRoot = args[at + 1];
+      if (args.includes('run') && at >= 0) {
+        outputRoot = args[at + 1];
+        activeRoots.add(outputRoot);
+      }
       if (outputRoot && path.basename(fs.readlinkSync(`/proc/${pid}/exe`)) === 'java') {
         const probe = json(`${proofFile}.json`);
         const namespace = fs.readlinkSync(`/proc/${pid}/ns/net`);
@@ -81,7 +84,6 @@ export function observeWorker(rootPid, proofFile, records = new Map()) {
           if (!cwd.split(path.sep).some((part) => part.startsWith(`${name}-`))) continue;
           const output = path.join(outputRoot, name);
           if (!fs.statSync(output).isDirectory()) continue;
-          activeOutputs.add(output);
           let record = records.get(output);
           if (!record) {
             record = { schemaVersion: 1, runId: name, probe, hostNamespace, processes: [] };
@@ -98,6 +100,6 @@ export function observeWorker(rootPid, proofFile, records = new Map()) {
     for (const child of children ?? []) visit(child, outputRoot);
   };
   visit(rootPid);
-  for (const output of records.keys()) if (!activeOutputs.has(output)) records.delete(output);
+  for (const output of records.keys()) if (!activeRoots.has(path.dirname(output))) records.delete(output);
   return records;
 }

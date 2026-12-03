@@ -8,8 +8,8 @@
  * (детям userns AppArmor-профиль запрещает capability), а systemd-user молча игнорирует PrivateNetwork (в журнале
  * юнита «lacks privileges for network namespace, proceeding without»); bwrap идёт с профилем Ubuntu, который
  * разрешает ему userns и поднятый lo. Дети bwrap capabilities не имеют — изоляции игры это не мешает: сама игра
- * прав не требует. Требования: Linux и bwrap (на test1a есть); прод-воркер обёртка не меняет — для приёмки
- * поднимается отдельный инстанс со своим очередью и сокетом, store (CAS-блобы) общий.
+ * прав не требует. Требования: Linux и bwrap. Прод-воркер запускается под этой обёрткой;
+ * внешний родитель сохраняет проверку живых Java-потомков в каждом результате SDK.
  *
  *   node scripts/stand-netns.mjs proof <файл>                      — проверить изоляцию текущего процесса (внутри ns)
  *   node scripts/stand-netns.mjs worker --proof <файл> -- <команда> — перезапуститься под bwrap, записать proof,
@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import dns from 'node:dns/promises';
+import { observeWorker } from './stand-network-evidence.mjs';
 
 const NETNS_ENV = 'TFC_STAND_NETNS';
 const inside = () => process.env[NETNS_ENV] === 'inside';
@@ -148,10 +149,10 @@ export async function netnsProof() {
     'loopback TCP работает (RCON, сервер, клиент). Провал любой строки — прогон не засчитан.',
     '',
   ].join('\n');
-  const line =
-    `Сеть: namespace ${nsLink('net') ?? 'нет'}${ok ? '' : ' — ИЗОЛЯЦИЯ ПРОВАЛЕНА'}: интерфейс только lo, ` +
-    'внешних маршрутов нет, внешний TCP блокирован, DNS недоступен, loopback TCP работает';
-  return { ok, line, text };
+  const line = ok
+    ? `Сеть: namespace ${nsLink('net')}: интерфейс только lo, внешних маршрутов нет, внешний TCP блокирован, DNS недоступен, loopback TCP работает`
+    : `Сеть: namespace ${nsLink('net') ?? 'нет'} — ИЗОЛЯЦИЯ ПРОВАЛЕНА; подробности в proof`;
+  return { ok, line, text, namespace: nsLink('net'), checkedAt: new Date().toISOString() };
 }
 
 /** Дописать proof в файл (с отметкой времени); вернуть { ok, line } */
@@ -160,6 +161,7 @@ export async function writeProof(file) {
   if (file) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${new Date().toISOString()}\n${p.text}\n`);
+    fs.writeFileSync(`${file}.json`, JSON.stringify(p, null, 2));
   }
   return p;
 }
@@ -176,11 +178,34 @@ async function workerCmd(argv) {
     const bwrap = findBwrap();
     if (!bwrap) throw new Error('bwrap не найден (на test1a есть; TFC_STAND_BWRAP — свой путь)');
     const [file, ...args] = bwrapArgs(bwrap, [process.execPath, ...process.argv.slice(1)]);
-    const r = spawnSync(file, args, {
+    if (!proofFile) throw new Error('worker: нужен --proof <файл> для доказательств каждого прогона');
+    // Не используем spawnSync: внешний родитель должен наблюдать живые процессы внутри bwrap.
+    const child = spawn(file, args, {
       stdio: 'inherit',
       env: { ...process.env, [NETNS_ENV]: 'inside' },
     });
-    process.exit(r.signal ? 128 + 15 : (r.status ?? 1));
+    let failed = false;
+    const records = new Map();
+    const timer = setInterval(() => {
+      try {
+        observeWorker(child.pid, proofFile, records);
+      } catch (error) {
+        console.error(error.message);
+        failed = true;
+        child.kill('SIGTERM');
+      }
+    }, 500);
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => child.kill(signal));
+    child.on('error', (error) => {
+      console.error(error.message);
+      clearInterval(timer);
+      process.exit(86);
+    });
+    child.on('close', (code, signal) => {
+      clearInterval(timer);
+      process.exit(failed ? 86 : signal ? 143 : (code ?? 86));
+    });
+    return;
   }
   const p = await writeProof(proofFile);
   console.log(p.line);

@@ -20,6 +20,7 @@ import { addonChains, judge, judgeStep, freeze, addonStandRetry, chainResult } f
 import { buildProfile, badShotPrefixes, menuFrameReady } from './client-stand.mjs';
 import * as remote from './stand-queue-remote.mjs';
 import * as queue from './stand-queue.mjs';
+import { buildManifest } from './stand-install.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tfc-stand-smoke-')));
@@ -415,8 +416,76 @@ try {
   git(checkout, 'remote', 'set-url', 'origin', path.join(temp, 'missing.git'));
   assert.equal(runtimeStatus(checkout, { refresh: true }).ok, false);
 
+  // Манифест установки самостоятельного worker: профиль, target, очередь frontend и дистрибутивы.
+  const home = path.join(temp, 'stand-home');
+  const base = path.join(home, 'tfc-stand/base');
+  fs.mkdirSync(path.join(home, 'tfc-stand/queue'), { recursive: true });
+  fs.mkdirSync(path.join(base, 'queue'), { recursive: true });
+  fs.mkdirSync(path.join(home, '.config/tfc'), { recursive: true });
+  fs.mkdirSync(path.join(temp, 'fake-java/bin'), { recursive: true });
+  fs.writeFileSync(path.join(temp, 'fake-java/bin/java'), 'java\n');
+  const targetFile = path.join(home, '.config/tfc/minecraft-stand-target.json');
+  const target = {
+    kind: 'local',
+    socket: path.join(base, 'queue/worker.sock'),
+    storeRoot: path.join(base, 'queue/store'),
+  };
+  fs.writeFileSync(targetFile, JSON.stringify(target));
+  const profileFile = path.join(home, 'tfc-stand/standalone-profile.json');
+  fs.writeFileSync(
+    profileFile,
+    JSON.stringify({
+      storeRoot: target.storeRoot,
+      outputRoot: path.join(home, 'tfc-stand/queue/standalone'),
+      environment: { java: { version: '21', distribution: { sha256: 'a'.repeat(64) } } },
+      runnerRoot: '/old/release',
+      identity: { version: '0.0.1', sha256: 'c'.repeat(64) },
+    }),
+  );
+  const archive = path.join(temp, 'minecraft-stand-9.9.9.tar.gz');
+  fs.writeFileSync(archive, 'fixture');
+  const installManifest = await buildManifest({
+    profile: profileFile,
+    target: targetFile,
+    archive,
+    sha256: 'b'.repeat(64),
+    java: false,
+    distribution: [`java21=${path.join(temp, 'fake-java')}`],
+    paths: {
+      installRoot: path.join(temp, 'install'),
+      unit: path.join(temp, 'unit.service'),
+      service: 'minecraft-stand-test.service',
+      legacyQueue: path.join(home, 'tfc-stand/queue'),
+    },
+  });
+  assert.equal(installManifest.schemaVersion, 1);
+  assert.equal(installManifest.service.root, path.join(base, 'queue'));
+  assert.equal(installManifest.service.socket, target.socket);
+  assert.equal(installManifest.service.unitPath, path.join(temp, 'unit.service'));
+  assert.equal(installManifest.service.name, 'minecraft-stand-test.service');
+  assert.equal(installManifest.service.activate, undefined);
+  assert.equal(installManifest.worker.path, path.join(base, 'worker.json'));
+  assert.deepEqual(
+    installManifest.queues.map((item) => item.id),
+    ['sdk', 'frontend'],
+  );
+  assert.equal(installManifest.queues[1].root, path.join(home, 'tfc-stand/queue'));
+  assert.equal(installManifest.distributions.length, 1);
+  assert.equal(installManifest.distributions[0].id, 'java21');
+  // Профиль: значения сохраняются, runnerRoot и identity задаёт установка.
+  assert.equal(installManifest.profile.values.runnerRoot, undefined);
+  assert.equal(installManifest.profile.values.identity, undefined);
+  assert.equal(installManifest.profile.values.environment.java.version, '21');
+  assert.equal(installManifest.profile.runnerRoot, true);
+  assert.equal(installManifest.profile.identity, true);
+  assert.equal(installManifest.target.values.socket, target.socket);
+  await assert.rejects(
+    buildManifest({ profile: profileFile, target: targetFile, archive, sha256: 'не-hex', java: false }),
+    /--sha256/,
+  );
+
   console.log(
-    'Стенд smoke: MCP initialize/list/item_get, API очереди, scene+world, отрицательные вердикты, совместимость профиля — OK',
+    'Стенд smoke: MCP initialize/list/item_get, API очереди, scene+world, отрицательные вердикты, совместимость профиля, манифест установки worker — OK',
   );
 } finally {
   child?.kill();

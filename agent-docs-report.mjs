@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { measureTools } from './mcp-tools-size.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CI = process.argv.includes('--ci');
@@ -28,6 +29,9 @@ const TOKEN = 3.5; // байт на токен, как в плане #28: ори
  * записью в трекере: что добавилось в файл, почему это нельзя вынести, и почему прежний потолок был неверен.
  */
 const CLASSES = [
+  // tools/list — отдельный расход каждой сессии, не сумма исходных файлов.
+  { name: 'MCP tools/list', budget: 80 * KB, metric: 'bytes', files: ['mcp:tfc-pack/tools/list'] },
+  { name: 'MCP instructions', budget: 4 * KB, metric: 'instructions', files: ['mcp:tfc-pack/instructions'] },
   // 13 КБ: корневой AGENTS.md после чистки #432 — 12,6 КБ обязательных правил, которые больше нигде не лежат
   // (пакеты, workflow, документация, команды). 12 КБ не влезали на 0,6 КБ; дальше — уже вынос, не сжатие
   {
@@ -127,10 +131,12 @@ const over = [];
 const journal = [];
 const hints = [];
 
+const mcp = await measureTools(); // Ошибка запуска/протокола останавливает и локальный отчёт, и CI.
+
 for (const c of CLASSES) {
-  for (const f of expand(c)) {
-    const rel = path.relative(ROOT, f);
-    const bytes = size(f);
+  for (const f of c.metric ? c.files : expand(c)) {
+    const rel = c.metric ? f : path.relative(ROOT, f);
+    const bytes = c.metric ? mcp[c.metric] : size(f);
     if (bytes === null) {
       if (c.files) over.push(`${rel}: нет файла`);
       continue;
@@ -145,6 +151,7 @@ for (const c of CLASSES) {
       );
     if (Number.isFinite(c.budget) && bytes > c.budget) rows.at(-1).note = 'над бюджетом';
 
+    if (c.metric) continue;
     const text = fs.readFileSync(f, 'utf8');
     if (!CI) {
       const lines = text.split('\n');
@@ -193,7 +200,10 @@ rows.sort((a, b) => b.bytes - a.bytes);
 const totB = rows.reduce((s, r) => s + r.bytes, 0);
 const totT = rows.reduce((s, r) => s + r.tok, 0);
 
-console.log(`Агентские файлы: ${rows.length}, ${fmt(totB)} ≈ ${fmtTok(totT).replace('~', '')} (байты / ${TOKEN})`);
+console.log(`MCP tfc-pack: ${mcp.count} инструментов; tools/list ${mcp.bytes} Б; инструкции ${mcp.instructions} Б.`);
+console.log(
+  `Агентские файлы и MCP: ${rows.length}, ${fmt(totB)} ≈ ${fmtTok(totT).replace('~', '')} (байты / ${TOKEN})`,
+);
 if (rows.some((r) => r.note && !r.over))
   console.log(
     '~ — над бюджетом, но в пределах зафиксированного уровня (храповик): расти нельзя, уменьшать — можно и нужно',

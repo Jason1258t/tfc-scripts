@@ -389,7 +389,7 @@ export const TOOLS = [
       'Pack KubeJS files (instance/kubejs/<layer>/…): line count and what public/kubejs.json parsed from each file (remove/replace rules, recipes, tags, items); warns if files are newer than the parse. Default — scripts; data/assets via folder or path.',
     inputSchema: {
       type: 'object',
-      properties: { ...where, limit: num('how many files (default 100)'), offset: paging.offset },
+      properties: { ...where, limit: { type: 'integer' }, offset: paging.offset },
     },
     handler: kubejsFiles,
   },
@@ -420,8 +420,8 @@ export const TOOLS = [
         path: str(
           'path from instance/kubejs, e.g. pack/server_scripts/recipes/misc.js (layer can be omitted if unambiguous)',
         ),
-        offset: num('start line (1 — beginning)'),
-        limit: num('how many lines (default 200)'),
+        offset: { type: 'integer' },
+        limit: { type: 'integer' },
         grep: str('only matching lines (regex or substring)'),
         notes: num('how many lines with parse records to list (default 60)'),
       },

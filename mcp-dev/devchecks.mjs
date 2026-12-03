@@ -104,7 +104,7 @@ export function checkTools({ api, line }) {
     {
       name: 'dev_start',
       description:
-        'Write: start work (no baseRev): status doing, assignee = you, branch. Refuses a task another agent is working on and a closed task.',
+        'Write: start work (no baseRev): status doing, assignee = you, branch. Refuses a task another agent is working on, one in the worker queue, and a closed task.',
       inputSchema: {
         type: 'object',
         properties: {

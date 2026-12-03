@@ -1,8 +1,9 @@
 /**
  * Инструменты MCP: отчёты игроков — логи и краш-репорты, загруженные `tfc report` (cli/lib/reports.mjs) на сервер
- * сборки (dev #360, lib/reports.mjs; раньше — Firestore files). reports_list — список, report_get — скачать в кеш
- * (~/.cache/tfc-plans/reports/<id>, файл с данным id не меняется), распаковать zip/gz и сразу разобрать главный файл
- * тем же log_analyze. Чтений Firestore нет: всё — GET /reports сервера сборки ключом tfc.
+ * сборки (dev #360, lib/reports.mjs; раньше — Firestore files), и отчёты стенда (dev #454). reports_list — список,
+ * report_get — скачать в кеш (~/.cache/tfc-plans/reports/<id>, файл с данным id не меняется), распаковать zip/gz
+ * и сразу разобрать главный файл тем же log_analyze. Чтений Firestore нет: всё — GET /reports сервера сборки
+ * ключом tfc.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,7 +17,7 @@ import { logAnalyze } from './logs.mjs';
 
 const SITE = 'https://tfc-plans-fd2c.web.app';
 const CACHE = path.resolve(process.env.TFC_REPORTS_CACHE ?? path.join(os.homedir(), '.cache', 'tfc-plans', 'reports'));
-const KIND = { crash: 'краш', log: 'лог' };
+const KIND = { crash: 'краш', log: 'лог', stand: 'стенд' };
 const TTL = 60_000;
 
 const kb = (n) =>
@@ -55,7 +56,9 @@ async function reportDocs() {
 const line = (d) =>
   `${d.id} · ${KIND[d.report?.kind] ?? '?'} · ${d.report?.label || d.report?.type} · «${d.name}» ${kb(d.size)} · ${d.author}, ${dateOf(d.createdAt)}` +
   `${d.report?.files?.length > 1 ? ` · файлов: ${d.report.files.length}` : ''}${d.taskId ? ` · задача ${d.taskId}` : ''}` +
-  `${d.report?.note ? `\n    «${d.report.note}»` : ''}`;
+  `${d.report?.meta?.verdict ? ` · приёмка: ${{ passed: 'пройдена', failed: 'провалена', unknown: 'неизвестно' }[d.report.meta.verdict] ?? 'неизвестно'}` : ''}` +
+  `${d.report?.note ? `\n    «${d.report.note}»` : ''}` +
+  `${d.report?.meta?.decision ? `\n    решение: ${d.report.meta.decision}` : ''}`;
 
 async function reportsList(a) {
   let list = await reportDocs();
@@ -65,7 +68,7 @@ async function reportsList(a) {
     const ws = words(a.query);
     list = list.filter((d) => {
       const hay =
-        `${d.name} ${d.report?.label} ${d.report?.type} ${d.report?.note} ${d.author} ${(d.report?.files ?? []).map((f) => f.name).join(' ')}`.toLowerCase();
+        `${d.name} ${d.report?.label} ${d.report?.type} ${d.report?.note} ${d.report?.meta?.decision ?? ''} ${d.report?.meta?.jobId ?? ''} ${d.author} ${(d.report?.files ?? []).map((f) => f.name).join(' ')}`.toLowerCase();
       return ws.every((w) => hay.includes(w));
     });
   }
@@ -188,11 +191,15 @@ export const TOOLS = [
   {
     name: 'reports_list',
     description:
-      'Logs and crash reports players uploaded to the site with `tfc report` (site «Разработка» → «Краш-репорты»/«Логи»): id, type, files, author, note. Newest first; cached 1 min.',
+      'Reports uploaded to the site: player logs and crash reports (`tfc report`, site «Разработка» → «Краш-репорты»/«Логи») and stand reports (dev #454, «Отчёты стенда»): id, type, files, author, note, stand verdict and decision. Newest first; cached 1 min.',
     inputSchema: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['crash', 'log'], description: 'only crash reports or only logs' },
+        kind: {
+          type: 'string',
+          enum: ['crash', 'log', 'stand'],
+          description: 'only crash reports, only logs or only stand reports',
+        },
         author: str('uploader nick'),
         query: str('words in name, type, note, file names'),
         ...paging,

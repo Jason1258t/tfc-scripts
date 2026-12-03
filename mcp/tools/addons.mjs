@@ -482,7 +482,7 @@ export const TOOLS = [
   {
     name: 'addon_version_put',
     description:
-      'Create (baseRevision "new") or edit an addon version (**write to the shared database**, signed with the agent nick): changelog for players in Russian Markdown («что изменилось с прошлой версии»; prefix «Важно:» for what breaks or needs action), status draft|released|withdrawn (a beta is a version with a «-» tail, 2.7.0-beta.3: released = available to `<mod>@beta` subscribers only, never the latest; the release changelog summarises its betas), checked game|server|code|none, checkedNote, date YYYY-MM-DD, jar — local jar path (records file/sha256/size; upload the file itself with `npm run tfc -- admin addon upload <jar>`). Passed fields replace, others kept.',
+      'Write addon version with agent signature; create baseRevision="new", edit with current revision. Russian player changelog, status, checked/checkedNote, date, jar metadata. Upload jar separately with tfc admin addon upload. Beta/status rules: docs/mcp-tool-details.md#addon_version_put.',
     inputSchema: {
       type: 'object',
       properties: {

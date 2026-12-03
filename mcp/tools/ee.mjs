@@ -103,7 +103,7 @@ export const TOOLS = [
   {
     name: 'ee_circuit',
     description:
-      'Run a Create: Electroenergetics circuit outside the game on the real mod classes (Inductor/Capacitor/DiodeProperties, SparseMatrix, Cholesky/LU solver; matrix and micro-tick order as Network.formMatrix + SimulationTicker; ungrounded network gets 1000 S on one node like dfsAndGround). Returns per-probe end/min/max/amplitude/mean/RMS/frequency over the measure window, L+C energy (growth check and decay without sources), optional time series. Elements, one per line or «;»: «[name:] TYPE a b value [key=val]». R ohm; L henry (i0=A, r=series ohm — the EE inductor block is r=0.1); C farad (v0=V, r=0.1 for the block); D anode cathode (needs the stand libraries); V emf a−b volts, Thevenin (r=1 default); E ideal voltage source a−b (LU solver); I amps from a through the source into b. Sources: sin=Hz phase=deg offset=…, hold=tick (value held for the whole tick like blocks) or micro (default, per micro-step). SI suffixes p n u m k M meg. Node «gnd» is grounded by default.',
+      'Simulate EE circuits on real mod classes/solver outside game. Per-probe stats, L+C energy, optional time series. Elements: [name:] TYPE a b value [key=val], lines or semicolons; R/L/C/D/V/E/I, SI suffixes, gnd default ground. REQUIRED element/source semantics: docs/mcp-tool-details.md#ee_circuit.',
     inputSchema: {
       type: 'object',
       properties: {

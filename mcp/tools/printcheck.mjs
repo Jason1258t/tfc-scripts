@@ -398,7 +398,7 @@ export const TOOLS = [
   {
     name: 'schematic_print_check',
     description:
-      'Print library schematics with the Create schematicannon on the whole-pack stand (pack_devserver, flat world, one cannon per schematic×mode in a row) and classify every problem by cause, worst group = schematic status: 1 ok (world matches, spend = materials, restart places nothing); 2 not_in_pack (blocks missing from the pack); 3 broken in ways the editor does not show (not_loaded, no_item, wrong_state, lost_data, restart_replaces); 4 unclear (missing, other_block, stuck, overspend, not_finished, stand_error) — each with block, cell count and an example cell or log excerpt. Survival mode tops up barrels from an exact bank and compares spend with requirements; restart re-runs the schematic over the finished build; reset presses «Стоп»→«Пуск» mid-print. Waits for completion (stall detection), not fixed sleeps. Machine-readable result: json=true or save=<path>. Slow: ~2 min boot + print time; one stand run at a time; call directly only. Needs npm run pack:fetch.',
+      'Print library schematics with schematicannon on full-pack stand; compare world, material spend and restart/reset. Groups: 1 ok, 2 not_in_pack, 3 hidden editor breakage, 4 unclear; includes cells/causes. json/save for machine output. Slow, call directly; needs pack:fetch. Details: docs/mcp-tool-details.md#schematic_print_check.',
     inputSchema: {
       type: 'object',
       properties: {

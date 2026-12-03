@@ -578,12 +578,12 @@ export const TOOLS = [
   {
     name: 'pack_client',
     description:
-      'Run the full pack client (NeoForge, current snapshot, all mods incl. client-only) on the remote Linux stand test1a (Xvfb, software GL): wait for the title screen or, with world, join a singleplayer world; PNG screenshots (returned as images), clean exit, then a summary — KubeJS script counts, deduplicated latest.log errors, crash report; logs copied to the Mac. For client-side checks: textures/models/GUI of an addon, client crashes, KubeJS client scripts. Goes through the stand queue (stand_submit kind=client + stand_wait in one call; waits its turn behind other agents). Slow (4–8 min + queue) — call directly only, or use stand_submit and wait in the background. direct=true — old path: own working-tree stand code over SSH, syncs the local pack cache (noPack skips); only for editing the stand itself.',
+      'Full-pack client on test1a via queue: title screen or world, PNGs, KubeJS/errors/crash summary and local logs. Combines stand_submit kind=client + stand_wait; slow (4–8 min + queue), call directly or submit asynchronously. direct bypasses queue for stand development only. Details: docs/mcp-tool-details.md#pack_client.',
     inputSchema: {
       type: 'object',
       properties: {
         world: str(
-          'join a singleplayer world: "new" — fresh creative world (cheats on) from the pack default preset (tfc:overworld; "new:<preset id>" — another), "flat" — vanilla flat (TFC Eratosthenes errors there: no map projection), or a local save folder with level.dat (a server world works); omit — title screen only',
+          'omit: title screen; new[:preset]: creative TFC/default preset; flat: no TFC map projection; path: save with level.dat',
         ),
         mods: {
           type: 'array',
@@ -594,10 +594,8 @@ export const TOOLS = [
         overlay: str('local folder copied over the game dir (config/…, kubejs/…, resourcepacks/…)'),
         shots: num('screenshots (1)'),
         interval: num('seconds between screenshots (10)'),
-        settle: num('seconds after ready (with world: after the world shows up) before the first screenshot (20)'),
-        load: num(
-          'with world: max seconds after login to wait for the loading screen to go (picture changes; 300 — software GL is slow)',
-        ),
+        settle: num('seconds after menu/world ready before first shot (20)'),
+        load: num('world loading-screen timeout seconds (300; software GL)'),
         timeout: num('max seconds to reach the menu/world (900)'),
         ready: str('regex on client.log that means ready (default: title screen, or player login with world)'),
         memory: str('-Xmx (8G)'),
@@ -605,11 +603,10 @@ export const TOOLS = [
         gameShots: {
           type: 'array',
           items: { type: 'string' },
-          description:
-            'file name prefixes of in-game PNGs in game/screenshots (made by the overlay/KubeJS during the run) to copy into results/<id>/screenshots on the Mac; plain names only',
+          description: 'plain filename prefixes of game/screenshots PNGs to copy to local results',
         },
         scene: str(
-          'devtest scene (tools/stand-scene, needs its devtest jar in mods): the scene creates a TFC world itself, the run ends on its SCENE END line instead of settle, scene-* in-game shots come back, SCENE lines go to the summary; with world — the scene runs inside that saved world (no own world or platform)',
+          'devtest scene (supply jar in mods): own TFC world, or inside world; ends on SCENE END, returns scene shots/logs',
         ),
         noPack: { type: 'boolean', description: 'direct only: skip syncing the pack cache (already on the host)' },
         direct: {
@@ -625,13 +622,11 @@ export const TOOLS = [
   {
     name: 'stand_submit',
     description:
-      'With declaration=<local JSON>, freeze and queue a self-contained client/server graph on the installed standalone worker (TFC_STAND_TARGET); requestKey deduplicates delivery, retry=<stand-id> repeats frozen inputs. Otherwise use the compatible whole-pack TFC interface on test1a (TFC_STAND_PROFILE routes execution to the pinned standalone worker) (scripts/stand-queue-remote.mjs; one run at a time, agents before background print checks) and return the job id at once. kind=server — production NeoForge dedicated server (like pack_devserver, but on test1a, snapshot staged in RAM): RCON commands, KubeJS counts/errors, deduped latest.log errors, crash. kind=client — full client (like pack_client). The host pins the pack snapshot at submission; chains/retries inherit it; isolated SHA256-verified cache per manifest; own jars/overlay/world are uploaded. Then stand_wait id=… — one call until the result instead of polling logs. wait=N waits right here up to N s.',
+      'Queue frozen whole-pack server/client job; returns id, then stand_wait once until result (no log polling). Snapshot pinned at submission/inherited by chains. declaration submits standalone JSON graph; requestKey deduplicates, retry repeats frozen inputs. Details/scenario syntax: docs/mcp-tool-details.md#stand_submit.',
     inputSchema: {
       type: 'object',
       properties: {
-        declaration: str(
-          'Local self-contained job spec JSON; freezes inputs and submits to installed standalone worker configured by TFC_STAND_TARGET, no git',
-        ),
+        declaration: str('local standalone graph JSON; freezes inputs for installed TFC_STAND_TARGET worker'),
         requestKey: str('Idempotency key for declaration submission (default job SHA256); required for retry'),
         retry: str(
           'Terminal failed/cancelled standalone job id to retry with exactly the same inputs; requires requestKey',
@@ -639,20 +634,19 @@ export const TOOLS = [
         runtime: {
           type: 'string',
           enum: ['main', 'worktree'],
-          description:
-            'main by default; worktree freezes and uploads local stand source files for this job, no manual SSH/git needed',
+          description: 'main (default); worktree freezes/uploads local stand frontend sources',
         },
         snapshot: str(
           'optional exact pack snapshot id; default pins current at submission, inherits after/world/retry',
         ),
         kind: { type: 'string', enum: ['server', 'client'], description: 'server or client stand' },
         note: str('what the run checks (shown in the queue)'),
-        after: str('run only after this job id finished and passed (else it is cancelled) — a hand-made chain'),
+        after: str('dependency job id; must pass or this job is cancelled'),
         saveWorld: {
           type: 'boolean',
           description: 'keep the world after the run as a job artifact (world/ in the results)',
         },
-        worldJob: str('start on the world saved by this job (its saveWorld); usually together with after'),
+        worldJob: str('copy saved world of successful terminal job; usually with after'),
         wait: num('seconds to wait for the result in this call (0 — return the id at once)'),
         until: str('with wait: also return early when a progress line matches this regex'),
         images: num('client: how many last PNGs to return as images (2, max 4)'),
@@ -670,14 +664,14 @@ export const TOOLS = [
         failFast: {
           type: 'boolean',
           description:
-            'server: stop sending commands after the first failure (ASSERTFAIL, command exception/syntax error, failOn, failed expect or negative check); untilLog is skipped. Commands also take "!cmd" — negative check, must fail — and "expect A=4.95±0.002 A+B-C=0±1e-7 B=5±1% C<=1e-11" — numbers (Name:1.5d / Name=1.5) from the last sent command reply. Any of these turns on the scenario: summary line «Сценарий: ПРОЙДЕН|ПРОВАЛ», scenario.json (measured/expected/tolerance), failure — non-zero result; without them runs are unchanged',
+            'server: stop scenario on first failure; commands support !cmd and expect expressions. Syntax: docs/mcp-tool-details.md#stand_submit',
         },
         failOn: { type: 'array', items: { type: 'string' }, description: 'extra reply regexes that count as failure' },
         untilLog: str('server: after commands wait for this regex in untilFile (logs/kubejs/server.log)'),
         untilFile: str('server: file for untilLog, relative to the run dir'),
         untilTimeout: num('server: max seconds for untilLog (1800)'),
         world: str(
-          'join a singleplayer world: "new" — fresh creative world (cheats on) from the pack default preset (tfc:overworld; "new:<preset id>" — another), "flat" — vanilla flat, or a local save folder with level.dat; omit — title screen only',
+          'client: omit for menu; new[:preset] creative TFC/default preset; flat; or local save path with level.dat',
         ),
         shots: num('screenshots (1)'),
         interval: num('seconds between screenshots (10)'),
@@ -691,7 +685,7 @@ export const TOOLS = [
           description: 'file name prefixes of in-game PNGs in game/screenshots to bring back',
         },
         scene: str(
-          'client: devtest scene name (tools/stand-scene; pass its devtest jar in mods) — the scene makes its own TFC world (with world/worldJob — runs inside that saved world), the run ends on SCENE END, scene-* shots come back, SCENE OK/FAIL lines in the summary',
+          'client devtest scene (jar in mods): own world or world/worldJob; SCENE END finishes; returns scene shots/logs',
         ),
         memory: str('-Xmx (server 6G, client 8G)'),
         timeout: num('max seconds to boot / reach menu or world (900)'),
@@ -702,18 +696,14 @@ export const TOOLS = [
   {
     name: 'addon_stand',
     description:
-      'Acceptance of an addon devtest scene on the full-pack client stand (scripts/addon-stand.mjs). Run: libs.sh if needed, one Gradle call `jar devtestJar` (JDK 21), jar check (every compiled main/devtest class in its jar, no split packages, modIds differ, main modId = addon.json id, Scene.class and stand.json classes in devtest), freeze both jars with SHA256 in ~/.cache/tfc-plans/addon-stand/<id>, queue a client job with both jars, the snapshot copy of the addon excluded and scene=<name>; returns the job id. job=<id>: wait for it and judge strictly — SCENE END PASS, no crash, the frozen jars were the ones loaded, no unexpected fail line (SCENE FAIL, *CLIENT … FAIL, ASSERTFAIL, stand.json failOn), every stand.json expectFail happened, every SCENE SHOT came back as a non-uniform PNG, stand.json shots present; writes verdict.json + evidence/ next to the frozen jars; task=<dev id> also logs the verdict there and attaches evidence/ + verdict.json as one zip (dev_file_put). Scenes come from devtest sources (new Scene("…")) and optional tools/<mod>/stand.json. chain=<name> (stand.json "chains"): same build/check/freeze, then queue every step as its own job, each running only after the previous one passed — server steps (RCON cmd with scenario syntax, save=true keeps the world as a job artifact), a server step with world=<step> boots a NEW server process on that saved world (restart check), a client step with world=<step> logs into it and takes shots (or runs its own scene); judges every step (stand-computed SHA256 of both jars must equal the frozen ones on each step, boot, no crash, scenario, expect regexes over the full RCON transcript rcon.txt, world saved/loaded, shots not flat) into one verdict.json and evidence/<step>/ (summary, logs, rcon.txt, scenario.json, PNGs, world/). job=<any step id> waits for the last step. retry=<step> with job=<chain job>: retry only one terminal failed/cancelled step, preserving frozen JAR SHA, overlay and original world. Refuses live/unknown states; queue deduplicates retries; combined verdict retains prior attempts. Use instead of stand_submit kind=client scene=… for addon checks.',
+      'Build/check/freeze addon + devtest jars, queue scene or stand.json chain. job waits and judges strict acceptance, writes verdict/evidence; task attaches ZIP. retry with job repeats one terminal failed/cancelled chain step with frozen jars/original world; never duplicate after timeout. Details: docs/mcp-tool-details.md#addon_stand.',
     inputSchema: {
       type: 'object',
       properties: {
         addon: str('addon folder: path (a worktree path works) or name in tools/'),
         scene: str('scene name (default: the only scene of the addon)'),
-        chain: str(
-          'chain name from tools/<mod>/stand.json "chains" instead of a scene: server save → restart → client',
-        ),
-        worldJob: str(
-          'standalone scene: use a copy of the world saved by this successful queue job instead of generating a fresh TFC world',
-        ),
+        chain: str('stand.json chain name instead of scene (server save/restart/client)'),
+        worldJob: str('scene: copy world from successful terminal queue job'),
         retry: str('failed/cancelled chain step name to retry with frozen jars and original world; requires job'),
         job: str('job id from a previous addon_stand run: wait and judge'),
         task: num('dev task number: log the verdict there'),
@@ -812,7 +802,7 @@ export const TOOLS = [
   {
     name: 'stand_runtime',
     description:
-      'Queue runtime on test1a: status reports pinned standalone worker health/identity when TFC_STAND_PROFILE is set, without Git; update=true explicitly updates the TFC frontend checkout ~/tfc-stand/print-worker/repo, not the SDK release. It refuses when a job or print check is active or the checkout has local changes/index.lock; stops the idle worker, holds the queue flock so cron cannot restart mid-update, fetches origin/main, fast-forwards, or preserves a diverged HEAD in branch archive/stand-before-update-* and moves main to origin/main; runs npm ci when package-lock.json changed; verifies the checkout and waits for the new worker.head. Use when stand_submit/addon_stand refuses because the runtime is stale; never repair the checkout by hand.',
+      'Report queue runtime/standalone worker health. update=true maintains TFC frontend checkout only, refuses active jobs or local changes, locks queue, preserves diverged HEAD and verifies worker.head. Use for stale runtime refusal; no manual checkout repair. Details: docs/mcp-tool-details.md#stand_runtime.',
     inputSchema: {
       type: 'object',
       properties: {

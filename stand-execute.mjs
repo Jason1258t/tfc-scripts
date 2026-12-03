@@ -8,6 +8,7 @@ import { ArtifactStore } from '@tfc/minecraft-stand/store';
 import { freezeJob } from '@tfc/minecraft-stand/bundle';
 import { installedIdentity } from '@tfc/minecraft-stand/identity';
 import { tfcProfile } from './stand-profile.mjs';
+import { NETWORK_EVIDENCE, validateNetworkEvidence } from './stand-network-evidence.mjs';
 
 export async function standaloneProfile(file = process.env.TFC_STAND_PROFILE) {
   if (!file) return null;
@@ -86,6 +87,17 @@ export async function finishStandalone(prepared, printed, code) {
   const stepDir = path.join(printed.output, prepared.metadata.kind);
   const out = path.join(prepared.directory, 'legacy');
   await fs.mkdir(out, { recursive: true });
+  const evidenceFile = path.join(printed.output, NETWORK_EVIDENCE);
+  const evidence = await fs
+    .readFile(evidenceFile, 'utf8')
+    .then(JSON.parse)
+    .catch((error) => {
+      if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
+      throw error;
+    });
+  const networkPassed = validateNetworkEvidence(evidence, result.runId);
+  const networkFailed = prepared.profile.networkIsolation === 'required' && !networkPassed;
+  await copyIfExists(evidenceFile, path.join(out, NETWORK_EVIDENCE));
   for (const name of ['passport.json', 'result.json', 'events.jsonl'])
     await copyIfExists(path.join(printed.output, name), path.join(out, name));
   await copyIfExists(path.join(stepDir, 'logs'), path.join(out, 'logs'));
@@ -157,11 +169,12 @@ export async function finishStandalone(prepared, printed, code) {
       throw error;
     });
   const world = (await fs.stat(path.join(out, 'world/level.dat')).catch(() => null)) ? path.join(out, 'world') : null;
-  const ok = code === 0 && result.verdict === 'passed';
+  const ok = code === 0 && result.verdict === 'passed' && !networkFailed;
   const text = [
     `Самостоятельный стенд ${prepared.profile.identity.version}; SHA256 ${prepared.profile.identity.sha256}.`,
     `Стенд сборки: снимок ${prepared.metadata.snapshot ?? '?'}, ${prepared.frozen.job.environment.loader.version}.`,
     `Приёмка: ${ok ? 'ПРОЙДЕНА' : 'ПРОВАЛЕНА'}.`,
+    ...(networkPassed ? ['Сеть: только loopback; проба воркера и внешняя проверка живой Java сохранены.'] : []),
     `свои: ${prepared.metadata.mods.join(', ') || '—'}`,
     `свои sha256: ${hashes.map((file) => `${file.name} ${file.sha256}`).join('; ') || '—'}`,
     ...(prepared.metadata.kind === 'server' && readiness && Number.isFinite(step?.result.timing?.readyMs)
@@ -178,6 +191,7 @@ export async function finishStandalone(prepared, printed, code) {
       : []),
     ...(prepared.metadata.worldSource ? [`мир: копия ${prepared.metadata.worldSource}`] : []),
     ...(world ? [`мир сохранён: ${world}`] : []),
+    ...(networkFailed ? ['Провал: нет действительного доказательства сетевой изоляции живой Java этого прогона.'] : []),
     ...failed.map((name) => `Провал: ${name}`),
     ...(result.error ? [`Ошибка: ${result.error.message}`] : []),
     ...(step?.result.error ? [`Ошибка шага: ${step.result.error}`] : []),

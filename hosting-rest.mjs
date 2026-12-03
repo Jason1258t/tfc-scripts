@@ -1,6 +1,6 @@
 /**
  * Firebase Hosting REST API (v1beta1) — частичная выкладка без firebase CLI: сервер сборки публикует данные сайта
- * сервисным ключом. Токен — тот же, что для Firestore (scripts/firestore-rest.mjs: сервисный ключ или firebase login).
+ * сервисным ключом. Токен — TFC_HOSTING_KEY, иначе GOOGLE_APPLICATION_CREDENTIALS или firebase login.
  *
  * Хеш файла у Hosting — sha256 от gzip (уровень 9) содержимого, как у firebase CLI: проверено, что для всех 7574
  * файлов данных он совпадает с опубликованным. Поэтому одинаковые файлы видны без скачивания. Байт «ОС» в заголовке
@@ -54,7 +54,9 @@ export function gzipWithHash(buf, want) {
 }
 
 async function call(method, url, body, { raw = false } = {}) {
-  const headers = { Authorization: `Bearer ${await token()}` };
+  const headers = {
+    Authorization: `Bearer ${await token({ keyFile: process.env.TFC_HOSTING_KEY || process.env.GOOGLE_APPLICATION_CREDENTIALS || null })}`,
+  };
   if (body !== undefined && !raw) headers['Content-Type'] = 'application/json';
   if (raw) headers['Content-Type'] = 'application/octet-stream';
   const r = await fetch(url.startsWith('http') ? url : `${HOSTING_API}/${url}`, {

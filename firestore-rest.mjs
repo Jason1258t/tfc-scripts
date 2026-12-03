@@ -1,6 +1,6 @@
 /**
  * Запись в Firestore из скриптов — через REST. Токен — из сервисного ключа, если задан
- * GOOGLE_APPLICATION_CREDENTIALS (сервер сборки), иначе от имени залогиненного firebase CLI (`firebase login`).
+ * TFC_FIRESTORE_KEY или GOOGLE_APPLICATION_CREDENTIALS (сервер сборки), иначе от имени залогиненного firebase CLI (`firebase login`).
  * Правила Firestore на такие запросы не действуют, поэтому скриптами пишутся коллекции, закрытые для сайта:
  * packUpdates, config, locks (аренда на выпуск релиза — release-lease.mjs).
  */
@@ -95,13 +95,17 @@ export function firebaseAuth() {
   return createRequire(import.meta.url)(path.join(firebaseToolsDir(), 'lib/auth'));
 }
 
-let cached = null;
-/** fresh — не брать токен сервисного ключа из кеша (прежний отвергнут Firestore) */
-export async function token({ fresh = false } = {}) {
-  const keyFile = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+const cached = new Map();
+/** fresh — обновить токен выбранного ключа; keyFile позволяет Hosting использовать отдельный аккаунт */
+export async function token({
+  fresh = false,
+  keyFile = process.env.TFC_FIRESTORE_KEY || process.env.GOOGLE_APPLICATION_CREDENTIALS,
+} = {}) {
   if (keyFile) {
-    if (fresh || !cached || cached.until < Date.now()) cached = await serviceAccountToken(keyFile);
-    return cached.value;
+    const file = path.resolve(keyFile);
+    if (fresh || !cached.has(file) || cached.get(file).until < Date.now())
+      cached.set(file, await serviceAccountToken(file));
+    return cached.get(file).value;
   }
   const auth = firebaseAuth();
   const acc = auth.getGlobalDefaultAccount();

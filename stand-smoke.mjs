@@ -148,21 +148,25 @@ try {
 
   frozen = freeze(temp, { main: jarFile, devtest: jarFile }, { chain: 'smoke', addon: 'smoke' });
   const c = frozen.candidate;
+  // Прогоны разных ворктри используют общий кэш: идентификаторы заданий должны быть уникальны.
+  const sourceJob = `source-${path.basename(temp)}`;
+  const failedJob = `failed-${path.basename(temp)}`;
+  const replacementJob = `replacement-${path.basename(temp)}`;
   c.jobs = [
-    { step: 'build', kind: 'server', job: 'source', argv: [] },
+    { step: 'build', kind: 'server', job: sourceJob, argv: [] },
     {
       step: 'restart',
       kind: 'server',
-      job: 'failed',
-      argv: ['--mod', c.main.path, '--world-job', 'source'],
-      worldJob: 'source',
+      job: failedJob,
+      argv: ['--mod', c.main.path, '--world-job', sourceJob],
+      worldJob: sourceJob,
     },
   ];
   c.steps = [
     { name: 'build', kind: 'server', save: true },
     { name: 'restart', kind: 'server', world: 'build' },
   ];
-  c.job = 'failed';
+  c.job = failedJob;
   const saveCandidate = () => fs.writeFileSync(path.join(frozen.dir, 'candidate.json'), JSON.stringify(c));
   saveCandidate();
   fs.mkdirSync(path.join(temp, 'world'));
@@ -172,31 +176,31 @@ try {
   const transport = {
     waitJob: async (id) => ({
       view: {
-        reason: id === 'source' || state !== 'running' ? 'final' : 'timeout',
-        job: { state: id === 'source' ? 'done' : state, ok: id === 'source' },
+        reason: id === sourceJob || state !== 'running' ? 'final' : 'timeout',
+        job: { state: id === sourceJob ? 'done' : state, ok: id === sourceJob },
       },
       local: temp,
     }),
     submit: async (kind, args, meta) => {
       submits++;
       assert.equal(kind, 'server');
-      assert.equal(args[args.indexOf('--world-job') + 1], 'source');
-      assert.equal(meta.retryOf, 'failed');
-      return { id: 'replacement' };
+      assert.equal(args[args.indexOf('--world-job') + 1], sourceJob);
+      assert.equal(meta.retryOf, failedJob);
+      return { id: replacementJob };
     },
   };
-  await assert.rejects(addonStandRetry('failed', 'restart', { transport }), /живо|неизвестно/);
+  await assert.rejects(addonStandRetry(failedJob, 'restart', { transport }), /живо|неизвестно/);
   assert.equal(submits, 0);
   state = 'error';
   const frozenBytes = fs.readFileSync(c.main.path);
   fs.appendFileSync(c.main.path, 'changed');
-  await assert.rejects(addonStandRetry('failed', 'restart', { transport }), /Изменён замороженный JAR/);
+  await assert.rejects(addonStandRetry(failedJob, 'restart', { transport }), /Изменён замороженный JAR/);
   fs.writeFileSync(c.main.path, frozenBytes);
-  const retried = await addonStandRetry('failed', 'restart', { transport });
-  assert.equal(retried.job, 'replacement');
+  const retried = await addonStandRetry(failedJob, 'restart', { transport });
+  assert.equal(retried.job, replacementJob);
   const updated = JSON.parse(fs.readFileSync(path.join(frozen.dir, 'candidate.json')));
-  assert.equal(updated.jobs[1].attempts[0].job, 'failed');
-  assert.equal(updated.jobs[1].worldJob, 'source');
+  assert.equal(updated.jobs[1].attempts[0].job, failedJob);
+  assert.equal(updated.jobs[1].worldJob, sourceJob);
   assert.equal(updated.runtimeChecked, false);
 
   const accepted = path.join(temp, 'accepted');
@@ -204,7 +208,7 @@ try {
   fs.writeFileSync(path.join(accepted, 'world', 'level.dat'), 'saved world');
   fs.writeFileSync(
     path.join(accepted, 'summary.txt'),
-    `сервер загрузился за 1 с\nмир: копия source\nмир сохранён: world\nсвои: ${c.main.file} sha256 ${c.main.sha256}\n`,
+    `сервер загрузился за 1 с\nмир: копия ${sourceJob}\nмир сохранён: world\nсвои: ${c.main.file} sha256 ${c.main.sha256}\n`,
   );
   fs.writeFileSync(path.join(accepted, 'latest.log'), 'No failures\n');
   const combined = await chainResult(
@@ -212,14 +216,14 @@ try {
     {
       timeout: 0,
       wait: async (id) => ({
-        view: { reason: 'final', job: { state: id === 'failed' ? 'error' : 'done', ok: id !== 'failed' } },
-        local: id === 'failed' ? temp : accepted,
+        view: { reason: 'final', job: { state: id === failedJob ? 'error' : 'done', ok: id !== failedJob } },
+        local: id === failedJob ? temp : accepted,
       }),
     },
   );
   assert.equal(combined.ok, true, combined.text);
-  assert.equal(combined.verdict.steps[1].attempts[0].job, 'failed');
-  assert.ok(fs.existsSync(path.join(combined.evidence, 'attempts/restart/failed/attempt.json')));
+  assert.equal(combined.verdict.steps[1].attempts[0].job, failedJob);
+  assert.ok(fs.existsSync(path.join(combined.evidence, `attempts/restart/${failedJob}/attempt.json`)));
   assert.ok(fs.existsSync(path.join(combined.evidence, 'build/world/level.dat')));
 
   const git = (cwd, ...args) =>
@@ -296,7 +300,10 @@ try {
   fs.utimesSync(indexLock, oldTime, oldTime);
   assert.ok(indexLockStatus(checkout).ageSeconds >= 7200);
   fs.writeFileSync(path.join(queueDir, 'current.json'), 'null');
-  assert.throws(() => recoverIndexLock(checkout, queueDir), /dirty|diverged|неизвестен/);
+  assert.throws(
+    () => recoverIndexLock(checkout, queueDir),
+    indexLockStatus(checkout).gitProcesses.length ? /старой/ : /dirty|diverged|неизвестен/,
+  );
   assert.ok(fs.existsSync(indexLock));
   fs.rmSync(indexLock);
   const clean = path.join(temp, 'clean');
@@ -305,7 +312,10 @@ try {
   assert.throws(() => recoverIndexLock(clean, queueDir), /старой/);
   fs.utimesSync(path.join(clean, '.git/index.lock'), oldTime, oldTime);
   fs.writeFileSync(path.join(queueDir, 'current.json'), JSON.stringify({ id: 'busy' }));
-  assert.throws(() => recoverIndexLock(clean, queueDir), /занята/);
+  assert.throws(
+    () => recoverIndexLock(clean, queueDir),
+    indexLockStatus(clean).gitProcesses.length ? /старой/ : /занята/,
+  );
   fs.writeFileSync(path.join(queueDir, 'current.json'), 'null');
   const activeGit = spawn('git', ['-C', clean, 'hash-object', '--stdin'], { stdio: ['pipe', 'ignore', 'ignore'] });
   try {
@@ -316,9 +326,15 @@ try {
     activeGit.stdin.end();
     await new Promise((resolve) => activeGit.once('close', resolve));
   }
-  const repaired = recoverIndexLock(clean, queueDir);
-  assert.ok(fs.existsSync(repaired.backup));
-  assert.equal(repaired.runtime.ok, true);
+  // В pre-commit/pre-push родительский Git жив; отказ в восстановлении тогда обязателен.
+  if (indexLockStatus(clean).gitProcesses.length) {
+    assert.throws(() => recoverIndexLock(clean, queueDir), /старой/);
+    assert.ok(fs.existsSync(path.join(clean, '.git/index.lock')));
+  } else {
+    const repaired = recoverIndexLock(clean, queueDir);
+    assert.ok(fs.existsSync(repaired.backup));
+    assert.equal(repaired.runtime.ok, true);
+  }
 
   const snapshots = { 'snapshot-A': manifest, 'snapshot-B': { ...manifest, id: 'snapshot-B' } };
   let currentSnapshot = 'snapshot-A';

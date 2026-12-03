@@ -53,44 +53,14 @@ function changedFiles(root, branch) {
     .filter(Boolean);
 }
 
-/**
- * Линт и формат-проверка изменённых веткой файлов. Бинарники — из node_modules основной копии
- * (TFC_LINT_TOOLS переопределяет путь к node_modules). Пусто — всё чисто.
- */
-function lintGate(root, wt, branch) {
-  // tools/ — submodule tfc-addons: его файлы проверяет свой репозиторий
-  const files = changedFiles(root, branch).filter(
-    (f) => f !== 'tools' && !f.startsWith('tools/') && fs.existsSync(path.join(wt, f)),
-  );
-  if (!files.length) return [];
-  const node = process.execPath;
-  const base = process.env.TFC_LINT_TOOLS ? path.resolve(process.env.TFC_LINT_TOOLS) : path.join(root, 'node_modules');
-  const ox = path.join(base, 'oxlint', 'bin', 'oxlint');
-  const pr = path.join(base, 'prettier', 'bin', 'prettier.cjs');
-  const lintFiles = files.filter((f) => /^(src|scripts|packages|cli|server)\/.*\.(ts|tsx|js|jsx|mjs|cjs)$/.test(f));
-  const fmtFiles = files.filter(
-    (f) => /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|yaml|yml)$/.test(f) && f !== 'package-lock.json',
-  );
-  const problems = [];
-  if (lintFiles.length) {
-    if (fs.existsSync(ox)) {
-      const r = runBin(node, [ox, ...lintFiles], wt);
-      if (!r.ok) problems.push(`oxlint:\n${(r.err || r.out).slice(0, 1500)}`);
-    } else problems.push('oxlint не установлен — npm install в основной копии');
-  }
-  if (fmtFiles.length) {
-    if (fs.existsSync(pr)) {
-      const r = runBin(node, [pr, '--check', ...fmtFiles], wt);
-      if (!r.ok) problems.push(`prettier --check:\n${(r.err || r.out).slice(0, 1500)}`);
-    } else problems.push('prettier не установлен — npm install в основной копии');
-  }
-  // Границы пакетов @tfc/* (scripts/repo-boundaries.mjs ветки): относительные импорты не выходят из пакета
-  const bounds = path.join(wt, 'scripts', 'repo-boundaries.mjs');
-  if (fs.existsSync(bounds) && files.some((f) => /\.(ts|tsx|js|mjs|cjs|json)$/.test(f))) {
-    const r = runBin(node, [bounds], wt);
-    if (!r.ok) problems.push(`границы пакетов:\n${(r.err || r.out).slice(0, 1500)}`);
-  }
-  return problems;
+/** Все проверки CI до коммита и слияния; ошибка базы или отсутствующий runner — отказ. */
+function lintGate(root, wt, branch, staged = false) {
+  const base = staged ? { ok: true, out: 'HEAD' } : git(['merge-base', 'main', branch], root);
+  if (!base.ok) return ['Не удалось определить базу проверок'];
+  const runner = path.join(wt, 'scripts', 'quality-check.mjs');
+  if (!fs.existsSync(runner)) return ['Нет scripts/quality-check.mjs — обновите ветку из main'];
+  const r = runBin(process.execPath, [runner, '--base', base.out], wt);
+  return r.ok ? [] : [`Проверки CI:\n${r.out}\n${r.err}`];
 }
 
 const BRANCH_TYPES = ['feat', 'refactor', 'fix'];
@@ -251,6 +221,8 @@ function commit(a) {
   if (!add.ok) throw new Error(add.err || add.out);
   const st = git(['status', '--short'], wt);
   if (!st.out) return `В ворктри ${name} нечего коммитить (чисто).`;
+  const problems = lintGate(root, wt, br, true);
+  if (problems.length) throw new Error(problems.join('\n'));
   const r = git(['commit', '-m', message], wt);
   if (!r.ok) throw new Error(r.err || r.out);
   return `Закоммичено в ${br}: ${message}\n${r.out}`;
@@ -272,6 +244,8 @@ function ship(a) {
   const mainSt = git(['status', '--short'], root).out;
   const wtSt = git(['status', '--short'], wt).out;
   const lint = lintGate(root, wt, branch);
+  if (!git(['merge-base', '--is-ancestor', 'main', branch], root).ok)
+    lint.push('Ветка отстала от main — влейте main в ворктри и повторите проверки до сдачи');
   for (const p of [addonsPointerProblem(root, wt, branch), addonsLocalProblem(wt)]) if (p) lint.push(p);
   const plan = [
     `Сдача ворктри ${name} (ветка ${branch}):`,
@@ -280,7 +254,7 @@ function ship(a) {
     `  3) git worktree remove .claude/worktrees/${name} && git branch -d ${branch}`,
     `main: ветка ${mainBr}; статус: ${mainSt || '(чисто)'}`,
     `ворктри ${name}: ${wtSt ? 'незакоммиченное: ' + wtSt : '(чисто)'}`,
-    `линт/формат изменённых файлов: ${lint.length ? 'ЕСТЬ ПРОБЛЕМЫ' : 'ок'}`,
+    `проверки CI: ${lint.length ? 'ЕСТЬ ПРОБЛЕМЫ' : 'ок'}`,
   ];
   if (!confirm)
     return [
@@ -293,7 +267,7 @@ function ship(a) {
   if (mainBr !== 'main') throw new Error(`main не на ветке main (${mainBr}) — отказываюсь`);
   if (mainSt) throw new Error(`в main есть незакоммиченное: ${mainSt}`);
   if (wtSt) throw new Error(`в ворктри ${name} есть незакоммиченное: ${wtSt}`);
-  if (lint.length) throw new Error(`линт/формат не прошли — почини и повтори:\n${lint.join('\n')}`);
+  if (lint.length) throw new Error(`проверки CI не прошли — почини и повтори:\n${lint.join('\n')}`);
   const m = git(['merge', '--no-ff', branch, '-m', `Слияние ${branch}: ${subj}`], root);
   if (!m.ok) throw new Error(`merge не удался: ${m.err || m.out}`);
   const p = git(['push', 'origin', 'main'], root);
@@ -377,7 +351,8 @@ export const TOOLS = [
   },
   {
     name: 'commit',
-    description: 'Stage all and commit in a worktree (refuses on main; message one line «Раздел: что сделано»).',
+    description:
+      'Stage all, run shared CI checks and commit in a worktree (refuses on main; message one line «Раздел: что сделано»).',
     inputSchema: {
       type: 'object',
       properties: { worktree: str('worktree short name'), message: str('commit message') },
@@ -409,4 +384,4 @@ export const TOOLS = [
   ...DEV_TOOLS,
 ];
 
-export const INSTRUCTIONS = `Git/workflow for the «TFC Studio» repo (main checkout auto-detected via git common dir; TFC_PLANS_REPO overrides). Use instead of hand-running git for the session workflow: git_state (branch/dirty/worktrees/ahead-behind), worktree_add (create .claude/worktrees/<name> + branch feat|refactor|fix/<name> from a clean main), commit (stage+commit in a worktree, refuses on main), ship (merge --no-ff into main → push origin/main → remove worktree+branch; runs oxlint + prettier --check on the branch changed files and refuses on failure; dry-run unless confirm=true), worktree_remove (remove a worktree; branch deleted only if merged). No --force; refuses on a dirty/non-main main. Dev tasks and the work log (pack server SQLite, zero Firestore reads): dev_list, dev_get → dev_update with baseRev (status, assignee, branch, report), dev_create, dev_note, dev_log (log pages), dev_find (search tasks, log, docs), dev_doc_list/dev_doc_get/dev_doc_edit/dev_doc_append/dev_doc_put (plan docs), dev_file_get/dev_file_put (attachments: screenshots, logs, stand evidence). Players' site tasks stay in tfc-pack. Tool output in Russian.`;
+export const INSTRUCTIONS = `Git/workflow for the «TFC Studio» repo (main checkout auto-detected via git common dir; TFC_PLANS_REPO overrides). Use instead of hand-running git for the session workflow: git_state (branch/dirty/worktrees/ahead-behind), worktree_add (create .claude/worktrees/<name> + branch feat|refactor|fix/<name> from a clean main), commit (stage+commit in a worktree, refuses on main), ship (merge --no-ff into main → push origin/main → remove worktree+branch; runs all shared CI checks and refuses on failure; dry-run unless confirm=true), worktree_remove (remove a worktree; branch deleted only if merged). No --force; refuses on a dirty/non-main main. Dev tasks and the work log (pack server SQLite, zero Firestore reads): dev_list, dev_get → dev_update with baseRev (status, assignee, branch, report), dev_create, dev_note, dev_log (log pages), dev_find (search tasks, log, docs), dev_doc_list/dev_doc_get/dev_doc_edit/dev_doc_append/dev_doc_put (plan docs), dev_file_get/dev_file_put (attachments: screenshots, logs, stand evidence). Players' site tasks stay in tfc-pack. Tool output in Russian.`;

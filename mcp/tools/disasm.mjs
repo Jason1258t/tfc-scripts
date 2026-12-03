@@ -704,7 +704,7 @@ export const TOOLS = [
   {
     name: 'bytecode',
     description:
-      'Compact bytecode reader (own parser, no JDK) — instead of javap in a shell. Without method: one line per method — calls, fields read/WRITTEN, strings, numbers, created classes (query — only methods mentioning it). method (regex) — the method as a per-source-line op stream without stack noise (locals by name, constants, fields, calls, branches with target lines, switch, lambdas, string concat). jar — pack jar/mod id/«minecraft»/«candidate:<file>» OR a path on disk: a .jar, a classes folder (tools/<addon>/build/classes/java/main, run/.mixin.out/class — class after mixins), a .class. diff — another version (jar or path): with class — fields/methods added/removed/changed with call/field/constant differences; with method — line diff; without class — which classes changed between two jars. Readable source — decompile.',
+      'Read bytecode without JDK: method outline or method regex → source-line op stream; diff → compare versions. jar accepts pack mod/jar, minecraft, candidate:<file>, local jar/classes folder/.class. For source use decompile. Details: docs/mcp-tool-details.md#bytecode.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -1018,34 +1018,28 @@ export const TOOLS = [
   {
     name: 'model_render',
     description:
-      'Render a block or item model as a PNG image (no client): blockstate → variant (state) → model with parent, variant and element x/y rotations, face uv and rotation, display.gui; item/generated items — layers. GeckoLib models (assets/<ns>/geo/*.geo.json; kind=geo or id ns:geo/…) — bones and cubes as in GeckoLib 4.8 with texture=, armour over a player silhouette; text lists bones, cube count, faces with UV outside the texture or on transparent areas. Resolves by layer: resource packs, KubeJS, addon folders tools/<mod>/src/main/resources (addon from a git worktree — addon=<path>), mod jars, Minecraft. EE Extras dynamic details: caps with explicit runtime contact coordinates, panelInsets with slot centers and state facing; compare/beforeAddon returns labelled before/after images, task attaches evidence. Text: model chain, source of each texture, warnings (tint, loader, missing texture).',
+      'Render block/item/model/GeckoLib as PNG without a client; text shows model/texture sources and warnings. addon selects worktree resources. EE Extras caps/panelInsets support compare/beforeAddon; task attaches evidence (write). Geometry and options: docs/mcp-tool-details.md#model_render.',
     inputSchema: {
       type: 'object',
       properties: {
-        id: str(
-          'block/item id (ee_extras:four_core_termination), model (ns:block/…) with kind=model, or GeckoLib model (miner_tools:geo/miner_helmet.geo.json)',
-        ),
+        id: str('block/item id, ns:block/model, or ns:geo/model.geo.json'),
         kind: {
           type: 'string',
           enum: ['block', 'item', 'model', 'geo'],
-          description:
-            'what to draw (default: block if it has a blockstate, else item, else model; id with geo/ or .geo.json — GeckoLib model)',
+          description: 'default: block if blockstate exists, else item/model; geo/ or .geo.json → geo',
         },
-        texture: str(
-          'for geo: model texture — ns:textures/models/armor/x.png, assets/ns/textures/….png or ns:entity/x (without it — search by model name in item/, entity/, armor/, models/armor/, block/)',
-        ),
+        texture: str('geo texture: ns:textures/…png, assets/ns/…png or ns:entity/x; omitted: auto-search'),
         bones: str('for geo: only these bones with children, comma-separated (armorHead)'),
         silhouette: {
           type: 'string',
           enum: ['auto', 'all', 'none'],
-          description:
-            'for geo: translucent player silhouette under armour — auto (parts under armorHead/armorBody/… bones with cubes, default), all (whole player), none',
+          description: 'geo armour: auto (under armour bones, default), all (whole player), none',
         },
         caps: {
           type: 'array',
           maxItems: 32,
           description:
-            'EE Extras cable caps. Runtime contact positions AFTER state orientation, in block units; outward is the cover normal. Caller verifies pair eligibility in game/mod code.',
+            'EE Extras caps: oriented runtime contacts/nodes in block units, outward normal; verify eligibility in code.',
           items: {
             type: 'object',
             properties: {
@@ -1064,8 +1058,7 @@ export const TOOLS = [
         panelInsets: {
           type: 'array',
           maxItems: 32,
-          description:
-            'EE Extras duplex panel inlets, positioned as PanelInlet.render; center is ElectricalPanelSlot.center BEFORE panel facing rotation, in block units.',
+          description: 'EE Extras inlets: slot center before panel facing rotation, block units.',
           items: {
             type: 'object',
             properties: { center: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 } },
@@ -1087,9 +1080,7 @@ export const TOOLS = [
           description: 'view: gui — as in inventory (default), top — from above, a side — from that side',
         },
         size: num('image size in pixels (256, max 1024)'),
-        addon: str(
-          'addon folder (path, e.g. .claude/worktrees/…/tools/miner-tools-mod, or a name in tools/): resources are taken from it instead of tools/ of the main checkout',
-        ),
+        addon: str('addon path (worktree allowed) or tools/ name; overrides main checkout resources'),
       },
       required: ['id'],
     },
@@ -1114,7 +1105,7 @@ export const TOOLS = [
   {
     name: 'resources_check',
     description:
-      "Check a mod's or addon's resources without a client: every block has a blockstate covering all property combinations (properties from createBlockStateDefinition bytecode incl. ancestors), property values valid, models and parents exist (incl. foreign namespaces and Minecraft), textures exist, element coordinates and angles valid, items have models (incl. items from a mod's own register helpers and item models with a name in en_us), models the code loads by path or prefix template (ModelResourceLocation.standalone) and atlas palette textures, translation keys from code (everything passed to Component.translatable — incl. ternary branches — and strings with the mod's key prefixes) and block/item names exist in en_us and ru_ru (missing in ru_ru is an error for an addon), PartialModel.of points to a model, blocks have loot.",
+      'Validate mod/addon blockstates vs bytecode properties, models/parents/textures, geometry, item/dynamic/partial models, atlases, loot and translations (code + block/item names; missing Russian is an addon error). Details: docs/mcp-tool-details.md#resources_check.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1124,7 +1115,7 @@ export const TOOLS = [
         mod: str('or a pack mod: id or jar'),
         props: { type: 'boolean', description: 'show block properties from bytecode' },
         filter: str('only messages with these words (e.g. a block id)'),
-        limit: num('lines per section (60)'),
+        limit: { type: 'integer' },
         verbose: { type: 'boolean', description: 'show info-level messages (default yes)' },
       },
     },

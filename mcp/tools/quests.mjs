@@ -376,13 +376,8 @@ export const TOOLS = [
   },
   {
     name: 'quest_chapter_put',
-    description: [
-      'Create or edit an FTB Quests chapter into an overlay folder (not the pack): writes config/ftbquests/quests/chapters/<filename>.snbt and the whole lang/ru_ru.snbt (+ en_us.snbt if en texts given) = pack file + your lines. Validates item ids/tags against the pack, dependencies, overlaps; prints new ids. Then check with pack_devserver overlay=… and hand the folder to the host (tfc admin propose).',
-      'spec: {filename (new chapter, a-z0-9_), title, subtitle, group (chapter group id from quests_list), icon (item), order, mode: merge (default; listed quests added/updated, others kept, remove:[ids]) | replace (chapter = exactly these quests),',
-      'quests: [{id (existing) | ref (new, any label for deps), title, subtitle, desc (string or lines), x, y (grid units; neighbours ~1.5 apart), size, shape, icon, deps: [ids or refs, other chapters allowed], depMode: all|one, optional,',
-      'tasks: [{id (existing; only id = keep as is) | new: item:"mod:id"|"#tag" or items:[…] (any of), count, title, optional; type:"checkmark" (title); type:"advancement", advancement, criterion}],',
-      'rewards: [{xp:N} | {item, count} | {id} keep]}]}. Text fields: string = Russian, or {ru, en}. Existing quests keep fields the spec does not mention. Start from quest_chapter format=spec to edit.',
-    ].join(' '),
+    description:
+      'Write an FTB Quests chapter overlay, not the pack. Start from quest_chapter format=spec; merge keeps unspecified quests/fields, replace replaces the chapter. Validate with stand_submit overlay, host applies via tfc admin propose. REQUIRED spec format: docs/mcp-tool-details.md#quest_chapter_put.',
     inputSchema: {
       type: 'object',
       properties: {

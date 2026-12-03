@@ -516,7 +516,7 @@ export const TOOLS = [
   {
     name: 'candidate_get',
     description:
-      'Candidate mod jar NOT in the pack (for integration analysis): register it from a local path (scratchpad), Modrinth (slug + version, newest NeoForge 1.21.1 release by default) or a direct file URL (Modrinth CDN, forgecdn, GitHub) into .cache/mcp/candidates, then report: mod ids/versions, license, deps checked against the pack like mods_check (as a replacement if the mod is already in the pack), jar-in-jar, side, content counts from lang/blockstates with ru_ru coverage, recipes by type, tags (c:), worldgen and biome modifiers, ModConfigSpec classes, mixin configs and targets also mixed by pack mods. Downloads only with download=true — ask the user first (file, source, size); without it reports what would be downloaded. No args — list registered candidates. Afterwards jar_find/jar_read/jar_grep/class_find/class_info/decompile/jar_javap accept jar="candidate:<file>". Candidates never enter the pack index (items, recipes, classes).',
+      'Inspect/register a candidate mod outside the pack index; no args lists candidates. Local path, Modrinth or URL. Download requires download=true and user approval (file/source/size); otherwise preview. Other jar tools accept candidate:<file>. Details: docs/mcp-tool-details.md#candidate_get.',
     inputSchema: {
       type: 'object',
       properties: {

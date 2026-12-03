@@ -1132,7 +1132,7 @@ export const TOOLS = [
   {
     name: 'schematic_get',
     description:
-      'One schematic from the library, read from its .nbt: summary (link, revision, size, shape, description, block counts with replacements); section=palette (states with properties and counts); section=blocks with block= words and box= (coordinates); y= — a layer as text with a legend; pos=x,y,z — block state and block-entity NBT (SNBT); section=nbt — root tags and entities. The summary includes the background schematicannon print check (pack server, 0 Firestore reads): group, checked revision and snapshot, causes of groups 2–4 by block with example cells; section=print — full: long examples, exact material spend vs schematic, addons, previous result. edited=true — the file after replacements and shape (as the site downloads it). save=<path> — write the file (edited by default; edited=false — the source). fresh=true — record from Firestore (current revision before schematic_put).',
+      'Read library .nbt: summary/revision/print status; sections palette, blocks, nbt, print; y layer, pos block NBT. edited applies replacements/shape; save writes edited file by default. fresh=true reads current revision from Firestore before edits. Details: docs/mcp-tool-details.md#schematic_get.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1184,7 +1184,8 @@ export const TOOLS = [
   },
   {
     name: 'schematic_put',
-    description: `Write to the schematic library, signed ${NICK}. Without id — upload a local .nbt (file=) as a new schematic: NBT check, duplicate check against existing sources and their processed copies (pack server), author (default ${NICK}), preview (block-colour isometric). With id + baseRevision (schematic_get fresh=true) — edit: name, description, replace (whole list) / replaceSet (single replacements, "-" removes; a filled copycat is the pair "copycat+material", also usable as a target: "minecraft:brick_stairs" → "copycats:copycat_slope+minecraft:bricks"), shape (crop/padding/platform, merged), blocks (cell edits in the source: [{ pos:"x,y,z", to?:"x,y,z" box corner, block:"ns:id[prop=v]" | "minecraft:air" (explicit air clears space when pasted) | "#remove" (no block) }] — block-entity data of replaced cells is dropped), file (new source). Refuses if the record changed since baseRevision. dryRun=true — check and show without writing.`,
+    description:
+      'Write schematic library with agent signature. New: local .nbt file, duplicate/NBT checks. Edit: id + baseRevision from schematic_get fresh=true; metadata, replace/replaceSet, shape, blocks, file. Revision conflict refused; dryRun checks only. REQUIRED cell/replacement syntax: docs/mcp-tool-details.md#schematic_put.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -950,8 +950,8 @@ export const TOOLS = [
       type: 'object',
       properties: {
         id: str('doc id or title words'),
-        offset: num('start line'),
-        limit: num('how many lines (300)'),
+        offset: { type: 'integer' },
+        limit: { type: 'integer' },
       },
       required: ['id'],
     },
@@ -989,8 +989,8 @@ export const TOOLS = [
       properties: {
         id: str('datapack id or name'),
         path: str('file path in the zip (path ending is fine)'),
-        offset: num('start line'),
-        limit: num('how many lines (300)'),
+        offset: { type: 'integer' },
+        limit: { type: 'integer' },
       },
       required: ['id'],
     },
@@ -999,7 +999,7 @@ export const TOOLS = [
   {
     name: 'datapack_put',
     description:
-      'Create or change a site datapack (**write to the shared database**, signed with the agent nick) instead of ad-hoc scripts. Without id — new (name required, namespace default tfc_plans). With id — needs baseRevision from datapack_get; only passed fields change. Files: entries replaces all; upsert adds/replaces by path; remove deletes by path; rename moves a path. kind is inferred (non-recipe → file, neoforge:false stub → remove, recipe id already in the pack → replace, else add); sourceRecipe/sourceHash kept or computed. Refused on bad JSON, path not data/<ns>/…, duplicate paths, Firestore limits; warns like the site editor (missing items/tags, KubeJS removal, changed source recipe) and when the pack has a confirmed pinned version (editing the card does not change it). dry_run — check only.',
+      'Write site datapack, signed with agent nick; no id creates (name required), edits need datapack_get baseRevision. Passed fields only; entries replaces all, upsert/remove/rename edit paths. Validates like site; dry_run checks only. Confirmed pack ZIP stays pinned. Details: docs/mcp-tool-details.md#datapack_put.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1043,7 +1043,7 @@ export const TOOLS = [
     description: 'Site KubeJS script text by lines.',
     inputSchema: {
       type: 'object',
-      properties: { id: str('id or file name'), offset: num('start line'), limit: num('how many lines (300)') },
+      properties: { id: str('id or file name'), offset: { type: 'integer' }, limit: { type: 'integer' } },
       required: ['id'],
     },
     handler: counted(kubejsSiteGet),

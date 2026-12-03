@@ -74,7 +74,8 @@ export function installCode(source, dest, repo) {
   const modules = path.join(dest, 'node_modules');
   fs.mkdirSync(path.join(modules, '@tfc'), { recursive: true });
   let dependencies = repo;
-  while (!fs.existsSync(path.join(dependencies, 'node_modules'))) {
+  // Ищем node_modules с установленными зависимостями: в ворктри бывает свой (ссылки @tfc/* на код ветки)
+  while (!fs.existsSync(path.join(dependencies, 'node_modules', '@tfc', 'minecraft-stand'))) {
     const parent = path.dirname(dependencies);
     if (parent === dependencies) throw new Error('Не найдены установленные зависимости runtime');
     dependencies = parent;

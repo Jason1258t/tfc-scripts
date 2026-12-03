@@ -235,8 +235,13 @@ try {
     fs.copyFileSync(path.join(root, 'scripts', file), path.join(checkout, 'scripts', file));
   for (const file of ['package-lock.json', 'package.json', '.gitignore'])
     fs.copyFileSync(path.join(root, file), path.join(checkout, file));
+  // Установленные зависимости — из основной копии: в ворктри node_modules может быть свой (ссылки @tfc/*)
   let dependencies = root;
-  while (!fs.existsSync(path.join(dependencies, 'node_modules'))) dependencies = path.dirname(dependencies);
+  while (!fs.existsSync(path.join(dependencies, 'node_modules', '@tfc', 'minecraft-stand'))) {
+    const parent = path.dirname(dependencies);
+    if (parent === dependencies) throw new Error('Не найдены установленные зависимости (@tfc/minecraft-stand)');
+    dependencies = parent;
+  }
   fs.symlinkSync(path.join(dependencies, 'node_modules'), path.join(checkout, 'node_modules'));
   git(checkout, 'add', '.');
   git(checkout, 'commit', '-m', 'Начальное состояние');

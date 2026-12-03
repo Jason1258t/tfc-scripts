@@ -133,6 +133,30 @@ function gitState(a) {
   return `Ворктри ${name}: ветка ${br}; статус: ${st}`;
 }
 
+/**
+ * Workspace-ссылки @tfc/* в ворктри — на код ветки, а не основной копии: иначе скрипты ворктри берут
+ * @tfc/core из основной копии и молча проверяют не тот код (нового модуля ядра просто нет).
+ */
+export function linkWorkspaces(wt) {
+  const pkgs = { core: 'packages/core', scripts: 'scripts', cli: 'cli', 'pack-server': 'server/pack-server' };
+  const dir = path.join(wt, 'node_modules', '@tfc');
+  const made = [];
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    for (const [name, rel] of Object.entries(pkgs)) {
+      const target = path.join(wt, rel);
+      if (!fs.existsSync(target)) continue;
+      const link = path.join(dir, name);
+      fs.rmSync(link, { recursive: true, force: true });
+      fs.symlinkSync(path.relative(dir, target), link, 'dir');
+      made.push(name);
+    }
+  } catch (e) {
+    return `workspace-ссылки не созданы: ${e.message}`;
+  }
+  return made.length ? `workspace-ссылки ворктри: @tfc/${made.join(', @tfc/')}` : '';
+}
+
 function worktreeAdd(a) {
   const root = repoRoot();
   const name = String(a.name ?? '').trim();
@@ -148,6 +172,7 @@ function worktreeAdd(a) {
     `Создано: ворктри .claude/worktrees/${name}, ветка ${branch}. Работай только в нём.`,
     previewHint(root, worktreeDir(root, name), name),
     sub,
+    linkWorkspaces(worktreeDir(root, name)),
   ]
     .filter(Boolean)
     .join('\n');
@@ -328,7 +353,7 @@ export const TOOLS = [
   {
     name: 'worktree_add',
     description:
-      'Create a worktree .claude/worktrees/<name> + branch <type>/<name> from main (refuses if main is dirty or not on main).',
+      'Create a worktree .claude/worktrees/<name> + branch <type>/<name> from main (refuses if main is dirty or not on main). Links the @tfc/* workspace packages to the worktree code.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -672,6 +672,7 @@ async function runStandaloneJob(id, job, cache) {
   } else
     prepared = await prepare({
       kind: job.kind,
+      report: { name: job.note?.slice(0, 200) || `Проверка ${job.kind}`, decision: job.note?.slice(0, 8000) || '' },
       args: resolveArgs(job.args),
       cache,
       profile: job.runtime.profile,
@@ -875,6 +876,8 @@ async function serve({ noPrint = false, noPull = false }) {
   writeJson(CURRENT, null);
   writeJson(path.join(QUEUE, 'worker.json'), { pid: process.pid, head: LOADED_RUNTIME.head, startedAt: now() });
   log(`исполнитель запущен (${QUEUE})`);
+  let publishing = false;
+  let lastReports = 0;
   let lastPrint = 0;
   let lastPull = Date.now();
   for (;;) {
@@ -882,6 +885,27 @@ async function serve({ noPrint = false, noPull = false }) {
     if (runtime && (!runtime.ok || runtime.head !== LOADED_RUNTIME.head)) {
       log('checkout обновлён — выхожу перед следующим заданием');
       return;
+    }
+    if (process.env.TFC_STAND_PROFILE && !publishing && Date.now() - lastReports > 60_000) {
+      lastReports = Date.now();
+      publishing = true;
+      // Сеть и упаковка отчётов не должны задерживать запуск игры и управление очередью.
+      const child = spawn(process.execPath, [path.join(HERE, 'stand-reports.mjs')], {
+        stdio: ['ignore', 'ignore', 'pipe'],
+        timeout: 180_000,
+        killSignal: 'SIGKILL',
+      });
+      let error = '';
+      child.stderr.on('data', (chunk) => {
+        error = (error + chunk).slice(-2000);
+      });
+      child.on('error', (e) => {
+        error = e.message;
+      });
+      child.on('close', (code) => {
+        publishing = false;
+        if (code !== 0) log(`Публикация отчётов стенда: ${error.trim() || `код ${code}`}; повтор через минуту`);
+      });
     }
     const next = nextJob();
     if (next) {

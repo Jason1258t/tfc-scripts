@@ -38,7 +38,7 @@ export async function checkStandalone(profile) {
   return health;
 }
 
-export async function prepareStandalone({ kind, args, cache, profile, directory, worldSource = null }) {
+export async function prepareStandalone({ kind, args, cache, profile, directory, worldSource = null, report = null }) {
   await fs.mkdir(directory, { recursive: true });
   const identity = await installedIdentity(profile.runnerRoot);
   if (identity.sha256 !== profile.identity.sha256 || identity.version !== profile.identity.version)
@@ -53,6 +53,7 @@ export async function prepareStandalone({ kind, args, cache, profile, directory,
     environment: profile.environment,
     runner: identity,
   });
+  if (report) prepared.spec.report = report;
   try {
     const frozen = await freezeJob(prepared.spec, new ArtifactStore(profile.storeRoot));
     await fs.writeFile(path.join(directory, 'declaration.json'), JSON.stringify(frozen.job, null, 2));
@@ -220,7 +221,11 @@ export async function executePrepared(prepared, { signal, onLog = () => {} } = {
   const store = new ArtifactStore(prepared.profile.storeRoot);
   const target = prepared.profile.target;
   const key = digest({ directory: prepared.directory, ref: prepared.frozen.ref });
-  const options = { key, note: 'TFC: совместимый запуск', by: process.env.TFC_AGENT_NICK ?? 'worker' };
+  const options = {
+    key,
+    note: prepared.frozen.job.report?.decision ?? 'TFC: совместимый запуск',
+    by: process.env.TFC_AGENT_NICK ?? 'worker',
+  };
   let submitted;
   try {
     submitted = await submitTarget(prepared.frozen.ref, store, target, { ...options, signal });

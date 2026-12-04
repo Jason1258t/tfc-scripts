@@ -130,10 +130,20 @@ async function scenarios({ temp, decoy }) {
   const remote = path.join(temp, 'remote.git');
   const clone = path.join(temp, 'clone');
   const worktree = path.join(temp, 'worktree');
-  const deps = path.join(ROOT, 'node_modules');
+  // Зависимости — из копии, где они установлены: в ворктри node_modules может быть только ссылки @tfc/* и кэш Vite
+  let dependencies = ROOT;
+  while (!fs.existsSync(path.join(dependencies, 'node_modules', 'oxlint', 'package.json'))) {
+    const parent = path.dirname(dependencies);
+    if (parent === dependencies) break;
+    dependencies = parent;
+  }
+  const deps = path.join(dependencies, 'node_modules');
 
   await step('Окружение', 'Временный bare remote и клон репозитория', () => {
-    assert.ok(fs.existsSync(deps), 'Нет node_modules в корне репозитория — сначала npm ci');
+    assert.ok(
+      fs.existsSync(path.join(deps, 'oxlint', 'package.json')),
+      'Нет node_modules с зависимостями репозитория — сначала npm ci',
+    );
     execFileSync('git', ['init', '--bare', '--quiet', remote], { env: CLEAN_ENV });
     execFileSync('git', ['clone', '--shared', '--quiet', ROOT, clone], { env: CLEAN_ENV, cwd: temp });
     const sourceHead = git(ROOT, 'rev-parse', 'HEAD');

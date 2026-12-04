@@ -20,30 +20,53 @@ async function target() {
     );
   return JSON.parse(await fs.readFile(file, 'utf8'));
 }
+
+/**
+ * Мост отправителя — отдельный сокет с токеном: его недоступность не должна выглядеть как ошибка Node.
+ * Прямой worker (`kind: local`) отдаёт понятные сообщения сам, там обёртка не нужна.
+ */
+async function throughBridge(connection, action) {
+  try {
+    return await action();
+  } catch (error) {
+    if (connection?.kind !== 'bridge') throw error;
+    if (error.code === 'ENOENT')
+      throw new Error(`Мост отправителя недоступен: сокета нет ${connection.socket} — служба моста не запущена?`);
+    if (error.code === 'EACCES')
+      throw new Error(`Мост отправителя недоступен: нет прав на сокет ${connection.socket}.`);
+    throw error;
+  }
+}
 export async function submitDeclaration(file, { key, note = '', by = '' } = {}) {
   const spec = JSON.parse(await fs.readFile(file, 'utf8'));
   const store = new ArtifactStore(path.join(LOCAL, 'inputs'));
   const frozen = await freezeJob(spec, store, { base: path.dirname(path.resolve(file)) });
-  const result = await submitTarget(frozen.ref, store, await target(), { key: key ?? frozen.ref.sha256, note, by });
+  const connection = await target();
+  const result = await throughBridge(connection, () =>
+    submitTarget(frozen.ref, store, connection, { key: key ?? frozen.ref.sha256, note, by }),
+  );
   return { id: result.job.id, position: result.position, ref: frozen.ref };
 }
 export async function retryDeclaration(id, key, { note = '', by = '' } = {}) {
   if (!declarationId(id)) throw new Error('retry требует id самостоятельного задания stand-…');
   if (!key) throw new Error('Для повтора нужен requestKey');
-  const result = await requestTarget(await target(), {
-    method: 'POST',
-    path: `/jobs/${id}/retry`,
-    body: { key, note, by },
-  });
+  const connection = await target();
+  const result = await throughBridge(connection, () =>
+    requestTarget(connection, {
+      method: 'POST',
+      path: `/jobs/${id}/retry`,
+      body: { key, note, by },
+    }),
+  );
   return { id: result.job.id, position: result.position, ref: result.job.ref };
 }
 export async function waitDeclaration(id, options = {}) {
   const connection = await target(),
-    view = await waitTarget(connection, id, options);
+    view = await throughBridge(connection, () => waitTarget(connection, id, options));
   let local = null;
   const pngs = [];
   if (view.reason === 'final') {
-    local = await pullTarget(connection, view.job, path.join(LOCAL, 'results', id));
+    local = await throughBridge(connection, () => pullTarget(connection, view.job, path.join(LOCAL, 'results', id)));
     if (local) {
       const walk = async (dir) => {
         for (const item of await fs.readdir(dir, { withFileTypes: true })) {
@@ -76,17 +99,24 @@ export async function waitDeclaration(id, options = {}) {
   return { view, local, pngs: pngs.sort(), gameShots: [] };
 }
 export async function cancelDeclaration(id) {
-  const result = await requestTarget(await target(), { method: 'POST', path: `/jobs/${id}/cancel` });
+  const connection = await target();
+  const result = await throughBridge(connection, () =>
+    requestTarget(connection, { method: 'POST', path: `/jobs/${id}/cancel` }),
+  );
   return { state: result.job.cancelRequested && result.job.state === 'running' ? 'cancelling' : result.job.state };
 }
-export const listDeclarations = async () => requestTarget(await target(), { path: '/jobs' });
+export const listDeclarations = async () => {
+  const connection = await target();
+  return throughBridge(connection, () => requestTarget(connection, { path: '/jobs' }));
+};
 export async function logDeclaration(id, { step, source = 'wrapper', tail = 80, grep = null } = {}) {
   const query = new URLSearchParams({
     tail: String(tail),
     stream: source === 'latest' ? 'latest' : source === 'client' ? 'stdout' : step ? 'stdout' : 'events',
   });
   if (step) query.set('step', step);
-  const result = await requestTarget(await target(), { path: `/jobs/${id}/log?${query}` });
+  const connection = await target();
+  const result = await throughBridge(connection, () => requestTarget(connection, { path: `/jobs/${id}/log?${query}` }));
   const lines = grep ? result.lines.filter((line) => new RegExp(grep, 'i').test(line)) : result.lines;
   return { ...result, source, total: lines.length, lines };
 }
@@ -108,10 +138,12 @@ export function declarationText({ view, local }) {
 }
 export function declarationsText(result) {
   return [
-    `Самостоятельный worker ${result.identity.version}; SHA256 ${result.identity.sha256}.`,
-    result.current ? `Идёт ${result.current}.` : 'Стенд свободен.',
+    result.identity
+      ? `Самостоятельный worker ${result.identity.version}; SHA256 ${result.identity.sha256}.`
+      : 'Самостоятельный worker недоступен: мост не получает его состояние.',
+    result.current ? `Идёт ${result.current}.` : result.busy ? 'Стенд занят другим заданием.' : 'Стенд свободен.',
     ...result.jobs.map(
-      (job) => `${job.id} ${states[job.state] ?? job.state} ${verdicts[job.verdict] ?? ''} — ${job.note}`,
+      (job) => `${job.id} ${states[job.state] ?? job.state} ${verdicts[job.verdict] ?? ''} — ${job.note ?? ''}`,
     ),
   ].join('\n');
 }

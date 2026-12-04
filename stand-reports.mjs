@@ -131,6 +131,11 @@ export async function publishStandReports({
   outDir = null,
 } = {}) {
   connection ??= await target(flag('--target'));
+  // Мост отправителя отдаёт только свои задания и их файлы: каталог отчётов worker ему не виден.
+  if (connection.kind === 'bridge')
+    throw new Error(
+      'Мост отправителя не отдаёт отчёты worker: публикуйте отчёт на стороне владельца очереди (TFC_STAND_TARGET на test1a) или через frontend очереди.',
+    );
   const health = await requestTarget(connection, { path: '/health' });
   if (!health.ready) throw new Error('Worker не готов');
   if (compare(health.identity?.version ?? '0', MIN_VERSION) < 0)

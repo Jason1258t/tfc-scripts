@@ -21,6 +21,18 @@ import { buildProfile, badShotPrefixes, menuFrameReady } from './client-stand.mj
 import * as remote from './stand-queue-remote.mjs';
 import * as queue from './stand-queue.mjs';
 import { buildManifest } from './stand-install.mjs';
+import {
+  cancelDeclaration,
+  declarationsText,
+  listDeclarations,
+  logDeclaration,
+  submitDeclaration,
+  waitDeclaration,
+} from './stand-declaration.mjs';
+import { serveBridge } from '@tfc/minecraft-stand/bridge';
+import { bridgeRequest } from '@tfc/minecraft-stand/bridge-client';
+import { serveQueue } from '@tfc/minecraft-stand/queue';
+import { workerRequest } from '@tfc/minecraft-stand/queue-client';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tfc-stand-smoke-')));
@@ -507,8 +519,155 @@ try {
     /--sha256/,
   );
 
+  // Ответ самостоятельного worker: свой job, чужое занятие стенда и недоступный worker (мост без worker).
+  const workerIdentity = { version: '0.10.0', sha256: 'd'.repeat(64) };
+  assert.match(declarationsText({ identity: workerIdentity, jobs: [] }), /Стенд свободен/);
+  assert.match(declarationsText({ identity: workerIdentity, current: 'stand-1', jobs: [] }), /Идёт stand-1/);
+  assert.match(declarationsText({ identity: workerIdentity, busy: true, jobs: [] }), /Стенд занят другим заданием/);
+  assert.match(declarationsText({ identity: null, jobs: [] }), /недоступен/);
+
+  // Мост отправителя: адаптер TFC через target kind=bridge — свои задания, чужие задания, недоступный мост.
+  const bridgeToken = 'ocworker-token-0123456789abcdef0123456789abcdef';
+  const otherBridgeToken = 'other-token-fedcba9876543210fedcba9876543210';
+  const stack = path.join(temp, 'bridge-stack');
+  const workerSocket = path.join(stack, 'worker.sock');
+  const bridgeSocket = path.join(stack, 'bridge.sock');
+  fs.mkdirSync(path.join(stack, 'worker'), { recursive: true });
+  const services = [];
+  const stopService = async (service) => {
+    service.controller.abort(new Error('стоп службы'));
+    await service.promise.catch(() => {});
+    fs.rmSync(service.socket, { force: true });
+  };
+  const waitFor = async (probe) => {
+    for (let attempt = 0; attempt < 300; attempt++) {
+      try {
+        if (await probe()) return;
+      } catch {
+        /* Служба ещё слушает socket. */
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error('Служба моста не поднялась');
+  };
+  const savedTarget = process.env.TFC_STAND_TARGET;
+  const savedCache = process.env.TFC_STAND_CACHE;
+  try {
+    const workerController = new AbortController();
+    const workerPromise = serveQueue({
+      root: path.join(stack, 'worker'),
+      socket: workerSocket,
+      worker: { memoryMiB: 128, capabilities: [] },
+      signal: workerController.signal,
+    });
+    services.push({ controller: workerController, promise: workerPromise, socket: workerSocket });
+    await waitFor(async () => (await workerRequest(workerSocket, { path: '/health' })).ready);
+    const bridgeController = new AbortController();
+    const bridgePromise = serveBridge({
+      root: path.join(stack, 'bridge'),
+      socket: bridgeSocket,
+      workerSocket,
+      peers: { ocworker: { token: bridgeToken }, other: { token: otherBridgeToken } },
+      signal: bridgeController.signal,
+    });
+    services.push({ controller: bridgeController, promise: bridgePromise, socket: bridgeSocket });
+    await waitFor(
+      async () => (await bridgeRequest(bridgeSocket, { path: '/bridge/health', token: bridgeToken })).protocolVersion,
+    );
+
+    const targetFile = path.join(stack, 'target.json');
+    fs.writeFileSync(targetFile, JSON.stringify({ kind: 'bridge', socket: bridgeSocket, token: bridgeToken }));
+    const otherTargetFile = path.join(stack, 'target-other.json');
+    fs.writeFileSync(
+      otherTargetFile,
+      JSON.stringify({ kind: 'bridge', socket: bridgeSocket, token: otherBridgeToken }),
+    );
+    process.env.TFC_STAND_TARGET = targetFile;
+    process.env.TFC_STAND_CACHE = path.join(stack, 'cache');
+
+    // Фикстура задания: настоящий runner и очередь, вместо игры — shell-скрипт.
+    const fixture = path.join(stack, 'fixture');
+    fs.mkdirSync(path.join(fixture, 'java', 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(fixture, 'pack'), { recursive: true });
+    fs.mkdirSync(path.join(fixture, 'candidate'), { recursive: true });
+    fs.writeFileSync(
+      path.join(fixture, 'java', 'bin', 'java'),
+      '#!/bin/sh\n/bin/mkdir -p logs\nprintf "BRIDGE LINE\\n" > logs/latest.log\n',
+    );
+    fs.chmodSync(path.join(fixture, 'java', 'bin', 'java'), 0o755);
+    const tree = { directory: path.join(fixture, 'pack') };
+    const specFile = path.join(fixture, 'stand.json');
+    fs.writeFileSync(
+      specFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        id: 'fixture-bridge',
+        basePack: tree,
+        candidate: { directory: path.join(fixture, 'candidate') },
+        environment: {
+          minecraft: { version: 'fixture', distribution: tree },
+          loader: { version: 'fixture', distribution: tree },
+          java: { version: 'fixture', distribution: { directory: path.join(fixture, 'java') } },
+        },
+        resources: { memoryMiB: 64, capabilities: [] },
+        limits: { prepareSeconds: 30, totalSeconds: 60 },
+        steps: [
+          {
+            id: 'server',
+            kind: 'server',
+            backend: 'jvm',
+            after: [],
+            timeoutSeconds: 20,
+            launch: { args: [] },
+            checks: [{ id: 'exit', type: 'process-exit' }],
+            artifacts: ['logs'],
+          },
+        ],
+      }),
+    );
+
+    const submitted = await submitDeclaration(specFile, { key: 'smoke-bridge', by: 'OpenCode' });
+    assert.match(submitted.id, /^stand-/);
+    const final = await waitDeclaration(submitted.id, { timeout: 30 });
+    assert.equal(final.view.reason, 'final');
+    assert.equal(final.view.job.state, 'done');
+    // Пути worker отправителю не раскрываются, результаты приходят файлами.
+    assert.equal(final.view.job.output, undefined);
+    assert.match(fs.readFileSync(path.join(final.local, 'server', 'logs', 'latest.log'), 'utf8'), /BRIDGE LINE/);
+    const own = await listDeclarations();
+    assert.equal(own.jobs.length, 1);
+    assert.equal(own.jobs[0].id, submitted.id);
+    assert.match(declarationsText(own), /Самостоятельный worker/);
+    assert.match(
+      (await logDeclaration(submitted.id, { source: 'latest', step: 'server' })).lines.join('\n'),
+      /BRIDGE LINE/,
+    );
+    assert.equal((await cancelDeclaration(submitted.id)).state, 'done');
+
+    // Чужой отправитель: своих заданий нет, чужое задание недоступно.
+    process.env.TFC_STAND_TARGET = otherTargetFile;
+    assert.equal((await listDeclarations()).jobs.length, 0);
+    await assert.rejects(() => logDeclaration(submitted.id, {}), /не найдено или принадлежит/);
+    await assert.rejects(() => cancelDeclaration(submitted.id), /не найдено или принадлежит/);
+
+    // Мост не запущен: сообщение на русском, а не ошибка Node.
+    const missingTarget = path.join(stack, 'target-missing.json');
+    fs.writeFileSync(
+      missingTarget,
+      JSON.stringify({ kind: 'bridge', socket: path.join(stack, 'нет.sock'), token: bridgeToken }),
+    );
+    process.env.TFC_STAND_TARGET = missingTarget;
+    await assert.rejects(() => listDeclarations(), /Мост отправителя недоступен/);
+  } finally {
+    if (savedTarget === undefined) delete process.env.TFC_STAND_TARGET;
+    else process.env.TFC_STAND_TARGET = savedTarget;
+    if (savedCache === undefined) delete process.env.TFC_STAND_CACHE;
+    else process.env.TFC_STAND_CACHE = savedCache;
+    while (services.length) await stopService(services.pop());
+  }
+
   console.log(
-    'Стенд smoke: MCP initialize/list/item_get, API очереди, scene+world, отрицательные вердикты, совместимость профиля, манифест установки worker — OK',
+    'Стенд smoke: MCP initialize/list/item_get, API очереди, scene+world, отрицательные вердикты, совместимость профиля, манифест установки worker, ответы самостоятельного worker, мост отправителя — OK',
   );
 } finally {
   child?.kill();

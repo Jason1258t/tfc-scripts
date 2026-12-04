@@ -479,7 +479,7 @@ try {
   );
   const archive = path.join(temp, 'minecraft-stand-9.9.9.tar.gz');
   fs.writeFileSync(archive, 'fixture');
-  const installManifest = await buildManifest({
+  const installOptions = {
     profile: profileFile,
     target: targetFile,
     archive,
@@ -492,7 +492,8 @@ try {
       service: 'minecraft-stand-test.service',
       legacyQueue: path.join(home, 'tfc-stand/queue'),
     },
-  });
+  };
+  const installManifest = await buildManifest(installOptions);
   assert.equal(installManifest.schemaVersion, 1);
   assert.equal(installManifest.service.root, path.join(base, 'queue'));
   assert.equal(installManifest.service.socket, target.socket);
@@ -518,6 +519,39 @@ try {
     buildManifest({ profile: profileFile, target: targetFile, archive, sha256: 'не-hex', java: false }),
     /--sha256/,
   );
+
+  // Drop-in сетевой изоляции: systemd перекрывает им ExecStart, поэтому установка ведёт его вместе с выпуском.
+  assert.equal(installManifest.service.dropIns, undefined);
+  const dropIn = path.join(temp, 'unit.service.d', 'network.conf');
+  fs.mkdirSync(path.dirname(dropIn), { recursive: true });
+  fs.writeFileSync(dropIn, '[Service]\nExecStart=\nExecStart=/bin/true\n');
+  const withDropIn = await buildManifest(installOptions);
+  assert.deepEqual(withDropIn.service.dropIns, [{ path: dropIn }]);
+  // Без готового drop-in обёртка создаёт его: команда запуска под bwrap, {cli} — путь к коду выпуска.
+  const freshUnit = path.join(temp, 'fresh', 'unit.service');
+  const wrapper = path.join(temp, 'stand-netns.mjs');
+  fs.writeFileSync(wrapper, '// фикстура\n');
+  const withWrapper = await buildManifest({
+    ...installOptions,
+    netnsWrapper: wrapper,
+    paths: { ...installOptions.paths, unit: freshUnit },
+  });
+  assert.equal(withWrapper.service.dropIns.length, 1);
+  assert.equal(withWrapper.service.dropIns[0].path, path.join(temp, 'fresh', 'unit.service.d', 'network.conf'));
+  assert.ok(withWrapper.service.dropIns[0].command.includes(wrapper));
+  assert.ok(withWrapper.service.dropIns[0].command.includes('{cli}'));
+  assert.ok(withWrapper.service.dropIns[0].command.includes(path.join(base, 'queue')));
+  // Обёртка на хосте — признак изолированного worker: drop-in создаётся и без явного пути.
+  const withHostWrapper = await buildManifest({
+    ...installOptions,
+    paths: {
+      ...installOptions.paths,
+      unit: freshUnit,
+      netnsWrapper: wrapper,
+    },
+  });
+  assert.equal(withHostWrapper.service.dropIns.length, 1);
+  assert.ok(withHostWrapper.service.dropIns[0].command.includes(wrapper));
 
   // Ответ самостоятельного worker: свой job, чужое занятие стенда и недоступный worker (мост без worker).
   const workerIdentity = { version: '0.10.0', sha256: 'd'.repeat(64) };

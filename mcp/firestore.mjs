@@ -10,9 +10,17 @@ import { envValue } from './env.mjs';
 // Ключ сервисного аккаунта только для MCP (TFC_FIRESTORE_KEY в .mcp.json, пример — scripts/mcp/firestore-key.example.md):
 // его токен не отзывает firebase CLI. Нет файла — как раньше, от имени firebase login.
 const KEY = envValue('TFC_FIRESTORE_KEY');
-if (KEY && !process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-  if (fs.existsSync(KEY)) process.env.GOOGLE_APPLICATION_CREDENTIALS = KEY;
-  else console.error(`[tfc-pack] ключа ${KEY} нет — Firestore от имени firebase login`);
+if (KEY) {
+  // .mcp.json может передать шаблон `${TFC_FIRESTORE_KEY:-…}` или `~` как есть — envValue раскрыл его. Дальше ключ
+  // читают без envValue (scripts/firestore-rest.mjs), поэтому кладём в окружение уже готовый путь.
+  if (fs.existsSync(KEY)) {
+    process.env.TFC_FIRESTORE_KEY = KEY;
+    if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) process.env.GOOGLE_APPLICATION_CREDENTIALS = KEY;
+  } else {
+    delete process.env.TFC_FIRESTORE_KEY; // несуществующий путь читать нельзя — остаётся firebase login
+    if (!process.env.GOOGLE_APPLICATION_CREDENTIALS)
+      console.error(`[tfc-pack] ключа ${KEY} нет — Firestore от имени firebase login`);
+  }
 }
 
 // Токен держим 45 мин, но firebase CLI может отозвать его раньше (обновление из другой сессии) — тогда api() на 401

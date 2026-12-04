@@ -12,6 +12,9 @@
  * Аргументы: JSON в строке, @файл или «-» (stdin). Флаги: --timeout <с> (300, 0 — без предела), --out <папка> для
  * картинок (иначе временная), --json (ответ сервера как есть), --verbose (журнал сервера в stderr).
  * Выход: 0 — успех, 1 — ошибка инструмента или сервера, 2 — неверный вызов, 124 — истёк тайм-аут.
+ *
+ * Окружение сервера — из .mcp.json; `${VAR}` / `${VAR:-default}` и `~` в нём раскрываются здесь (не каждый агент
+ * раскрывает шаблон в конфиге), своя переменная окружения важнее записи из .mcp.json.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { expandHome, interpolateEnv } from './env-value.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_TIMEOUT = 300;
@@ -61,12 +65,22 @@ function readToolArgs(raw) {
   return args;
 }
 
+/**
+ * Значения сервера из .mcp.json: шаблоны `${VAR:-…}` и `~` раскрываем сами — не все агенты раскрывают запись в
+ * конфиге, а буквальный шаблон доехал бы до сервера путём к ключу.
+ */
+function serverEnv(server) {
+  const env = {};
+  for (const [name, value] of Object.entries(server.env ?? {})) env[name] = expandHome(interpolateEnv(value).trim());
+  return env;
+}
+
 /** Сеанс с сервером: запрос → ответ по id; поток ошибок копится для сообщения о падении */
 function connect(server, { timeout, verbose }) {
   // Своя переменная важнее записи ${VAR:-default} из .mcp.json; `node` — этот же, в GUI-агенте PATH может быть другим
   const child = spawn(server.command === 'node' ? process.execPath : server.command, server.args ?? [], {
     cwd: ROOT,
-    env: { ...server.env, ...process.env },
+    env: { ...serverEnv(server), ...process.env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const pending = new Map();

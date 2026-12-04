@@ -2,20 +2,14 @@
  * Переменные окружения MCP-серверов (tfc-pack и tfc-plans-dev). Не все агенты раскрывают в конфиге запись
  * `${VAR:-default}` — Kimi Work передаёт её как есть, — поэтому раскрываем сами.
  */
-import os from 'node:os';
+import { expandHome, interpolateEnv } from '../env-value.mjs';
 
 /** Значение переменной; нераскрытое `${VAR}` / `${VAR:-default}` раскрывается здесь, `~` в начале — домашний каталог */
 export function envValue(name) {
   const raw = process.env[name]?.trim();
   if (!raw) return undefined;
-  const value = raw
-    .replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (whole, v, def) => {
-      const x = process.env[v]?.trim();
-      // Сама переменная содержит свою же нераскрытую запись — значит, снаружи она не задана
-      return x && x !== raw && !x.includes('${') ? x : (def ?? '');
-    })
-    .trim();
-  return value ? value.replace(/^~(?=\/|$)/, os.homedir()) : undefined;
+  const value = interpolateEnv(raw).trim();
+  return value ? expandHome(value) : undefined;
 }
 
 const NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cursor: 'Cursor', opencode: 'OpenCode' };

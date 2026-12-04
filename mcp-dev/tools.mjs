@@ -5,6 +5,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEV_TOOLS } from './devtasks.mjs';
@@ -314,6 +315,31 @@ function worktreeRemove(a) {
     .join('\n');
 }
 
+/**
+ * Smoke-проверка защитного workflow Git hooks: настоящие pre-commit/pre-push в изолированных копиях
+ * (временный bare remote, клон и связанный ворктри). Без живого origin, без сети и без Firestore.
+ * Протокол — файл: приложи его к задаче через dev_file_put.
+ */
+function hooksSmoke(a) {
+  const root = repoRoot();
+  const name = String(a.worktree ?? '').trim();
+  const from = name ? worktreeDir(root, name) : root;
+  if (name && !validName(name)) throw new Error('worktree — kebab-case');
+  if (name && !fs.existsSync(from)) throw new Error(`Ворктри ${name} нет`);
+  const runner = path.join(from, 'scripts', 'git-hooks-smoke.mjs');
+  if (!fs.existsSync(runner)) throw new Error('Нет scripts/git-hooks-smoke.mjs — обновите ветку из main');
+  const dir = path.join(os.homedir(), '.cache', 'tfc-plans', 'git-hooks-smoke');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `protocol-${new Date().toISOString().replace(/[:.]/g, '-')}.md`);
+  const r = runBin(process.execPath, [runner, '--protocol', file, '--short'], from);
+  if (!r.ok) throw new Error(`Смоук Git hooks не прошёл:\n${r.out}\n${r.err}\nПротокол: ${file}`);
+  return [
+    `Смоук Git hooks: OK (${name ? `ворктри ${name}` : 'основная копия'}).`,
+    `Протокол: ${file}`,
+    'Приложи к задаче: dev_file_put task=<id> path=<файл>.',
+  ].join('\n');
+}
+
 const str = (description) => ({ type: 'string', description });
 
 export const TOOLS = [
@@ -376,6 +402,16 @@ export const TOOLS = [
     handler: ship,
   },
   {
+    name: 'hooks_smoke',
+    description:
+      'Run the git-hooks smoke (isolated clone + linked worktree + temp bare remote): refusals and successful commit/push, shared hooksPath, git env cleanup. worktree — whose code to check (default: main checkout). Returns the protocol file path for dev_file_put.',
+    inputSchema: {
+      type: 'object',
+      properties: { worktree: str('worktree short name (optional; default — main checkout)') },
+    },
+    handler: hooksSmoke,
+  },
+  {
     name: 'worktree_remove',
     description: 'Remove a worktree and delete its branch (branch only if merged).',
     inputSchema: { type: 'object', properties: { worktree: str('worktree short name') }, required: ['worktree'] },
@@ -384,4 +420,4 @@ export const TOOLS = [
   ...DEV_TOOLS,
 ];
 
-export const INSTRUCTIONS = `Git/workflow for the «TFC Studio» repo (main checkout auto-detected via git common dir; TFC_PLANS_REPO overrides). Use instead of hand-running git for the session workflow: git_state (branch/dirty/worktrees/ahead-behind), worktree_add (create .claude/worktrees/<name> + branch feat|refactor|fix/<name> from a clean main), commit (stage+commit in a worktree, refuses on main), ship (merge --no-ff into main → push origin/main → remove worktree+branch; runs all shared CI checks and refuses on failure; dry-run unless confirm=true), worktree_remove (remove a worktree; branch deleted only if merged). No --force; refuses on a dirty/non-main main. Dev tasks and the work log (pack server SQLite, zero Firestore reads): dev_list, dev_get → dev_update with baseRev (status, assignee, branch, report), dev_create, dev_note, dev_log (log pages), dev_find (search tasks, log, docs), dev_doc_list/dev_doc_get/dev_doc_edit/dev_doc_append/dev_doc_put (plan docs), dev_file_get/dev_file_put (attachments: screenshots, logs, stand evidence). Players' site tasks stay in tfc-pack. Tool output in Russian.`;
+export const INSTRUCTIONS = `Git/workflow for the «TFC Studio» repo (main checkout auto-detected via git common dir; TFC_PLANS_REPO overrides). Use instead of hand-running git for the session workflow: git_state (branch/dirty/worktrees/ahead-behind), worktree_add (create .claude/worktrees/<name> + branch feat|refactor|fix/<name> from a clean main), commit (stage+commit in a worktree, refuses on main), ship (merge --no-ff into main → push origin/main → remove worktree+branch; runs all shared CI checks and refuses on failure; dry-run unless confirm=true), worktree_remove (remove a worktree; branch deleted only if merged), hooks_smoke (проверка Git hooks в изолированных копиях; отдаёт файл протокола). No --force; refuses on a dirty/non-main main. Dev tasks and the work log (pack server SQLite, zero Firestore reads): dev_list, dev_get → dev_update with baseRev (status, assignee, branch, report), dev_create, dev_note, dev_log (log pages), dev_find (search tasks, log, docs), dev_doc_list/dev_doc_get/dev_doc_edit/dev_doc_append/dev_doc_put (plan docs), dev_file_get/dev_file_put (attachments: screenshots, logs, stand evidence). Players' site tasks stay in tfc-pack. Tool output in Russian.`;

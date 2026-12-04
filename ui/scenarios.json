@@ -650,6 +650,19 @@
       "note": "окно задачи разработки"
     },
     {
+      "name": "dev.worker",
+      "path": "/dev?section=queue",
+      "waitFor": "main",
+      "note": "текущая задача, очередь и история попыток воркера; нужен вход игрока"
+    },
+    {
+      "name": "dev.worker.dark",
+      "path": "/dev?section=queue",
+      "waitFor": "main",
+      "theme": "dark",
+      "note": "панель воркера в тёмной теме; нужен вход игрока"
+    },
+    {
       "name": "dev.task-log",
       "path": "/dev?task=94",
       "waitFor": "[role=dialog]",
@@ -672,6 +685,58 @@
         {
           "wait": 900
         }
+      ]
+    },
+    {
+      "name": "notifications.types.light",
+      "path": "/",
+      "waitFor": "main",
+      "theme": "light",
+      "fullPage": false,
+      "actions": [
+        {
+          "eval": "(async()=>{await new Promise(resolve=>setTimeout(resolve,200));const {toast}=await import('/src/shared/ui/Toast/index.ts');toast.dismiss();toast.success('Изменения сохранены',{duration:Infinity});toast.warning('Сначала укажите ник (вверху справа) — им подписываются правки',{duration:Infinity});toast.error(new Error('Не удалось загрузить изображение. Попробуйте ещё раз.'),{duration:Infinity});})()"
+        },
+        { "wait": "[data-sonner-toast][data-mounted='true']" }
+      ]
+    },
+    {
+      "name": "notifications.copy.light",
+      "path": "/",
+      "waitFor": "main",
+      "theme": "light",
+      "fullPage": false,
+      "actions": [
+        {
+          "eval": "(async()=>{await new Promise(resolve=>setTimeout(resolve,200));const {toast}=await import('/src/shared/ui/Toast/index.ts');toast.dismiss();toast.copyText('Dev-задача #482 «Обновление алёртов» — dev_get id=482 — https://tfc-plans-fd2c.web.app/dev?task=482');})()"
+        },
+        { "wait": "[data-sonner-toast][data-mounted='true']" }
+      ]
+    },
+    {
+      "name": "notifications.types.dark",
+      "path": "/",
+      "waitFor": "main",
+      "theme": "dark",
+      "fullPage": false,
+      "actions": [
+        {
+          "eval": "(async()=>{await new Promise(resolve=>setTimeout(resolve,200));const {toast}=await import('/src/shared/ui/Toast/index.ts');toast.dismiss();toast.success('Изменения сохранены',{duration:Infinity});toast.warning('Сначала укажите ник (вверху справа) — им подписываются правки',{duration:Infinity});toast.error(new Error('Не удалось загрузить изображение. Попробуйте ещё раз.'),{duration:Infinity});})()"
+        },
+        { "wait": "[data-sonner-toast][data-mounted='true']" }
+      ]
+    },
+    {
+      "name": "notifications.copy.dark",
+      "path": "/",
+      "waitFor": "main",
+      "theme": "dark",
+      "fullPage": false,
+      "actions": [
+        {
+          "eval": "(async()=>{await new Promise(resolve=>setTimeout(resolve,200));const {toast}=await import('/src/shared/ui/Toast/index.ts');toast.dismiss();toast.copyText('Dev-задача #482 «Обновление алёртов» — dev_get id=482 — https://tfc-plans-fd2c.web.app/dev?task=482');})()"
+        },
+        { "wait": "[data-sonner-toast][data-mounted='true']" }
       ]
     }
   ]

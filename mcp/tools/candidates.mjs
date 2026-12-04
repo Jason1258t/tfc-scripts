@@ -319,7 +319,7 @@ function summary(jar, r, origin) {
         `  вложенный ${a.path.slice(a.path.indexOf('!') + 1)} (${a.mods.map((x) => `${x.id} ${x.version}`).join(', ')}):`,
       );
     for (const d of deps) {
-      const st = after.check(d).status;
+      const st = after.statusOf(after.check(d));
       if (BAD.includes(st) && !(st === 'missing' && d.side === 'CLIENT')) bad++;
       out.push(`  ${BAD.includes(st) ? '✗' : ' '} ${after.depLine({ id: d.owner }, d)}`);
     }

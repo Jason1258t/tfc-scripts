@@ -402,14 +402,15 @@ async function newDeps(m, target, neoforge) {
       );
     for (const d of deps) {
       const r = after.check(d);
+      const st = after.statusOf(r);
       const was = oldMeta.deps.find((x) => x.owner === d.owner && x.id === d.id);
       const diff = !was
         ? ' (новая)'
         : was.range !== d.range || was.type !== d.type
           ? ` (было ${was.type} ${was.range})`
           : '';
-      if (BAD.includes(r.status) && !(r.status === 'missing' && d.side === 'CLIENT')) bad++;
-      out.push(`  ${BAD.includes(r.status) ? '✗' : ' '} ${after.depLine({ id: d.owner }, d)}${diff}`);
+      if (BAD.includes(st) && !(st === 'missing' && d.side === 'CLIENT')) bad++;
+      out.push(`  ${BAD.includes(st) ? '✗' : ' '} ${after.depLine({ id: d.owner }, d)}${diff}`);
     }
   }
   const gone = oldMeta.deps.filter(
@@ -424,8 +425,8 @@ async function newDeps(m, target, neoforge) {
     if (o.jar === top.path || o.jar.startsWith(`${top.path}!`)) continue;
     for (const d of after.depsOf(o)) {
       if (!newIds.includes(d.id) && !oldIds.includes(d.id)) continue;
-      const now = before.check(d).status;
-      const then = after.check(d).status;
+      const now = before.statusOf(before.check(d));
+      const then = after.statusOf(after.check(d));
       const broke = BAD.includes(then) && !BAD.includes(now);
       if (broke) bad++;
       rev.push(

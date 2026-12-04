@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WORK } from '../data.mjs';
+import { MODS, WORK } from '../data.mjs';
 import {
   ACC,
   annotationText,
@@ -37,6 +37,7 @@ import {
   jarOwner,
   mixinConfig,
   oneClass,
+  parseToml,
   rangeMin,
   readClass,
   subtypes,
@@ -1202,6 +1203,74 @@ function jarGrep(a) {
 
 // ---------------------------------------------------------------- mods_check
 
+/** Конфиг загрузчика FML в снимке сборки: <снимок>/config/fml.toml (рядом с jar) */
+const FML_CONFIG = path.join(path.dirname(MODS), 'config', 'fml.toml');
+
+let fmlCache = { sig: undefined, value: null };
+
+/**
+ * dependencyOverrides из config/fml.toml — как их читает загрузчик (FML 4, FMLConfig.load): карта «id мода → правила»,
+ * где «-id» снимает ограничение мода на другой мод (все его зависимости на этот id), «+id» — мод грузится после id.
+ * Правило без знака +/- загрузчик пропускает с ошибкой в логе. → { file, exists, map: Map<id, {remove, order}>, bad }
+ */
+function fmlOverrides() {
+  let sig = null;
+  let text = null;
+  try {
+    sig = fs.statSync(FML_CONFIG).mtimeMs;
+    text = fs.readFileSync(FML_CONFIG, 'utf8');
+  } catch {
+    /* файла нет — переопределений нет */
+  }
+  if (fmlCache.value && fmlCache.sig === sig) return fmlCache.value;
+  const map = new Map();
+  const bad = [];
+  if (text !== null) {
+    let raw = {};
+    try {
+      raw = parseToml(text);
+    } catch {
+      bad.push('файл не разобрался');
+    }
+    for (const [modId, value] of Object.entries(raw.dependencyOverrides ?? {})) {
+      const entry = { remove: [], order: [] };
+      for (const item of Array.isArray(value) ? value : [value]) {
+        const s = String(item);
+        if (!s.startsWith('+') && !s.startsWith('-')) {
+          bad.push(`${modId}: «${s}» — нужен знак + или -`);
+          continue;
+        }
+        (s[0] === '-' ? entry.remove : entry.order).push(s.slice(1));
+      }
+      if (entry.remove.length || entry.order.length) map.set(modId, entry);
+    }
+  }
+  const value = { file: FML_CONFIG, exists: text !== null, map, bad };
+  fmlCache = { sig, value };
+  return value;
+}
+
+/** Строки о переопределениях для ответа: что учтено, что загрузчик пропустит */
+function overrideLines(ov, present) {
+  if (!ov.exists) return [`dependencyOverrides из config/fml.toml: файла нет (${ov.file}) — переопределений нет.`];
+  const lines = [];
+  for (const [id, e] of ov.map) {
+    const parts = [];
+    if (e.remove.length) parts.push(`снято ограничение на ${e.remove.join(', ')}`);
+    if (e.order.length) parts.push(`загрузка после ${e.order.join(', ')} (порядок, не версия)`);
+    const missing = [...e.remove, ...e.order].filter((x) => !present.has(x));
+    lines.push(
+      `dependencyOverrides из config/fml.toml (учтены): ${id} — ${parts.join('; ')}${
+        missing.length ? `; в сборке нет: ${missing.join(', ')}` : ''
+      }.`,
+    );
+  }
+  if (!lines.length) lines.push('dependencyOverrides из config/fml.toml: не заданы.');
+  for (const b of ov.bad)
+    lines.push(`! dependencyOverrides из config/fml.toml: ${b} — запись проигнорирована (загрузчик тоже).`);
+  return lines;
+}
+
 /** Все моды сборки: id → [{ id, version, name, jar, nested }] — jar модов и вложенные (jar-in-jar) */
 function modUniverse() {
   const present = new Map();
@@ -1222,7 +1291,8 @@ function chosen(list) {
 
 /**
  * Проверка зависимостей по сборке (как у FML). swap — { jar, archive }: jar сборки (с его вложенными) заменить
- * архивом вне сборки (archiveMods — скачанная новая версия мода). → { present, active, version, depsOf, check, depLine }
+ * архивом вне сборки (archiveMods — скачанная новая версия мода). → { present, active, version, depsOf, depsAll,
+ * check, depLine, overrides }
  */
 export function depContext({ minecraft, neoforge, swap } = {}) {
   const present = modUniverse();
@@ -1248,7 +1318,11 @@ export function depContext({ minecraft, neoforge, swap } = {}) {
     const c = chosen(list);
     active.push({ id, ...c, deps: c.deps ?? jarMeta(c.jar).deps });
   }
-  const depsOf = (m) => m.deps.filter((d) => d.owner === m.id);
+  const overrides = fmlOverrides();
+  /** Ограничение снято переопределением fml.toml: FML выкидывает все зависимости мода-владельца на этот id */
+  const dropped = (ownerId, depId) => overrides.map.get(ownerId)?.remove.includes(depId) === true;
+  const depsAll = (m) => m.deps.filter((d) => d.owner === m.id);
+  const depsOf = (m) => depsAll(m).filter((d) => !dropped(m.id, d.id));
   // FML (VersionSupportMatrix, loader 4.0.42): на Minecraft 1.21.1 зависимость от minecraft засчитывается, если
   // диапазон включает 1.21, от neoforge — если включает 21.0.166; версия «0.0NONE» подходит к любому диапазону
   const fits = (id, v, range) =>
@@ -1260,18 +1334,19 @@ export function depContext({ minecraft, neoforge, swap } = {}) {
     const v = version(d.id);
     const has = v !== null || (d.id === 'neoforge' && !nf);
     if (d.id === 'neoforge' && !nf) return { status: 'unknown', v };
+    let status;
     if (d.type === 'required') {
-      if (!has) return { status: 'missing', v };
-      return fits(d.id, v, d.range) ? { status: 'ok', v } : { status: 'version', v };
-    }
-    if (d.type === 'optional')
-      return !has ? { status: 'absent', v } : fits(d.id, v, d.range) ? { status: 'ok', v } : { status: 'version', v };
-    if (d.type === 'incompatible')
-      return has && fits(d.id, v, d.range) ? { status: 'incompatible', v } : { status: 'ok', v };
-    if (d.type === 'discouraged')
-      return has && fits(d.id, v, d.range) ? { status: 'discouraged', v } : { status: 'ok', v };
-    return { status: 'ok', v };
+      if (!has) status = 'missing';
+      else status = fits(d.id, v, d.range) ? 'ok' : 'version';
+    } else if (d.type === 'optional') status = !has ? 'absent' : fits(d.id, v, d.range) ? 'ok' : 'version';
+    else if (d.type === 'incompatible') status = has && fits(d.id, v, d.range) ? 'incompatible' : 'ok';
+    else if (d.type === 'discouraged') status = has && fits(d.id, v, d.range) ? 'discouraged' : 'ok';
+    else status = 'ok';
+    // Снятое переопределением ограничение загрузчик не проверяет — помечаем, но вердикт оставляем настоящий
+    return dropped(d.owner, d.id) ? { status, v, dropped: true } : { status, v };
   };
+  /** Вердикт для отчёта: снятое переопределением ограничение проблемой не считается */
+  const statusOf = (r) => (r.dropped ? 'ok' : r.status);
   const SAY = {
     missing: 'нет мода',
     version: 'не та версия',
@@ -1283,13 +1358,15 @@ export function depContext({ minecraft, neoforge, swap } = {}) {
   };
   const depLine = (m, d) => {
     const r = check(d);
-    return `${d.type} ${d.id} ${d.range}${d.side !== 'BOTH' ? ` [${d.side === 'CLIENT' ? 'только клиент' : 'только сервер'}]` : ''} → ${r.v ?? '—'}: ${SAY[r.status]}${d.reason ? ` (${d.reason})` : ''}`;
+    const side = d.side !== 'BOTH' ? ` [${d.side === 'CLIENT' ? 'только клиент' : 'только сервер'}]` : '';
+    const ov = r.dropped ? ' — снято переопределением fml.toml (загрузчик не проверяет)' : '';
+    return `${d.type} ${d.id} ${d.range}${side} → ${r.v ?? '—'}: ${SAY[r.status]}${d.reason ? ` (${d.reason})` : ''}${ov}`;
   };
-  return { present, active, version, depsOf, check, depLine, mc, nf };
+  return { present, active, version, depsOf, depsAll, check, statusOf, depLine, mc, nf, overrides, dropped };
 }
 
 function modsCheck(a) {
-  const { present, active, depsOf, check, depLine, mc, nf } = depContext(a);
+  const { present, active, depsOf, depsAll, check, statusOf, depLine, mc, nf, overrides } = depContext(a);
   if (a.mod) {
     const id = String(a.mod);
     let list = present.get(id);
@@ -1306,6 +1383,14 @@ function modsCheck(a) {
       out.push(`копии: ${list.map((x) => `${x.version} в ${x.jar}`).join('; ')} → берётся ${c.version}`);
     const deps = depsOf(m);
     out.push(`зависимости (${deps.length}):`, ...deps.map((d) => `  ${depLine(m, d)}`));
+    const droppedDeps = depsAll(m).filter((d) => check(d).dropped);
+    if (droppedDeps.length)
+      out.push(
+        `снято переопределением fml.toml (${droppedDeps.length}):`,
+        ...droppedDeps.map((d) => `  ${depLine(m, d)}`),
+      );
+    const ov = overrides.map.get(c.id);
+    if (ov?.order.length) out.push(`порядок загрузки (fml.toml): после ${ov.order.join(', ')}`);
     const rev = [];
     for (const o of active) for (const d of depsOf(o)) if (d.id === c.id) rev.push(`  ${o.id}: ${depLine(o, d)}`);
     out.push(`от него зависят (${rev.length}):`, ...rev);
@@ -1330,7 +1415,7 @@ function modsCheck(a) {
         if (lo && (!nfMin || compareVersions(lo, nfMin.v) > 0)) nfMin = { v: lo, by: m.id };
       }
       const r = check(d);
-      if (['missing', 'version', 'incompatible', 'discouraged'].includes(r.status)) {
+      if (['missing', 'version', 'incompatible', 'discouraged'].includes(statusOf(r))) {
         if (a.side === 'server' && d.side === 'CLIENT') continue;
         if (a.side === 'client' && d.side === 'SERVER') continue;
         const sev = r.status === 'discouraged' || (r.status === 'missing' && d.side === 'CLIENT') ? '·' : '✗';
@@ -1357,7 +1442,8 @@ function modsCheck(a) {
   for (const [key, p] of pairs) problems.push(`· одинаковые классы (${p.n}) в ${key}, например ${dotted(p.sample)}`);
   const head = [
     `Модов: ${present.size} (jar: ${jarList().length}, вложенных библиотек: ${nestedJars().length}); Minecraft ${mc}; NeoForge ${nf ?? 'не задан'}${nfMin ? `; минимум по модам — ${nfMin.v} (${nfMin.by})` : ''}.`,
-    `Проблем: ${problems.filter((p) => p.startsWith('✗')).length} серьёзных (✗ — FML не запустится), ${problems.filter((p) => p.startsWith('·')).length} замечаний (·)${a.side ? `, сторона ${a.side}` : ''}. Правила — как в FML 4 (ModSorter): зависимости другой стороны не проверяются; dependencyOverrides из config/fml.toml не учтены.`,
+    `Проблем: ${problems.filter((p) => p.startsWith('✗')).length} серьёзных (✗ — FML не запустится), ${problems.filter((p) => p.startsWith('·')).length} замечаний (·)${a.side ? `, сторона ${a.side}` : ''}. Правила — как в FML 4 (ModSorter): зависимости другой стороны не проверяются.`,
+    ...overrideLines(overrides, present),
   ];
   return `${head.join('\n')}\n${page(problems.sort(), a, (p) => [p], 60)}`;
 }
@@ -1368,7 +1454,7 @@ export const TOOLS = [
   {
     name: 'class_find',
     description:
-      'Find classes in all pack jars (incl. nested jar-in-jar; Minecraft+NeoForge — platform=true): name part, full name or glob (*Furnace*, net.dries007.tfc.**.Firepit*). Class kind, parent, jar and mod; mixin targets.',
+      'Find classes in all pack jars (incl. nested jar-in-jar): name part, full name or glob (*Furnace*, net.dries007.tfc.**.Firepit*). Class kind, parent, jar and mod; mixin targets.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1515,7 +1601,7 @@ export const TOOLS = [
   {
     name: 'mods_check',
     description:
-      "Check pack dependencies from neoforge.mods.toml of all jars (and nested): missing required mod, wrong version, incompatible together, mod in two jars, same classes in different jars, minimum NeoForge version. mod — one mod's dependencies, who depends on it, what it bundles.",
+      'Check pack dependencies from neoforge.mods.toml of all jars (incl. nested): missing required mod, wrong version, incompatible together, mod in two jars, same classes in two jars, minimum NeoForge version; dependencyOverrides from config/fml.toml applied. mod — its dependencies, who depends on it, what it bundles.',
     inputSchema: {
       type: 'object',
       properties: {

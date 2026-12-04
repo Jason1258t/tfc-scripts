@@ -10,6 +10,7 @@
  * git-переменных окружения (GIT_DIR/GIT_INDEX_FILE) — проверка не должна смотреть в чужой индекс.
  *
  * В клоне набор проверок ограничен (--only lint,docs,format): полный набор (стенд, медиа, типы) проверяет CI.
+ * Изменённые подмодули переносятся как gitlink в индекс клона, без копирования их каталогов.
  * Протокол — в файл (--protocol) и в stdout; в dev-задачу его кладёт dev_file_put.
  */
 import assert from 'node:assert/strict';
@@ -157,7 +158,13 @@ async function scenarios({ temp, decoy }) {
     // Текущее состояние рабочей копии (включая незакоммиченное) — клон должен проверяться тем же кодом.
     const changed = git(ROOT, 'diff', '--name-only', '--diff-filter=ACMRD', 'HEAD').split('\n').filter(Boolean);
     const untracked = git(ROOT, 'ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean);
+    const gitlinks = [];
     for (const file of [...new Set([...changed, ...untracked])]) {
+      const gitlink = /^160000 ([0-9a-f]+) 0\t/.exec(git(ROOT, 'ls-files', '--stage', '--', file));
+      if (gitlink) {
+        gitlinks.push([file, gitlink[1]]);
+        continue;
+      }
       const from = path.join(ROOT, file);
       const to = path.join(clone, file);
       if (!fs.existsSync(from)) {
@@ -169,6 +176,8 @@ async function scenarios({ temp, decoy }) {
       fs.chmodSync(to, fs.statSync(from).mode & 0o777);
     }
     git(clone, 'add', '-A');
+    // Указатель относится к другому репозиторию: сохраняем его после add, не трогая индекс исходного ворктри.
+    for (const [file, hash] of gitlinks) git(clone, 'update-index', '--add', '--cacheinfo', `160000,${hash},${file}`);
     if (gitTry(clone, 'status', '--porcelain').out.trim())
       git(clone, '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'Смоук: текущее состояние');
     // База для push: только временный bare remote, живой origin не участвует.

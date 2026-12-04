@@ -83,7 +83,10 @@ try {
     ]);
   if (want('stand')) run('Стенд без Minecraft и SSH', path.join(ROOT, 'scripts/stand-smoke.mjs'));
   if (want('media')) run('Файловый API', path.join(ROOT, 'scripts/media-smoke.mjs'));
-  if (want('worker')) run('Воркер: выбор модели', path.join(ROOT, 'server/opencode-worker/smoke.mjs'));
+  if (want('worker')) {
+    run('Воркер: выбор модели', path.join(ROOT, 'server/opencode-worker/smoke.mjs'));
+    run('Воркер: контракты очереди', path.join(ROOT, 'server/opencode-worker/contracts.mjs'));
+  }
   if (want('types')) run('Типы', require.resolve('typescript/bin/tsc'), ['-b']);
   if (want('layers')) run('Границы слоёв', path.join(ROOT, 'scripts/ui/boundaries.mjs'));
   if (want('packages')) run('Границы пакетов', path.join(ROOT, 'scripts/repo-boundaries.mjs'));

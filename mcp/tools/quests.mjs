@@ -342,8 +342,9 @@ function questChapterPut(a) {
 
 // ---------------------------------------------------------------- описания
 
+// Адреса машины в схемах нет: размер tools/list (бюджет npm run agent:docs) не зависит от того, где лежит репозиторий
 const overlayArg = str(
-  `overlay folder (game-dir layout: config/ftbquests/quests/…) read over the pack; default for quest_chapter_put — ${DEFAULT_OVERLAY}`,
+  `overlay folder (game-dir layout: config/ftbquests/quests/…) read over the pack; default for quest_chapter_put — .cache/mcp/quests-overlay in the main folder of the repo`,
 );
 
 export const TOOLS = [

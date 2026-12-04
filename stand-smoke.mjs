@@ -36,7 +36,11 @@ import { serveQueue } from '@tfc/minecraft-stand/queue';
 import { workerRequest } from '@tfc/minecraft-stand/queue-client';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tfc-stand-smoke-')));
+// Сокеты моста — путь до 100 байт (проверяет serveQueue); во временном каталоге macOS он длиннее — тогда /tmp
+const socket = (dir) => path.join(dir, 'tfc-stand-smoke-XXXXXX', 'bridge-stack', 'worker.sock');
+const tempRoots = [os.tmpdir(), '/tmp'];
+const tempRoot = tempRoots.find((dir) => Buffer.byteLength(socket(fs.realpathSync(dir))) <= 100) ?? tempRoots[0];
+const temp = fs.realpathSync(fs.mkdtempSync(path.join(tempRoot, 'tfc-stand-smoke-')));
 let child;
 let frozen;
 try {

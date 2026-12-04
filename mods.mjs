@@ -16,8 +16,8 @@
  * Использование:  npm run mods          (пересобрать, используя кеш)
  *                 npm run mods -- --fresh  (скачать всё заново)
  *
- * Из кода: buildMods({ modsDir, outDir, cacheDir, fresh }) — папка jar, папка данных сайта (вместо public/)
- * и кеша (вместо .cache/); по умолчанию — как у npm run mods.
+ * Из кода: buildMods({ modsDir, outDir, cacheDir, fresh, overrides }) — папка jar, папка данных сайта (вместо public/)
+ * и кеша (вместо .cache/); overrides — ресурспаки и слои KubeJS поверх jar; по умолчанию — как у npm run mods.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -43,6 +43,7 @@ import { MODS as MCP_MODS } from './mcp/data.mjs';
 import { PACK_MODS } from './pack-cache.mjs';
 import { platform, setPlatformAssets } from './mcp/jars.mjs';
 import { hiddenItems } from './mods/visibility/index.mjs';
+import { openJar } from './mods/zipfile.mjs';
 
 const MC_VERSION = '1.21.1';
 
@@ -163,6 +164,67 @@ function prepareMod(src) {
   );
   git('-C', dir, 'sparse-checkout', 'set', '--no-cone', ...paths);
   return dir;
+}
+
+/** Распакованный ресурспак из zip — как временная папка кеша; обновляется, если zip новее */
+function unpackResourcePack(file, cacheDir) {
+  const dir = path.join(cacheDir, 'resourcepacks', path.basename(file).replace(/\.zip$/i, ''));
+  let packed = '';
+  try {
+    const st = fs.statSync(file);
+    packed = `${st.size}:${Math.round(st.mtimeMs)}`;
+    if (fs.readFileSync(path.join(dir, '.source'), 'utf8') === packed) return dir;
+  } catch {
+    /* ещё не распаковывали */
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  const jar = openJar(file);
+  for (const e of jar.getEntries()) {
+    if (e.isDirectory || !e.entryName.startsWith('assets/')) continue;
+    const target = path.join(dir, ...e.entryName.split('/'));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, e.getData());
+  }
+  if (fs.existsSync(dir)) fs.writeFileSync(path.join(dir, '.source'), packed);
+  return dir;
+}
+
+/**
+ * Корни ресурсов поверх jar (ресурспаки и папки слоёв KubeJS — каждая со своим assets/; zip распаковывается).
+ * Как в игре: перебивают модели и текстуры модов, в том числе ванильные; порядок в списке — приоритет.
+ */
+function registerOverrides(entries, cacheDir) {
+  for (const entry of entries) {
+    let dir = typeof entry === 'string' ? entry : entry?.dir;
+    if (!dir || !fs.existsSync(dir)) continue;
+    if (fs.statSync(dir).isFile()) {
+      if (!/\.zip$/i.test(dir)) continue;
+      // Распакованная папка рядом — она и есть, zip пропускаем (как MCP resources.mjs)
+      if (fs.existsSync(dir.replace(/\.zip$/i, ''))) dir = dir.replace(/\.zip$/i, '');
+      else dir = unpackResourcePack(dir, cacheDir);
+    }
+    const assets = path.join(dir, 'assets');
+    if (!fs.existsSync(assets)) continue;
+    for (const e of fs.readdirSync(assets, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      const list = overrideRoots.get(e.name) ?? [];
+      if (!list.includes(assets)) list.push(assets);
+      overrideRoots.set(e.name, list);
+    }
+  }
+}
+
+/** Слои поверх jar для npm run mods: instance/resourcepacks и assets KubeJS (прямо или в слоях kubejs/<слой>/) */
+function defaultOverrides() {
+  const dirs = [];
+  const rp = path.join(ROOT, 'instance', 'resourcepacks');
+  if (fs.existsSync(rp)) for (const name of fs.readdirSync(rp).sort()) dirs.push(path.join(rp, name));
+  const kjs = path.join(ROOT, 'instance', 'kubejs');
+  if (fs.existsSync(kjs)) {
+    if (fs.existsSync(path.join(kjs, 'assets'))) dirs.push(kjs);
+    for (const name of fs.readdirSync(kjs).sort()) dirs.push(path.join(kjs, name));
+  }
+  return dirs;
 }
 
 /** Список jar папки модов с размером и датой — по нему понимаем, что сборка изменилась */
@@ -364,8 +426,17 @@ function addRoot(ns, root) {
  * ванили, поэтому текстуры minecraft ищем сначала здесь; модели ванили моды не перебивают.
  */
 const vanillaTextureRoots = [];
+/**
+ * Ресурспаки и assets KubeJS — слои выше модов, как в игре: перебивают и модели, и текстуры (в том числе ванильные;
+ * так вёдра Firmalife в kubejs/assets становятся деревянными). ns → корни в порядке загрузки, первый найденный файл.
+ */
+const overrideRoots = new Map();
 /** Первый существующий файл <root>/<ns>/<rel> среди корней namespace */
 function findAsset(ns, rel) {
+  for (const root of overrideRoots.get(ns) ?? []) {
+    const file = path.join(root, ns, rel);
+    if (fs.existsSync(file)) return file;
+  }
   const roots = assetRoots.get(ns) ?? [];
   for (const root of ns === 'minecraft' && rel.startsWith('textures/') ? [...vanillaTextureRoots, ...roots] : roots) {
     const file = path.join(root, ns, rel);
@@ -566,7 +637,9 @@ function writeRecipes(recipes, OUT_RECIPES) {
 
 /**
  * Собирает данные сайта из jar папки modsDir в outDir (items.json, recipes.json, icons/ …). neoforge — версия загрузчика
- * (ресурсы NeoForge для иконок, если нет своего platform). Возвращает { items, icons, render } — render: счёт объёмных иконок.
+ * (ресурсы NeoForge для иконок, если нет своего platform).
+ * overrides — ресурспаки и слои KubeJS поверх jar (папки с assets/ или zip): в игре они перебивают модели и текстуры.
+ * Возвращает { items, icons, render } — render: счёт объёмных иконок.
  */
 export async function buildMods({
   modsDir = DEFAULT_MODS,
@@ -574,6 +647,7 @@ export async function buildMods({
   cacheDir = DEFAULT_CACHE,
   fresh: freshRun = false,
   neoforge = null,
+  overrides = null,
 } = {}) {
   assertModsPresent({ modsDir, outDir, cacheDir });
   const MODS_DIR = modsDir;
@@ -587,10 +661,13 @@ export async function buildMods({
   // Состояние прошлого запуска в этом же процессе (другая папка модов) не должно просочиться
   for (const m of [assetRoots, modelCache, textureIndex, copied]) m.clear();
   vanillaTextureRoots.length = 0;
+  overrideRoots.clear();
   fs.mkdirSync(CACHE, { recursive: true });
   fs.mkdirSync(outDir, { recursive: true });
   const vanillaDir = await prepareVanilla();
   const vanillaRoot = path.join(vanillaDir, 'assets');
+  // Ресурспаки и KubeJS — раньше jar: их модели и текстуры и есть вид в игре
+  registerOverrides(overrides ?? defaultOverrides(), cacheDir);
   addRoot('minecraft', vanillaRoot);
   /** Пары (namespace, корень), откуда читаем переводы и перечисляем предметы */
   const sources = [{ ns: 'minecraft', root: vanillaRoot }];
@@ -745,7 +822,8 @@ export async function buildMods({
 
   // Модели блоков для схем (block-models/<ns>.json), текстуры граней — в icons/
   const blockstates = [];
-  for (const [ns, roots] of assetRoots) {
+  for (const ns of new Set([...assetRoots.keys(), ...overrideRoots.keys()])) {
+    const roots = [...(overrideRoots.get(ns) ?? []), ...(assetRoots.get(ns) ?? [])];
     const seenBs = new Set();
     for (const root of roots) {
       const dir = path.join(root, ns, 'blockstates');
@@ -762,7 +840,7 @@ export async function buildMods({
   const partialModels = [];
   for (const ns of PARTIAL_NAMESPACES) {
     const seen = new Set();
-    for (const root of assetRoots.get(ns) ?? []) {
+    for (const root of [...(overrideRoots.get(ns) ?? []), ...(assetRoots.get(ns) ?? [])]) {
       const dir = path.join(root, ns, 'models', 'block');
       if (!fs.existsSync(dir)) continue;
       for (const f of fs.readdirSync(dir, { recursive: true })) {

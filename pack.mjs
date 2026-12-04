@@ -180,6 +180,25 @@ function writeSources(file, parts) {
 // ---------------------------------------------------------------- main
 
 /**
+ * Слои ресурсов поверх jar из папки сборки: ресурспаки и assets KubeJS — в игре они перебивают модели и текстуры
+ * модов. Порядок — как у MCP (scripts/mcp/resources.mjs): сначала ресурспаки, затем слои KubeJS.
+ */
+function assetOverrides(root) {
+  const out = [];
+  const rp = path.join(root, 'resourcepacks');
+  if (isDir(rp)) for (const f of fs.readdirSync(rp).sort()) out.push(path.join(rp, f));
+  const kjs = path.join(root, 'kubejs');
+  if (!isDir(kjs)) return out;
+  // Снимок сервера: kubejs/assets сразу; импорт tfc: слои kubejs/<слой>/assets
+  if (fs.existsSync(path.join(kjs, 'assets'))) out.push(kjs);
+  for (const name of fs.readdirSync(kjs).sort()) {
+    const dir = path.join(kjs, name);
+    if (isDir(dir) && fs.existsSync(path.join(dir, 'assets'))) out.push(dir);
+  }
+  return out;
+}
+
+/**
  * Разбор папки сборки целиком. Возвращает { root, world, parts, firestore }: parts — что запускалось, откуда и с какими
  * файлами; firestore — документы config (с dryRun не записаны — их пишет сервер сборки при публикации).
  * cacheDir — кеш jar (как у npm run mods); outDir — данные сайта; instanceDir — слои KubeJS и sources.json.
@@ -226,7 +245,7 @@ async function packDir(
 
   const modsDir = path.join(root, 'mods');
   if (want('mods') && isDir(modsDir)) {
-    const built = await buildMods({ modsDir, outDir, cacheDir, neoforge });
+    const built = await buildMods({ modsDir, outDir, cacheDir, neoforge, overrides: assetOverrides(root) });
     render = built.render;
     parts.mods = {
       at,

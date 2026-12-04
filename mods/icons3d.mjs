@@ -3,7 +3,8 @@
  * под углом инвентаря, а не одна текстура (у модели с развёрткой «текстура» — лист всех граней сразу, на сайте это
  * выглядело кашей). Рисует общий генератор MCP (scripts/mcp/render.mjs: сглаживание 4×, те же правила, что у
  * model_render и иконок аддонов), в том числе модели OBJ, composite, separate_transforms и conf_sides IE. Предметы из
- * слоёв (item/generated), рисуемые кодом (builtin/entity) и прочие загрузчики — как раньше, текстурой.
+ * одного слоя (item/generated), рисуемые кодом (builtin/entity) и прочие загрузчики — как раньше, текстурой; из
+ * нескольких слоёв (вёдра KubeJS: деревянная основа + жидкость) — слои друг на друга.
  *
  * Кеш — по содержимому: хеш файлов цепочки моделей и текстур + размер; одинаковая модель не рисуется дважды
  * (картинка лежит в <cache>/icons3d/<хеш>.png и копируется в icons/<ns>/render/<путь>.png).
@@ -30,8 +31,8 @@ import { loadModel, modJarsLayer, platformLayers, resolveTexture } from '../mcp/
 // 2 — модели OBJ, composite, separate_transforms, conf_sides IE; 3 — без пустых картинок; 4 — без ie_obj и пурпурных;
 // 5 — поворот вида как в игре (было зеркально), окраска tintindex, ie_obj с переворотом v, z у display.gui;
 // 6 — текстуры атласа (paletted_permutations), головы дракона и пиглина, жидкости IE по make(…_still), загрузчики IE;
-// 7 — барометр Create Submarine (поза частей affine)
-const VERSION = 7;
+// 7 — барометр Create Submarine (поза частей affine); 8 — слои item/generated (вёдра KubeJS: основа + жидкость)
+const VERSION = 8;
 
 /**
  * findAsset(ns, rel) — файл ресурса из распакованных jar (как в mods.mjs), outIcons — папка icons/ сайта,
@@ -82,6 +83,8 @@ export function makeRenderer({ findAsset, outIcons, cacheDir, size = 96 }) {
     }
     return null;
   };
+  /** Сколько слоёв layer0… у item/generated: больше одного — в игре рисунок из слоёв, одной текстурой его не взять */
+  const layerCount = (model) => Object.keys(model.textures ?? {}).filter((k) => /^layer\d+$/.test(k)).length;
   /** Слой предмета item/generated — текстура, которую делает атлас (палитры TFC: пиломатериалы, лодки…) */
   const paletteLayer = (model) =>
     Object.entries(model.textures).some(([k, v]) => {
@@ -170,8 +173,10 @@ export function makeRenderer({ findAsset, outIcons, cacheDir, size = 96 }) {
     const loaderFlat = flatLoaderSpecs(layers, model, `${ns}:${p}`, fluidLook);
     if (loaderFlat && !loaderFlat.specs.length) return null;
     if (loaderFlat?.wanted && !loaderFlat.fluid) stats.noFluid.push(loaderFlat.wanted);
-    // Плоский предмет рисуем, только если его текстура не лежит файлом: вид в инвентаре своей моделью или слой из атласа
-    const flat = (model.generated && (model !== own || paletteLayer(model))) || Boolean(loaderFlat);
+    // Плоский предмет рисуем, только если одной его текстуры мало: вид в инвентаре своей моделью, слой из атласа или
+    // несколько слоёв друг на друге (вёдра сборки: деревянная основа + жидкость из kubejs/assets)
+    const flat =
+      (model.generated && (model !== own || paletteLayer(model) || layerCount(model) > 1)) || Boolean(loaderFlat);
     if (model.generated && !flat) return null;
     // Рисуется кодом (builtin/entity) или загрузчиком, который генератор не умеет
     // ie_obj с callbacks, чей код не перенесён (render.mjs IE_ITEM_CALLBACKS), — в файле все варианты сразу

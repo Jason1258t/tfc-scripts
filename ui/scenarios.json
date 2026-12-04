@@ -650,6 +650,19 @@
       "note": "окно задачи разработки"
     },
     {
+      "name": "dev.worker",
+      "path": "/dev?section=queue",
+      "waitFor": "main",
+      "note": "текущая задача, очередь и история попыток воркера; нужен вход игрока"
+    },
+    {
+      "name": "dev.worker.dark",
+      "path": "/dev?section=queue",
+      "waitFor": "main",
+      "theme": "dark",
+      "note": "панель воркера в тёмной теме; нужен вход игрока"
+    },
+    {
       "name": "dev.task-log",
       "path": "/dev?task=94",
       "waitFor": "[role=dialog]",

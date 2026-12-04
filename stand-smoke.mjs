@@ -31,6 +31,7 @@ import {
 } from './stand-declaration.mjs';
 import { serveBridge } from '@tfc/minecraft-stand/bridge';
 import { bridgeRequest } from '@tfc/minecraft-stand/bridge-client';
+import * as provision from '@tfc/minecraft-stand/provision';
 import { serveQueue } from '@tfc/minecraft-stand/queue';
 import { workerRequest } from '@tfc/minecraft-stand/queue-client';
 
@@ -521,6 +522,8 @@ try {
   );
 
   // Drop-in сетевой изоляции: systemd перекрывает им ExecStart, поэтому установка ведёт его вместе с выпуском.
+  // Ядро стенда должно уметь drop-in'ы: старое проигнорировало бы их молча и оставило службу на старом коде.
+  assert.equal(typeof provision.dropInDirectory, 'function');
   assert.equal(installManifest.service.dropIns, undefined);
   const dropIn = path.join(temp, 'unit.service.d', 'network.conf');
   fs.mkdirSync(path.dirname(dropIn), { recursive: true });

@@ -10,9 +10,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installStand } from '@tfc/minecraft-stand/provision';
+import * as provision from '@tfc/minecraft-stand/provision';
 import { ArtifactStore } from '@tfc/minecraft-stand/store';
 
+const { installStand } = provision;
 const DOWNLOAD = 'https://github.com/Jason1258t/minecraft-stand/releases/download';
 const HEX = /^[0-9a-f]{64}$/;
 
@@ -194,6 +195,9 @@ export async function buildManifest(options = {}) {
       ],
     });
   }
+  // Старое ядро проигнорировало бы drop-in молча и оставило службу на старом коде — это отказ, а не предупреждение.
+  if (dropIns.length && typeof provision.dropInDirectory !== 'function')
+    throw new Error('Установленное ядро стенда не умеет вести systemd drop-in — обновите зависимости (npm ci)');
   const manifest = {
     schemaVersion: 1,
     release: await resolveRelease({ ...options, cache: paths.cache }),

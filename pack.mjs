@@ -292,7 +292,7 @@ async function packDir(
 
   const questsDir = path.join(root, QUESTS_DIR);
   if (want('quests') && isDir(questsDir)) {
-    buildQuests({ root, outDir });
+    await buildQuests({ root, outDir, cacheDir });
     parts.quests = { at, from: from(questsDir), files: fileList(root, questsDir, (f) => f.endsWith('.snbt')) };
   } else if (want('quests') && only.length) log(`${QUESTS_DIR} нет — книгу квестов не собираю`);
 

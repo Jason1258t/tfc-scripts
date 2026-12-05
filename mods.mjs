@@ -38,14 +38,12 @@ import { writePower } from './mods/power.mjs';
 import { writeMultiblocks } from './mods/multiblocks.mjs';
 import { makeRenderer } from './mods/icons3d.mjs';
 import { PARTIAL_NAMESPACES, writeBlockModels } from './mods/block-models.mjs';
-import { platformAssets } from './mods/platform-assets.mjs';
+import { MC_VERSION, platformAssets } from './mods/platform-assets.mjs';
 import { MODS as MCP_MODS } from './mcp/data.mjs';
 import { PACK_MODS } from './pack-cache.mjs';
 import { platform, setPlatformAssets } from './mcp/jars.mjs';
 import { hiddenItems } from './mods/visibility/index.mjs';
 import { openJar } from './mods/zipfile.mjs';
-
-const MC_VERSION = '1.21.1';
 
 /**
  * Моды из GitHub. Используются, только если такой namespace не нашёлся ни в одном jar из mods/

@@ -13,6 +13,9 @@ import path from 'node:path';
 const MANIFEST = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
 const MAVEN = 'https://maven.neoforged.net/releases/net/neoforged/neoforge';
 
+/** Версия Minecraft сборки — для ресурсов Mojang */
+export const MC_VERSION = '1.21.1';
+
 const sha1 = (buf) => createHash('sha1').update(buf).digest('hex');
 
 async function get(url, as = 'buffer') {

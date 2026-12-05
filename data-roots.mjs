@@ -29,7 +29,7 @@ export const MODS_OUTPUTS = [
 export const KUBEJS_OUTPUTS = ['kubejs.json', 'kubejs-items.json', 'kubejs-data.json', 'icons-kubejs'];
 
 /** Что собирает часть quests в npm run pack (scripts/quests.mjs) */
-export const QUESTS_OUTPUTS = ['quests.json'];
+export const QUESTS_OUTPUTS = ['quests.json', 'quest-assets'];
 
 export const DATA_ROOTS = [...MODS_OUTPUTS, ...KUBEJS_OUTPUTS, ...QUESTS_OUTPUTS];
 

@@ -1,0 +1,24 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+/**
+ * Workspace-ссылки @tfc/* в ворктри — на код ветки, а не основной копии: иначе скрипты ворктри берут
+ * @tfc/core из основной копии и молча проверяют не тот код (нового модуля ядра просто нет).
+ */
+export function linkWorkspaces(wt) {
+  const pkgs = { core: 'packages/core', scripts: 'scripts', cli: 'cli', 'pack-server': 'server/pack-server' };
+  const dir = path.join(wt, 'node_modules', '@tfc');
+  const made = [];
+  fs.mkdirSync(dir, { recursive: true });
+  if (fs.realpathSync(dir) !== path.join(fs.realpathSync(wt), 'node_modules', '@tfc'))
+    throw new Error('node_modules/@tfc должен находиться внутри ворктри, а не в общей копии');
+  for (const [name, rel] of Object.entries(pkgs)) {
+    const target = path.join(wt, rel);
+    if (!fs.existsSync(target)) continue;
+    const link = path.join(dir, name);
+    fs.rmSync(link, { recursive: true, force: true });
+    fs.symlinkSync(path.relative(dir, target), link, 'dir');
+    made.push(name);
+  }
+  return made.length ? `workspace-ссылки ворктри: @tfc/${made.join(', @tfc/')}` : '';
+}

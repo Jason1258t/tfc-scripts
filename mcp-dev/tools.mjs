@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { DEV_TOOLS } from './devtasks.mjs';
 import { forgetGonePreviews, previewHint } from './preview.mjs';
 import { WORKER_TOOLS } from './worker.mjs';
+import { linkWorkspaces } from '../worktree-workspaces.mjs';
 
 const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -103,30 +104,6 @@ function gitState(a) {
   const br = git(['branch', '--show-current'], wt).out;
   const st = git(['status', '--short'], wt).out || '(чисто)';
   return `Ворктри ${name}: ветка ${br}; статус: ${st}`;
-}
-
-/**
- * Workspace-ссылки @tfc/* в ворктри — на код ветки, а не основной копии: иначе скрипты ворктри берут
- * @tfc/core из основной копии и молча проверяют не тот код (нового модуля ядра просто нет).
- */
-export function linkWorkspaces(wt) {
-  const pkgs = { core: 'packages/core', scripts: 'scripts', cli: 'cli', 'pack-server': 'server/pack-server' };
-  const dir = path.join(wt, 'node_modules', '@tfc');
-  const made = [];
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    for (const [name, rel] of Object.entries(pkgs)) {
-      const target = path.join(wt, rel);
-      if (!fs.existsSync(target)) continue;
-      const link = path.join(dir, name);
-      fs.rmSync(link, { recursive: true, force: true });
-      fs.symlinkSync(path.relative(dir, target), link, 'dir');
-      made.push(name);
-    }
-  } catch (e) {
-    return `workspace-ссылки не созданы: ${e.message}`;
-  }
-  return made.length ? `workspace-ссылки ворктри: @tfc/${made.join(', @tfc/')}` : '';
 }
 
 function worktreeAdd(a) {
@@ -252,8 +229,9 @@ function ship(a) {
   const plan = [
     `Сдача ворктри ${name} (ветка ${branch}):`,
     `  1) git merge --no-ff ${branch} -m "Слияние ${branch}: ${subj}"`,
-    `  2) git push origin main`,
-    `  3) git worktree remove .claude/worktrees/${name} && git branch -d ${branch}`,
+    `  2) npm ci --no-audit --no-fund (основная копия)`,
+    `  3) git push origin main`,
+    `  4) git worktree remove .claude/worktrees/${name} && git branch -d ${branch}`,
     `main: ветка ${mainBr}; статус: ${mainSt || '(чисто)'}`,
     `ворктри ${name}: ${wtSt ? 'незакоммиченное: ' + wtSt : '(чисто)'}`,
     `проверки CI: ${lint.length ? 'ЕСТЬ ПРОБЛЕМЫ' : 'ок'}`,
@@ -272,12 +250,17 @@ function ship(a) {
   if (lint.length) throw new Error(`проверки CI не прошли — почини и повтори:\n${lint.join('\n')}`);
   const m = git(['merge', '--no-ff', branch, '-m', `Слияние ${branch}: ${subj}`], root);
   if (!m.ok) throw new Error(`merge не удался: ${m.err || m.out}`);
-  const p = git(['push', 'origin', 'main'], root);
-  if (!p.ok) throw new Error(`push не удался: ${p.err || p.out}\n(ворктри не тронут — разберись и повтори)`);
   // merge не трогает рабочую копию submodule: аддоны в основной папке — на указатель из main
   const sub = fs.existsSync(path.join(root, '.gitmodules'))
     ? git(['submodule', 'update', '--init', 'tools'], root)
     : null;
+  if (sub && !sub.ok) throw new Error(`tools/ в основной папке не обновлён: ${sub.err || sub.out}`);
+  const deps = runBin('npm', ['ci', '--no-audit', '--no-fund'], root);
+  if (!deps.ok)
+    throw new Error(`npm ci в основной копии не удался: ${deps.err || deps.out}\n(push не выполнен, ворктри сохранён)`);
+  requireMainClean(root);
+  const p = git(['push', 'origin', 'main'], root);
+  if (!p.ok) throw new Error(`push не удался: ${p.err || p.out}\n(ворктри не тронут — разберись и повтори)`);
   releaseAddons(root, wt);
   const rm = git(['worktree', 'remove', `.claude/worktrees/${name}`], root);
   if (!rm.ok) throw new Error(`worktree remove не удался: ${rm.err || rm.out}`);
@@ -286,7 +269,6 @@ function ship(a) {
     `Слито и запушено: ${branch} → main.`,
     m.out,
     p.out,
-    sub && !sub.ok ? `⚠ tools/ в основной папке не обновлён: ${sub.err || sub.out}` : '',
     forgetGonePreviews(root),
     d.ok ? `Ветка ${branch} удалена.` : `Ветка ${branch} НЕ удалена (${d.err || d.out}).`,
   ]

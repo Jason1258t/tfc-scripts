@@ -195,7 +195,7 @@ export const DEV_TOOLS = [
   },
   {
     name: 'dev_file_put',
-    description: `Write: attach files to a dev task (pack server, signed ${NICK}) — stand evidence, screenshots, logs, reports. path — a file, a folder or a list; a folder goes as one zip (name or <folder>.zip), each=true — every file separately (max 50), zip=true — several paths in one zip. Up to 50 MB per file; types: images, text/logs/json/md, zip/gz/7z, nbt/schem, jar, pdf, video. The same file with the same name is not stored twice. Shows on the site task and in dev_get.`,
+    description: `Write: attach files to a dev task (pack server, signed ${NICK}) — stand evidence, screenshots, logs, reports. path — a file, a folder or a list; a folder goes as one zip (name or <folder>.zip), each=true — every file separately (max 50), zip=true — several paths in one zip. report=true names the zip *.report.zip — the site opens it in the report viewer; an ordinary archive stays .zip. Up to 50 MB per file; types: images, text/logs/json/md, zip/gz/7z, nbt/schem, jar, pdf, video. The same file with the same name is not stored twice. Shows on the site task and in dev_get.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -204,6 +204,10 @@ export const DEV_TOOLS = [
         name: str('attachment name (single file or the zip)'),
         each: { type: 'boolean', description: 'folder: one attachment per file instead of a zip' },
         zip: { type: 'boolean', description: 'pack all paths into one zip' },
+        report: {
+          type: 'boolean',
+          description: 'name the zip as a report (*.report.zip) so the site opens it in the report viewer',
+        },
       },
       required: ['task', 'path'],
     },

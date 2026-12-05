@@ -809,7 +809,7 @@ export async function chainResult(fz, { timeout, wait = waitJob }) {
     .flatMap((s) => s.shots)
     .slice(-2)
     .map((s) => s.file);
-  const attachName = `addon-stand-${c.addon}-${c.chain}-${last}.zip`.replace(/[^\w.-]+/g, '_');
+  const attachName = `addon-stand-${c.addon}-${c.chain}-${last}.report.zip`.replace(/[^\w.-]+/g, '_');
   return { ok, text, images, verdict, note, evidence: ev, attachName, task: c.task ?? null };
 }
 
@@ -1079,7 +1079,7 @@ export async function addonStandResult(jobId, { timeout = 1800 } = {}) {
     `Комплект на Mac: ${fz.dir}.`,
   ].join(' ');
   const images = verdict.shots.slice(-2).map((s) => s.file);
-  const attachName = `addon-stand-${c.addon}-${c.scene}-${jobId}.zip`.replace(/[^\w.-]+/g, '_');
+  const attachName = `addon-stand-${c.addon}-${c.scene}-${jobId}.report.zip`.replace(/[^\w.-]+/g, '_');
   return { ok: verdict.ok, text, images, verdict, note, evidence: ev, attachName, task: c.task ?? null };
 }
 
@@ -1091,8 +1091,9 @@ export async function noteToTask(task, text) {
 }
 
 /**
- * Итог приёмки в dev-задачу: запись в журнал и вложение — zip с evidence/ и verdict.json (dev_file_put). Вложение
- * не удалось — запись всё равно остаётся, ошибка — в ответе.
+ * Итог приёмки в dev-задачу: запись в журнал и вложение — zip с evidence/ и verdict.json (dev_file_put) как
+ * `*.report.zip`, чтобы сайт открыл его в просмотрщике отчётов. Вложение не удалось — запись всё равно остаётся,
+ * ошибка — в ответе.
  */
 export async function verdictToTask(task, v) {
   const out = [`журнал: ${await noteToTask(task, v.note)}`];
@@ -1104,6 +1105,7 @@ export async function verdictToTask(task, v) {
       path: [v.evidence, path.join(dir, 'verdict.json')],
       zip: true,
       name: v.attachName,
+      report: true,
     });
     out.push(
       r

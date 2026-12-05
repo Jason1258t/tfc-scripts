@@ -696,7 +696,7 @@ export const TOOLS = [
   {
     name: 'addon_stand',
     description:
-      'Build/check/freeze addon + devtest jars, queue scene or stand.json chain. job waits and judges strict acceptance, writes verdict/evidence; task attaches ZIP. retry with job repeats one terminal failed/cancelled chain step with frozen jars/original world; never duplicate after timeout. Details: docs/mcp-tool-details.md#addon_stand.',
+      'Build/check/freeze addon + devtest jars, queue scene or stand.json chain. job waits and judges strict acceptance, writes verdict/evidence; task attaches the report as *.report.zip. retry with job repeats one terminal failed/cancelled chain step with frozen jars/original world; never duplicate after timeout. Details: docs/mcp-tool-details.md#addon_stand.',
     inputSchema: {
       type: 'object',
       properties: {

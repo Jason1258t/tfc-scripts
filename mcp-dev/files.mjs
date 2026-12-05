@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { unzipSync, zipSync } from 'fflate';
+import { reportZipName } from '@tfc/core/fileNames';
 import { NICK } from '../mcp/env.mjs';
 import { packServer } from '../pack-fetch.mjs';
 import { api } from './devtasks.mjs';
@@ -168,11 +169,13 @@ function readDir(dir) {
 
 /**
  * Приложить файлы к задаче. paths — файлы и папки; папка уходит одним zip (имя — name или <папка>.zip),
- * с each=true — каждым файлом. Несколько путей с zip=true — тоже один архив.
+ * с each=true — каждым файлом. Несколько путей с zip=true — тоже один архив. report=true называет архив
+ * `*.report.zip` — такой файл сайт открывает в просмотрщике отчётов; обычный zip остаётся `.zip`.
  */
 export async function devFilePut(a) {
   const task = Number(a.task);
   if (!Number.isSafeInteger(task) || task < 1) throw new Error('task — номер dev-задачи');
+  const asReport = (name) => (a.report && /\.zip$/i.test(name) ? reportZipName(name) : name);
   const paths = (Array.isArray(a.path) ? a.path : [a.path]).filter(Boolean).map((p) => path.resolve(String(p)));
   if (!paths.length) throw new Error('path — файл или папка');
   for (const p of paths) if (!fs.existsSync(p)) throw new Error(`нет такого пути: ${p}`);
@@ -198,13 +201,17 @@ export async function devFilePut(a) {
       { level: 6 },
     );
     const base = a.name || `${path.basename(paths[0])}.zip`;
-    items.push({ name: /\.zip$/i.test(base) ? base : `${base}.zip`, bytes: Buffer.from(zipped) });
+    items.push({ name: asReport(/\.zip$/i.test(base) ? base : `${base}.zip`), bytes: Buffer.from(zipped) });
   } else {
     for (const p of paths) {
       if (fs.statSync(p).isDirectory())
         for (const [rel, data] of Object.entries(readDir(p)))
           items.push({ name: rel.replaceAll('/', '_'), bytes: data });
-      else items.push({ name: paths.length === 1 && a.name ? a.name : path.basename(p), bytes: fs.readFileSync(p) });
+      else
+        items.push({
+          name: asReport(paths.length === 1 && a.name ? a.name : path.basename(p)),
+          bytes: fs.readFileSync(p),
+        });
     }
   }
   if (items.length > 50) throw new Error(`файлов ${items.length} — больше 50; приложите папку одним zip (без each)`);

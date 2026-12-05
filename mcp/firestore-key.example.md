@@ -30,8 +30,9 @@ MCP-сервер `tfc-pack` читает и пишет Firestore (задачи, 
 
 ## Как это работает
 
-- Ключ берёт только MCP-сервер (`scripts/mcp/firestore.mjs` переносит путь в `GOOGLE_APPLICATION_CREDENTIALS` своего
-  процесса). Не задавайте `GOOGLE_APPLICATION_CREDENTIALS` глобально: её подхватит firebase CLI, и деплои пойдут от
+- Ключ берёт только MCP-сервер (`scripts/mcp/firestore.mjs` кладёт раскрытый путь в окружение своего процесса —
+  `TFC_FIRESTORE_KEY`, а в `GOOGLE_APPLICATION_CREDENTIALS` — если она не задана). Не задавайте
+  `GOOGLE_APPLICATION_CREDENTIALS` глобально: её подхватит firebase CLI, и деплои пойдут от
   имени аккаунта без прав на Hosting.
 - Файла нет — MCP пишет в журнал «ключа … нет» и работает через `firebase login`, как раньше.
 - Сервисный аккаунт обходит правила Firestore (как и `firebase login`), поэтому ключ — секрет: не коммитьте его, не

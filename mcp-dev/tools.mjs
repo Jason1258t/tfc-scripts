@@ -256,6 +256,16 @@ function ship(a) {
   if (lint.length) throw new Error(`проверки CI не прошли — почини и повтори:\n${lint.join('\n')}`);
   const before = git(['rev-parse', 'HEAD'], root);
   if (!before.ok) throw new Error(`не вижу текущий main: ${before.err || before.out}`);
+  // Свежий origin/main: иначе push уйдёт поверх устаревшего main и будет отвергнут (non-fast-forward).
+  const fetched = git(['fetch', 'origin', 'main'], root);
+  if (!fetched.ok) throw new Error(`не удалось обновить origin/main: ${fetched.err || fetched.out}`);
+  const remoteMain = git(['rev-parse', 'origin/main'], root);
+  if (!remoteMain.ok) throw new Error(`не вижу origin/main: ${remoteMain.err || remoteMain.out}`);
+  if (before.out !== remoteMain.out)
+    throw new Error(
+      `main (${before.out.slice(0, 8)}) не совпадает с origin/main (${remoteMain.out.slice(0, 8)}) — ` +
+        `обновите main (git pull --ff-only) и повторите сдачу`,
+    );
   const m = git(['merge', '--no-ff', branch, '-m', `Слияние ${branch}: ${subj}`], root);
   if (!m.ok) throw new Error(`merge не удался: ${m.err || m.out}`);
   /**
@@ -283,7 +293,14 @@ function ship(a) {
     if (!deps.ok) throw new Error(`npm ci в основной копии не удался: ${deps.err || deps.out}`);
     requireMainClean(root);
     const p = git(['push', 'origin', 'main'], root);
-    if (!p.ok) throw new Error(`push не удался: ${p.err || p.out}`);
+    if (!p.ok) {
+      const text = `${p.err || ''}\n${p.out || ''}`.trim();
+      throw new Error(
+        /non-fast-forward|\[rejected\]|fetch first/i.test(text)
+          ? `push отклонён: пока шли проверки, в origin/main появились новые слияния — повторите сдачу.\n${text}`
+          : `push не удался: ${text}`,
+      );
+    }
     return [
       `Слито и запушено: ${branch} → main.`,
       m.out,

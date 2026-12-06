@@ -100,12 +100,37 @@ function conveyor(ctx, part) {
   return out;
 }
 
+/** Feedthrough (проводной изолятор): каменный блок посередине и два коннектора
+ *  immersiveengineering:block/connector/connector_lv по бокам со сдвигом ±1 по z.
+ *  Поворот [30, 225, 0] — дефолт вида в инвентаре (у загрузчика нет display.gui). */
+const ROT_Z_TO_NEG_Z = [-1, 0, 0, 0, 1, 0, 0, 0, -1]; // поворот на 180° вокруг Y (ось Z → −Z)
+const AFF_Z_PLUS = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1]; // translate(0, 0, 1) в долях блока
+const AFF_Z_MINUS = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1]; // translate(0, 0, −1)
+function feedthrough(ctx, part) {
+  const stone = ctx.loadModel('minecraft:block/stone');
+  if (!stone?.chain.length || stone.missing.length) {
+    ctx.warn(`${part.model.id}: нет модели minecraft:block/stone`);
+    return [];
+  }
+  const connector = ctx.loadModel('immersiveengineering:block/connector/connector_lv');
+  if (!connector || (connector.missing.length && !connector.loader)) {
+    ctx.warn(`${part.model.id}: нет модели immersiveengineering:block/connector/connector_lv`);
+    return [];
+  }
+  return [
+    { model: { ...stone, display: part.model.display }, x: 0, y: 0 },
+    { model: connector, x: 0, y: 0, mat: ROT_Z_TO_NEG_Z, affine: AFF_Z_MINUS },
+    { model: connector, x: 0, y: 0, mat: [1, 0, 0, 0, 1, 0, 0, 0, 1], affine: AFF_Z_PLUS },
+  ];
+}
+
 export default {
   name: 'Immersive Engineering',
   loaders: {
     'immersiveengineering:conf_sides': confSides,
     'immersiveengineering:basic_split': (ctx, part) =>
       inner(ctx, part, part.model.loaderJson?.inner_model, 'inner_model'),
+    'immersiveengineering:feedthrough': feedthrough,
     'immersiveengineering:models/coresample': coresample,
     'immersiveengineering:models/conveyor': conveyor,
   },

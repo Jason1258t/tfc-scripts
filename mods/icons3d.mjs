@@ -32,7 +32,8 @@ import { loadModel, modJarsLayer, platformLayers, resolveTexture } from '../mcp/
 // 5 — поворот вида как в игре (было зеркально), окраска tintindex, ie_obj с переворотом v, z у display.gui;
 // 6 — текстуры атласа (paletted_permutations), головы дракона и пиглина, жидкости IE по make(…_still), загрузчики IE;
 // 7 — барометр Create Submarine (поза частей affine); 8 — слои item/generated (вёдра KubeJS: основа + жидкость)
-const VERSION = 8;
+// 9 — загрузчик immersiveengineering:feedthrough (иконка проводного изолятора IE)
+const VERSION = 9;
 
 /**
  * findAsset(ns, rel) — файл ресурса из распакованных jar (как в mods.mjs), outIcons — папка icons/ сайта,

@@ -421,7 +421,7 @@ export async function addonStandRun(a) {
   if (a.overlay) argv.push('--overlay', path.resolve(String(a.overlay)));
   argv.push('--timeout', String(Number(a.timeout ?? spec.timeout ?? 1500) | 0));
   const note = a.note || spec.note || `приёмка ${scene} (${fz.candidate.main.file})`;
-  const r = await submit('client', argv, { note, by: a.by });
+  const r = await submit('client', argv, { note, by: a.by, env });
   fz.candidate.job = r.id;
   fz.candidate.task = a.task ?? null;
   fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(fz.candidate, null, 2) + '\n');
@@ -548,7 +548,7 @@ async function chainRun(dir, a) {
     if (st.world) argv.push('--world-job', ids[st.world]);
     const note = `${a.note || chain.note || `цепочка ${name}`} — шаг ${i + 1}/${chain.steps.length} ${st.name}`;
     checkOwnExclusions(st.kind, argv);
-    const r = await submit(st.kind, argv, { note, by: a.by, after: prev, chain: label });
+    const r = await submit(st.kind, argv, { note, by: a.by, after: prev, chain: label, env });
     ids[st.name] = r.id;
     prev = r.id;
     fz.candidate.jobs.push({

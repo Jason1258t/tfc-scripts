@@ -263,6 +263,7 @@ async function add(spec) {
     after,
     retryOf: spec.retryOf ?? null,
     chain: spec.chain ? String(spec.chain).slice(0, 120) : null,
+    env: spec.env,
     state: 'queued',
     createdAt: now(),
     seq: 0,
@@ -743,7 +744,7 @@ async function runClientJob(id, job, cache) {
     [path.join(codeRoot, 'client-stand.mjs'), 'run', ...resolveArgs(job.args), '--stdin-watch'],
     {
       stdinWatch: true,
-      env: { TFC_STAND_QUEUE_JOB: id, TFC_PACK_CACHE: cache },
+      env: { ...(job.env ?? {}), TFC_STAND_QUEUE_JOB: id, TFC_PACK_CACHE: cache },
       hardSec: hardLimit(job.args),
       onStdout: (l) => {
         const m = /^RESULT (.+)$/.exec(l);

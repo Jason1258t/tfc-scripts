@@ -127,6 +127,7 @@ export async function submit(
     retryOf = null,
     snapshot = null,
     runtime = 'main',
+    env,
   } = {},
 ) {
   if (!KIND_RU[kind]) throw new Error('вид прогона: server | client');
@@ -143,7 +144,7 @@ export async function submit(
   const { args, inputs } = uploaded;
   const index = args.indexOf('--runtime-code');
   const code = index >= 0 ? args.splice(index, 2)[1] : null;
-  const spec = JSON.stringify({ kind, args, by, note, inputs, after, chain, retryOf, snapshot, code });
+  const spec = JSON.stringify({ kind, args, by, note, inputs, after, chain, retryOf, snapshot, code, env });
   const out = ssh(`${hostCmd(['add'])} <<'TFC_JOB_EOF'\n${spec}\nTFC_JOB_EOF\n`);
   return JSON.parse(out.trim().split('\n').at(-1));
 }

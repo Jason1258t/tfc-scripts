@@ -78,8 +78,21 @@ const SCENE_START_SEC = 120;
 const SCENE_NAME = /^[\w.-]+$/;
 /** Имя мира стенда в saves/ */
 const WORLD = 'stand';
-/** Шум: llvmpipe без /dev/dri, Xvfb без звуковой карты, моды с объявленным, но пустым AT */
-const NOISE = [/libEGL warning/, /OpenAL|SoundEngine|sound system/i, /Access transformer file .* does not exist/];
+/** Headless OpenAL: null-backend создаёт настоящее устройство и контекст без звуковой карты. */
+const OPENAL_HEADLESS_DRIVER = 'null';
+const OPENAL_DEVICE_CREATED = /OpenAL initialized on device\b/i;
+const SOUND_ENGINE_STARTED = /Sound engine started\b/i;
+/**
+ * Шум: llvmpipe без /dev/dri, обычные сообщения инициализации OpenAL, моды с объявленным, но пустым AT.
+ * Ошибки открытия устройства и отключения SoundEngine намеренно не скрываются: они означают, что звук не запущен.
+ */
+const NOISE = [
+  /libEGL warning/,
+  /AL lib \(OpenAL Soft\) initialized/i,
+  OPENAL_DEVICE_CREATED,
+  SOUND_ENGINE_STARTED,
+  /Access transformer file .* does not exist/,
+];
 
 const log = (s) => console.error(`[client-stand] ${s}`);
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -1013,6 +1026,9 @@ export async function runClient({
       // llvmpipe отдаёт OpenGL 4.5, а Voxy компилирует шейдеры GLSL 4.60 и роняет клиент при входе в мир
       MESA_GL_VERSION_OVERRIDE: '4.6',
       MESA_GLSL_VERSION_OVERRIDE: '460',
+      // OpenAL Soft null-backend создаёт устройство и контекст без звуковой карты: на headless-стенде
+      // звуковой движок остаётся живым, хотя слышимого вывода нет.
+      ALSOFT_DRIVERS: OPENAL_HEADLESS_DRIVER,
     };
     log(`прогон ${id}: экран ${display.display}, модов ${profile.used}, NeoForge ${nf}`);
     const fd = fs.openSync(path.join(run, 'client.log'), 'w');
@@ -1172,6 +1188,9 @@ export async function runClient({
   const sceneOk = sceneLines.filter((l) => l.startsWith('SCENE OK')).length;
   // premain пишет в stderr, поэтому проверяем консоль, а не только Minecraft latest.log.
   const consoleLog = readText(path.join(out, 'client.log'));
+  const soundLog = `${latest}\n${consoleLog}`;
+  const openALDeviceCreated = OPENAL_DEVICE_CREATED.test(soundLog);
+  const soundEngineStarted = SOUND_ENGINE_STARTED.test(soundLog);
   const guardApplied = consoleLog.includes(GUARD_APPLIED) && !consoleLog.includes('TFC REGISTRATE GUARD FAIL:');
   const ok =
     guardApplied &&
@@ -1182,6 +1201,7 @@ export async function runClient({
   const text = [
     `Клиентский стенд: снимок ${ver.snapshot ?? '?'}, NeoForge ${nf}, прогон ${id}`,
     `Защита Registrate (только стенд): ${guardApplied ? 'применена — synchronizedTable' : 'НЕ ПРИМЕНЕНА — приёмка не пройдена'}; SHA256 ${guard?.jarSha256 ?? '?'}.`,
+    `Звуковой backend: ALSOFT_DRIVERS=${OPENAL_HEADLESS_DRIVER} (null device, без аудиовыхода); устройство OpenAL ${openALDeviceCreated ? 'создано' : 'НЕ создано'}, звуковой движок ${soundEngineStarted ? 'запущен' : 'НЕ запущен'}.`,
     ...(profile?.compatibility?.length
       ? [
           `Совместимость стенда: исключён ${profile.compatibility.join(', ')}; конфликт с Sodium 0.8.13-beta.1. Профиль отличается от снимка.`,

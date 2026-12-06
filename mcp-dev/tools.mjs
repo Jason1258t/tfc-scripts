@@ -254,27 +254,47 @@ function ship(a) {
   if (mainSt) throw new Error(`в main есть незакоммиченное: ${mainSt}`);
   if (wtSt) throw new Error(`в ворктри ${name} есть незакоммиченное: ${wtSt}`);
   if (lint.length) throw new Error(`проверки CI не прошли — почини и повтори:\n${lint.join('\n')}`);
+  const before = git(['rev-parse', 'HEAD'], root);
+  if (!before.ok) throw new Error(`не вижу текущий main: ${before.err || before.out}`);
   const m = git(['merge', '--no-ff', branch, '-m', `Слияние ${branch}: ${subj}`], root);
   if (!m.ok) throw new Error(`merge не удался: ${m.err || m.out}`);
-  // merge не трогает рабочую копию submodule: аддоны в основной папке — на указатель из main
-  const sub = fs.existsSync(path.join(root, '.gitmodules'))
-    ? git(['submodule', 'update', '--init', 'tools'], root)
-    : null;
-  if (sub && !sub.ok) throw new Error(`tools/ в основной папке не обновлён: ${sub.err || sub.out}`);
-  const deps = runBin('npm', ['ci', '--no-audit', '--no-fund'], root);
-  if (!deps.ok)
-    throw new Error(`npm ci в основной копии не удался: ${deps.err || deps.out}\n(push не выполнен, ворктри сохранён)`);
-  requireMainClean(root);
-  const p = git(['push', 'origin', 'main'], root);
-  if (!p.ok) throw new Error(`push не удался: ${p.err || p.out}\n(ворктри не тронут — разберись и повтори)`);
-  return [
-    `Слито и запушено: ${branch} → main.`,
-    m.out,
-    p.out,
-    `Ворктри ${name} не удалён. После переезда сессии в основную папку (session.move) удали его отдельным вызовом worktree_remove.`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  /**
+   * Сбой после слияния не оставляет main с локальным слиянием: иначе основная копия расходится с origin/main,
+   * и следующая задача не стартует (`git merge --ff-only`). Ветка и ворктри целы — сдачу можно повторить.
+   */
+  const undoMerge = (why) => {
+    const r = git(['reset', '--hard', before.out], root);
+    if (fs.existsSync(path.join(root, '.gitmodules'))) git(['submodule', 'update', '--init', 'tools'], root);
+    return new Error(
+      `${why}\n` +
+        (r.ok
+          ? `main возвращён на ${before.out.slice(0, 8)} — локального слияния в нём нет.`
+          : `откатить main не удалось (${r.err || r.out}) — вручную: git reset --hard ${before.out}`) +
+        `\n(ветка ${branch} и ворктри ${name} сохранены — исправь причину и повтори)`,
+    );
+  };
+  try {
+    // merge не трогает рабочую копию submodule: аддоны в основной папке — на указатель из main
+    const sub = fs.existsSync(path.join(root, '.gitmodules'))
+      ? git(['submodule', 'update', '--init', 'tools'], root)
+      : null;
+    if (sub && !sub.ok) throw new Error(`tools/ в основной папке не обновлён: ${sub.err || sub.out}`);
+    const deps = runBin('npm', ['ci', '--no-audit', '--no-fund'], root);
+    if (!deps.ok) throw new Error(`npm ci в основной копии не удался: ${deps.err || deps.out}`);
+    requireMainClean(root);
+    const p = git(['push', 'origin', 'main'], root);
+    if (!p.ok) throw new Error(`push не удался: ${p.err || p.out}`);
+    return [
+      `Слито и запушено: ${branch} → main.`,
+      m.out,
+      p.out,
+      `Ворктри ${name} не удалён. После переезда сессии в основную папку (session.move) удали его отдельным вызовом worktree_remove.`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  } catch (e) {
+    throw undoMerge(e instanceof Error ? e.message : String(e));
+  }
 }
 
 function worktreeRemove(a) {

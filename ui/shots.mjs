@@ -124,6 +124,8 @@ export async function launchChrome({ profile } = {}) {
       `--user-data-dir=${dir}`,
       '--no-first-run',
       '--no-default-browser-check',
+      // В контейнере без поддержки пользовательских пространств имён (test1a) Chromium требует --no-sandbox
+      '--no-sandbox',
       // Без них macOS просит пароль к «Chrome Safe Storage» в Связке ключей — агент упирается в системное окно
       '--use-mock-keychain',
       '--password-store=basic',
@@ -365,7 +367,12 @@ export async function capture(chrome, { baseUrl, scenario, viewport, setup }) {
     page.on('Network.loadingFailed', done);
     const loaded = page.once('Page.loadEventFired', 45000);
     await page.send('Page.navigate', { url: url.href });
-    await loaded;
+    try {
+      await loaded;
+    } catch {
+      // loadEventFired не приходит (страница на Vite dev — висящий ресурс, нет 전통ного load).
+      // Готовность определяем ниже через waitFor + SETTLE.
+    }
     if (scenario.waitFor) await waitFor(page, scenario.waitFor, 20000);
     for (const a of scenario.actions ?? []) await runAction(page, a);
     const maxWait = scenario.maxWaitMs ?? 15000;

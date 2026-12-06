@@ -652,23 +652,23 @@
     {
       "name": "dev.worker",
       "path": "/dev?section=queue",
-      "waitFor": "main",
       "actions": [
         {
           "eval": "(async () => { const m = await import('/src/shared/api/access.ts'); m.accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
-        }
+        },
+        { "wait": "main" }
       ],
       "note": "панель воркера: вход игрока имитируется для скриншотов (без реального ключа tfc_...)"
     },
     {
       "name": "dev.worker.dark",
       "path": "/dev?section=queue",
-      "waitFor": "main",
       "theme": "dark",
       "actions": [
         {
           "eval": "(async () => { const m = await import('/src/shared/api/access.ts'); m.accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
-        }
+        },
+        { "wait": "main" }
       ],
       "note": "панель воркера в тёмной теме: вход игрока имитируется для скриншотов (без реального ключа tfc_...)"
     },

@@ -75,6 +75,13 @@ const worktreeBranch = (root, name) => {
   return r.ok ? r.out : '';
 };
 
+/** Находится ли текущая рабочая папка процесса внутри указанного ворктри (включая сам ворктри). */
+function cwdInsideWorktree(wtDir) {
+  const cwd = path.resolve(process.cwd());
+  const wt = path.resolve(wtDir);
+  return cwd === wt || cwd.startsWith(wt + path.sep);
+}
+
 /** main должен быть чистым и на ветке main — иначе отказываемся (параллельные агенты) */
 function requireMainClean(root) {
   const br = git(['branch', '--show-current'], root);
@@ -231,7 +238,6 @@ function ship(a) {
     `  1) git merge --no-ff ${branch} -m "Слияние ${branch}: ${subj}"`,
     `  2) npm ci --no-audit --no-fund (основная копия)`,
     `  3) git push origin main`,
-    `  4) git worktree remove .claude/worktrees/${name} && git branch -d ${branch}`,
     `main: ветка ${mainBr}; статус: ${mainSt || '(чисто)'}`,
     `ворктри ${name}: ${wtSt ? 'незакоммиченное: ' + wtSt : '(чисто)'}`,
     `проверки CI: ${lint.length ? 'ЕСТЬ ПРОБЛЕМЫ' : 'ок'}`,
@@ -261,16 +267,11 @@ function ship(a) {
   requireMainClean(root);
   const p = git(['push', 'origin', 'main'], root);
   if (!p.ok) throw new Error(`push не удался: ${p.err || p.out}\n(ворктри не тронут — разберись и повтори)`);
-  releaseAddons(root, wt);
-  const rm = git(['worktree', 'remove', `.claude/worktrees/${name}`], root);
-  if (!rm.ok) throw new Error(`worktree remove не удался: ${rm.err || rm.out}`);
-  const d = git(['branch', '-d', branch], root);
   return [
     `Слито и запушено: ${branch} → main.`,
     m.out,
     p.out,
-    forgetGonePreviews(root),
-    d.ok ? `Ветка ${branch} удалена.` : `Ветка ${branch} НЕ удалена (${d.err || d.out}).`,
+    `Ворктри ${name} не удалён. После переезда сессии в основную папку (session.move) удали его отдельным вызовом worktree_remove.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -282,6 +283,11 @@ function worktreeRemove(a) {
   if (!validName(name)) throw new Error('worktree — имя ворктри (kebab-case)');
   const wt = worktreeDir(root, name);
   if (!fs.existsSync(wt)) throw new Error(`Ворктри ${name} нет`);
+  if (cwdInsideWorktree(wt))
+    throw new Error(
+      `Сессия работает из этого ворктри (${path.resolve(process.cwd())}) — нельзя удалить его. ` +
+        `Сначала перенеси сессию в основную папку (session.move в ${root}), затем повтори worktree_remove.`,
+    );
   const branch = worktreeBranch(root, name);
   releaseAddons(root, wt);
   const r = git(['worktree', 'remove', `.claude/worktrees/${name}`], root);
@@ -372,7 +378,7 @@ export const TOOLS = [
   {
     name: 'ship',
     description:
-      'Merge the worktree branch into main (--no-ff), push origin/main, remove the worktree and branch. Dry-run preview unless confirm=true.',
+      'Merge the worktree branch into main (--no-ff) and push origin/main. Worktree cleanup is a separate worktree_remove call after moving the session out. Dry-run preview unless confirm=true.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -396,7 +402,8 @@ export const TOOLS = [
   },
   {
     name: 'worktree_remove',
-    description: 'Remove a worktree and delete its branch (branch only if merged).',
+    description:
+      'Remove a worktree and delete its branch (branch only if merged). Refuses while the caller session runs from that worktree; move the session to the main checkout first.',
     inputSchema: { type: 'object', properties: { worktree: str('worktree short name') }, required: ['worktree'] },
     handler: worktreeRemove,
   },
@@ -404,4 +411,4 @@ export const TOOLS = [
   ...WORKER_TOOLS,
 ];
 
-export const INSTRUCTIONS = `Git/workflow for the «TFC Studio» repo (main checkout auto-detected via git common dir; TFC_PLANS_REPO overrides). Use instead of hand-running git for the session workflow: git_state (branch/dirty/worktrees/ahead-behind), worktree_add (create .claude/worktrees/<name> + branch feat|refactor|fix/<name> from a clean main), commit (stage+commit in a worktree, refuses on main), ship (merge --no-ff into main → push origin/main → remove worktree+branch; runs all shared CI checks and refuses on failure; dry-run unless confirm=true), worktree_remove (remove a worktree; branch deleted only if merged), hooks_smoke (проверка Git hooks в изолированных копиях; отдаёт файл протокола). No --force; refuses on a dirty/non-main main. Dev tasks and the work log (pack server SQLite, zero Firestore reads): dev_list, dev_get → dev_update with baseRev (status, assignee, branch, report), dev_create, dev_note, dev_log (log pages), dev_find (search tasks, log, docs), dev_doc_list/dev_doc_get/dev_doc_edit/dev_doc_append/dev_doc_put (plan docs), dev_file_get/dev_file_put (attachments: screenshots, logs, stand evidence; report=true names an evidence archive *.report.zip for the site report viewer). Worker queue (автономный OpenCode Worker): worker_diagnose (все попытки, причины, полезный шаг, активная команда, артефакты, состояние dev-задачи), worker_logs (журнал с курсором: offset/limit/filter, потоки output|journal|tools|system), worker_control (show|cancel|retry|retry-resume|restore|export). Players' site tasks stay in tfc-pack. Tool output in Russian.`;
+export const INSTRUCTIONS = `Git/workflow for the «TFC Studio» repo (main checkout auto-detected via git common dir; TFC_PLANS_REPO overrides). Use instead of hand-running git for the session workflow: git_state (branch/dirty/worktrees/ahead-behind), worktree_add (create .claude/worktrees/<name> + branch feat|refactor|fix/<name> from a clean main), commit (stage+commit in a worktree, refuses on main), ship (merge --no-ff into main → push origin/main; runs all shared CI checks and refuses on failure; dry-run unless confirm=true), worktree_remove (remove a worktree and merged branch as a separate step after moving the session to the main checkout; refuses if the caller cwd is inside that worktree), hooks_smoke (проверка Git hooks в изолированных копиях; отдаёт файл протокола). No --force; refuses on a dirty/non-main main. Dev tasks and the work log (pack server SQLite, zero Firestore reads): dev_list, dev_get → dev_update with baseRev (status, assignee, branch, report), dev_create, dev_note, dev_log (log pages), dev_find (search tasks, log, docs), dev_doc_list/dev_doc_get/dev_doc_edit/dev_doc_append/dev_doc_put (plan docs), dev_file_get/dev_file_put (attachments: screenshots, logs, stand evidence; report=true names an evidence archive *.report.zip for the site report viewer). Worker queue (автономный OpenCode Worker): worker_diagnose (все попытки, причины, полезный шаг, активная команда, артефакты, состояние dev-задачи), worker_logs (журнал с курсором: offset/limit/filter, потоки output|journal|tools|system), worker_control (show|cancel|retry|retry-resume|restore|export). Players' site tasks stay in tfc-pack. Tool output in Russian.`;

@@ -578,9 +578,9 @@ export function renderModel(layers, parts, { view = 'gui', size = 256, aa = 4 } 
       for (const [name, face] of Object.entries(el.faces ?? {})) {
         if (!NORMALS[name]) continue;
         const [o, pu, pv] = faceQuad(from, to, name);
-        // Текстура грани — имя переменной модели, «#» необязателен (BlockModel.getMaterial)
-        const ref = typeof face.texture === 'string' && !face.texture.startsWith('#') && face.texture in m.textures;
-        const texId = resolveTexture(m.textures, ref ? `#${face.texture}` : face.texture);
+        // Текстура грани — имя переменной модели, «#» необязателен (BlockModel.getMaterial):
+        // строка без «#» ищется как ключ словаря textures, прямая ResourceLocation не разрешается
+        const texId = resolveTexture(m.textures, face.texture);
         if (!texId) warnings.add(`${m.id}: текстура ${face.texture} не задана`);
         const tint = face.tintindex != null && face.tintindex >= 0 ? (m.tints?.[face.tintindex] ?? null) : null;
         if (face.tintindex != null && face.tintindex >= 0 && tint == null)

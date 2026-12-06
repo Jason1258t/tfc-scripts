@@ -373,11 +373,22 @@ export function loadModel(layers, id) {
   return out;
 }
 
-/** Текстура по переменной модели: «#0» → «ee_extras:block/x»; null — не задана (цикл тоже) */
+/**
+ * Текстура по переменной модели: «#side» → textures.side; null — не задана (цикл тоже).
+ * По правилам Minecraft BlockModel.getMaterial поле faces.texture разрешается как ключ
+ * словаря textures: строка без «#» тоже ищется в textures, а не используется напрямую.
+ * Прямая ResourceLocation, не являющаяся ключом textures, — неразрешимая ссылка (missing в клиенте).
+ */
 export function resolveTexture(textures, ref) {
   let r = ref;
-  for (let i = 0; i < 16 && typeof r === 'string' && r.startsWith('#'); i++) r = textures[r.slice(1)];
-  if (r && typeof r === 'object') r = r.sprite; // форма { sprite, … } NeoForge
+  for (let i = 0; i < 16 && typeof r === 'string'; i++) {
+    const key = r.startsWith('#') ? r.slice(1) : r; // «#side» и просто «side» — ключ словаря textures
+    if (!(key in textures)) return null; // ключ не найден — в клиенте missing texture
+    r = textures[key];
+    if (typeof r !== 'string') break; // объект { sprite } NeoForge — не строка
+    if (!r.startsWith('#')) break; // окончательный ResourceLocation — не ищем дальше
+  }
+  if (r && typeof r === 'object') r = r.sprite;
   return typeof r === 'string' && !r.startsWith('#') ? r : null;
 }
 

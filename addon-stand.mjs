@@ -372,7 +372,7 @@ export async function addonStandRun(a) {
     );
   if (!SCENE_NAME.test(scene)) throw new Error(`имя сцены — буквы, цифры, . _ - (${scene})`);
   const spec = { ...(scenes[scene] ?? {}), declared: Boolean(readJson(path.join(dir, 'stand.json'))?.scenes?.[scene]) };
-  const env = { ...(spec.env ?? {}), ...(a.env ?? {}) };
+  const baseEnv = { ...(spec.env ?? {}), ...(a.env ?? {}) };
   const card = readJson(path.join(dir, 'addon.json'));
   const text = [`Аддон ${path.basename(dir)} (${dir}), сцена ${scene}${spec.source ? ` — ${spec.source}` : ''}`];
   let jars;
@@ -393,6 +393,7 @@ export async function addonStandRun(a) {
   text.push('Проверка jar: пройдена (классы полные, split package нет, modId различны)');
   const names = gradleNames(dir);
   const prefix = card?.jar && card?.version ? card.jar.replace(`${card.version}.jar`, '') : `${names.base}-`;
+  const profiles = validateProfiles(spec.profiles, scene);
   const fz = freeze(dir, jars, {
     scene,
     worldJob: a.worldJob ? String(a.worldJob) : null,
@@ -402,11 +403,15 @@ export async function addonStandRun(a) {
     exclude: prefix,
     spec: { ...spec, source: undefined, declared: undefined },
     preflight: pf.lines,
+    profiles: profiles ?? null,
   });
   text.push(`Заморожено: ${fz.dir}`, `  ${fz.candidate.main.file} sha256 ${fz.candidate.main.sha256}`);
   text.push(`  ${fz.candidate.devtest.file} sha256 ${fz.candidate.devtest.sha256}`);
   if (fz.candidate.git.dirty) text.push(`  внимание: в папке аддона ${fz.candidate.git.dirty} незакоммиченных файлов`);
-  const argv = [
+  const save = () =>
+    fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(fz.candidate, null, 2) + '\n');
+  fz.candidate.task = a.task ?? null;
+  const baseArgv = [
     '--mod',
     fz.candidate.main.path,
     '--mod',
@@ -416,17 +421,46 @@ export async function addonStandRun(a) {
     '--scene',
     scene,
   ];
-  if (a.worldJob) argv.push('--world-job', String(a.worldJob));
-  for (const x of a.exclude ?? []) argv.push('--exclude', x);
-  if (a.overlay) argv.push('--overlay', path.resolve(String(a.overlay)));
-  argv.push('--timeout', String(Number(a.timeout ?? spec.timeout ?? 1500) | 0));
+  if (a.worldJob) baseArgv.push('--world-job', String(a.worldJob));
+  for (const x of a.exclude ?? []) baseArgv.push('--exclude', x);
+  if (a.overlay) baseArgv.push('--overlay', path.resolve(String(a.overlay)));
+  baseArgv.push('--timeout', String(Number(a.timeout ?? spec.timeout ?? 1500) | 0));
+  const jobs = [];
+  if (profiles?.length) {
+    for (const p of profiles) {
+      const env = {
+        ...baseEnv,
+        STAND_BOARD_NOMINAL: String(p.nominal),
+        STAND_BOARD_VOLT_MIN: String(p.voltage && p.voltage.min != null ? p.voltage.min : ''),
+        STAND_BOARD_VOLT_MAX: String(p.voltage && p.voltage.max != null ? p.voltage.max : ''),
+      };
+      const note = `${a.note || spec.note || `приёмка ${scene} (${fz.candidate.main.file})`} профиль ${p.id}`;
+      const r = await submit('client', [...baseArgv], { note, by: a.by, env });
+      jobs.push({ profile: { id: p.id, nominal: p.nominal, voltage: p.voltage ?? null }, job: r.id, env });
+      fz.candidate.jobs = jobs;
+      fz.candidate.job = jobs[0].job;
+      save();
+      text.push(`Задание стенда ${r.id} (профиль ${p.id}): место в очереди ${r.position}.`);
+    }
+    return { text: text.join('\n'), ok: true, job: jobs[0].job, jobs, dir: fz.dir, candidate: fz.candidate };
+  }
+  const argv = baseArgv;
   const note = a.note || spec.note || `приёмка ${scene} (${fz.candidate.main.file})`;
-  const r = await submit('client', argv, { note, by: a.by, env });
+  const r = await submit('client', argv, { note, by: a.by, env: baseEnv });
   fz.candidate.job = r.id;
-  fz.candidate.task = a.task ?? null;
   fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(fz.candidate, null, 2) + '\n');
   text.push(`Задание стенда ${r.id}: место в очереди ${r.position}.`);
   return { text: text.join('\n'), ok: true, job: r.id, dir: fz.dir, candidate: fz.candidate };
+}
+
+/** Валидация spec.profiles: массив, у каждого профиля — id и nominal (до очереди). */
+function validateProfiles(profiles, scene) {
+  if (profiles === undefined) return null;
+  if (!Array.isArray(profiles)) throw new Error(`stand.json, сцена ${scene}: profiles должен быть массивом`);
+  for (const p of profiles)
+    if (!p || typeof p.id !== 'string' || !p.id.trim() || typeof p.nominal !== 'number')
+      throw new Error(`stand.json, сцена ${scene}: профиль требует id и nominal`);
+  return profiles;
 }
 
 /** Сборка (или готовые jar) и проверка состава → { jars, pf, text[] } */
@@ -1043,6 +1077,88 @@ function bundle(fz, local, verdict, jobId) {
   return ev;
 }
 
+/** Дождаться всех профильных заданий одной сцены и принять → как addonStandResult */
+async function profileResult(fz, { timeout, wait = waitJob }) {
+  const c = fz.candidate;
+  const results = new Map();
+  for (const js of c.jobs) {
+    const w = await wait(js.job, { timeout });
+    if (w.view.reason !== 'final') {
+      const j = w.view.job;
+      return {
+        ok: null,
+        text: `Профиль ${js.profile.id} (задание ${js.job}) ещё ${j.state === 'queued' ? `в очереди (место ${w.view.position})` : 'идёт'}; ждать дальше — тот же вызов.`,
+        images: [],
+      };
+    }
+    results.set(js.job, w);
+  }
+  const ev = path.join(fz.dir, 'evidence');
+  fs.rmSync(ev, { recursive: true, force: true });
+  const profs = [];
+  for (const js of c.jobs) {
+    const w = results.get(js.job);
+    const v = judge(w.local, w.view.job, { ...c, spec: c.spec });
+    const to = path.join(ev, `профиль-${js.profile.id}`);
+    fs.mkdirSync(to, { recursive: true });
+    if (w.local) {
+      for (const f of ['summary.txt', 'latest.log', 'client.log'])
+        if (fs.existsSync(path.join(w.local, f))) fs.copyFileSync(path.join(w.local, f), path.join(to, f));
+      for (const s of v.shots) fs.copyFileSync(s.file, path.join(to, path.basename(s.file)));
+    }
+    profs.push({
+      profile: js.profile,
+      job: js.job,
+      ok: v.ok,
+      checks: v.checks,
+      fails: v.fails,
+      shots: v.shots,
+      results: w.local,
+    });
+  }
+  const ok = profs.every((p) => p.ok);
+  const verdict = {
+    ok,
+    jobs: c.jobs,
+    main: { file: c.main.file, sha256: c.main.sha256 },
+    devtest: { file: c.devtest.file, sha256: c.devtest.sha256 },
+    git: c.git,
+    profiles: profs,
+    judgedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(fz.dir, 'verdict.json'), JSON.stringify(verdict, null, 2) + '\n');
+  c.runtimeChecked = ok;
+  fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(c, null, 2) + '\n');
+  const head = `Приёмка ${c.addon}, сцена ${c.scene} по профилям: ${ok ? 'ПРИНЯТО' : 'НЕ ПРИНЯТО'} (задания ${c.jobs.map((j) => j.job).join(' → ')})`;
+  const text = [
+    head,
+    `jar: ${c.main.file} (${c.main.sha256.slice(0, 16)}…), ${c.devtest.file} (${c.devtest.sha256.slice(0, 16)}…)`,
+    ...profs.flatMap((p) => [
+      `профиль ${p.profile.id} (задание ${p.job}): ${p.ok ? 'принят' : 'НЕ принят'}`,
+      ...p.checks.map((l) => `  ${l}`),
+    ]),
+    `Комплект: ${fz.dir} (candidate.json, verdict.json, evidence/<профиль>/)`,
+  ].join('\n');
+  const note = [
+    `${head}. jar ${c.main.file} sha256 ${c.main.sha256}, devtest ${c.devtest.file} sha256 ${c.devtest.sha256}` +
+      `${c.git.commit ? `, коммит аддона ${c.git.commit.slice(0, 10)}${c.git.dirty ? ` (+${c.git.dirty} незакоммич.)` : ''}` : ''}.`,
+    ok
+      ? `Профилей ${profs.length}, проверок ${profs.reduce((n, p) => n + p.checks.filter((l) => l.startsWith('✓')).length, 0)}.`
+      : `Провалы: ${profs
+          .filter((p) => !p.ok)
+          .map((p) => `${p.profile.id}: ${p.fails.join('; ')}`)
+          .join(' | ')}.`,
+    `Комплект на Mac: ${fz.dir}.`,
+  ].join(' ');
+  const images = profs.flatMap((p) => p.shots.map((s) => s.file)).slice(-2);
+  const attachName =
+    `addon-stand-${c.addon}-${c.scene}-profiles-${c.jobs.map((j) => j.job).join('-')}.report.zip`.replace(
+      /[^\w.-]+/g,
+      '_',
+    );
+  return { ok, text, images, verdict, note, evidence: ev, attachName, task: c.task ?? null };
+}
+
 /**
  * Дождаться задания и принять. → { text, ok|null (ещё идёт), images[], verdict, note } ; note — текст для журнала.
  */
@@ -1050,6 +1166,7 @@ export async function addonStandResult(jobId, { timeout = 1800 } = {}) {
   const fz = candidateByJob(jobId);
   if (!fz) throw new Error(`задание ${jobId} не из addon-stand: нет заморозки с ним в ${FREEZE_DIR}`);
   if (fz.candidate.chain) return chainResult(fz, { timeout });
+  if (fz.candidate.jobs && fz.candidate.jobs.length) return profileResult(fz, { timeout });
   const r = await waitJob(jobId, { timeout });
   const job = r.view.job;
   if (r.view.reason !== 'final')

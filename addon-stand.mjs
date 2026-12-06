@@ -55,6 +55,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { javaHome } from './mc-server.mjs';
 import { zipEntries, zipRead } from './mcp/jars.mjs';
+import { parseClassFull, codeRefs } from './mcp/bytecode.mjs';
 import { submit, waitJob } from './stand-queue-remote.mjs';
 
 export const FREEZE_DIR = path.join(os.homedir(), '.cache', 'tfc-plans', 'addon-stand');
@@ -226,24 +227,164 @@ function findJars(dir, names = gradleNames(dir), fresh = false) {
   return { main, devtest };
 }
 
-/** modId из секций [[mods]] META-INF/neoforge.mods.toml (в [[dependencies.*]] тоже modId: neoforge, minecraft…) */
-function modIds(jar, entries) {
+/** Секции [[mods]] META-INF/neoforge.mods.toml (в [[dependencies.*]] тоже modId: neoforge, minecraft…) */
+const modsTomlSections = (jar, entries) => {
   const e = entries.find((x) => x.name === 'META-INF/neoforge.mods.toml');
-  if (!e) return [];
+  if (!e) return null;
   return zipRead(jar, e)
     .toString('utf8')
     .split(/^\s*(?=\[)/m)
-    .filter((sec) => sec.startsWith('[[mods]]'))
-    .flatMap((sec) => [...sec.matchAll(/^\s*modId\s*=\s*"([^"]+)"/gm)].map((m) => m[1]));
+    .filter((sec) => sec.startsWith('[[mods]]'));
+};
+
+function modIds(jar, entries) {
+  return (modsTomlSections(jar, entries) ?? []).flatMap((sec) =>
+    [...sec.matchAll(/^\s*modId\s*=\s*"([^"]+)"/gm)].map((m) => m[1]),
+  );
+}
+
+/** version из первой секции [[mods]] META-INF/neoforge.mods.toml (или null) */
+function modVersion(jar, entries) {
+  const sec = modsTomlSections(jar, entries)?.[0];
+  if (!sec) return null;
+  return sec.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1] ?? null;
+}
+
+/** Версия из имени jar: между base и .jar / -devtest.jar (или null, если имя не той схемы) */
+function jarFileVersion(file, base) {
+  let n = path.basename(file);
+  if (!n.endsWith('.jar')) return null;
+  n = n.slice(0, -'.jar'.length);
+  if (n.endsWith('-devtest')) n = n.slice(0, -'-devtest'.length);
+  const prefix = `${base}-`;
+  return n.startsWith(prefix) && n.length > prefix.length ? n.slice(prefix.length) : null;
 }
 
 const pkg = (cls) => cls.slice(0, cls.lastIndexOf('/') + 1);
 
 /**
+ * Проверка байткода: devtest-классы с @EventBusSubscriber обязаны иметь хотя бы один метод
+ * с @SubscribeEvent — иначе FML падает при загрузке (dev #398, проблема #1).
+ * Тип аннотации берётся по суффиксу: и neoforged.fml.common, и bus.api, и старый forge.fml.common. → { ok, lines, fails }
+ */
+export function validateSubscribers(dir, devtestJar) {
+  const lines = [];
+  const fails = [];
+  // тип аннотации — «Lfoo/Bar;»: отбрасываем L и хвостовую «;», дальше сравниваем по суффиксу
+  const short = (t) => t.replace(/^L/, '').replace(/;$/, '');
+  const entries = zipEntries(devtestJar).filter((e) => e.name.endsWith('.class'));
+  let checked = 0;
+  for (const e of entries) {
+    let cls;
+    try {
+      cls = parseClassFull(zipRead(devtestJar, e));
+    } catch (err) {
+      fails.push(`проверочный jar: не разобран байткод ${e.name}: ${err.message}`);
+      continue;
+    }
+    if (!cls.annotations.some((a) => short(a.type).endsWith('EventBusSubscriber'))) continue;
+    checked += 1;
+    const hasHandler = cls.methods.some((m) => m.annotations.some((a) => short(a.type).endsWith('SubscribeEvent')));
+    if (!hasHandler)
+      fails.push(
+        `${e.name.replace(/\.class$/, '').replaceAll('/', '.')}: @EventBusSubscriber без единого @SubscribeEvent — FML не загрузит класс`,
+      );
+  }
+  lines.push(`подписчики: проверено ${checked} @EventBusSubscriber-классов`);
+  return { ok: !fails.length, lines, fails };
+}
+
+/**
+ * Проверка отрицательных маркеров spec (stand.json сцены): expectFail — кастомные ожидаемые отказы
+ * (отрицательный контроль: судия ждёт, что строка случится), failOn — строки, из-за которых исполнитель
+ * считает шаг провальным. → { ok, lines, fails }
+ *  - все регэкспы обязаны компилироваться;
+ *  - один и тот же регэксп и в expectFail, и в failOn — конфликт (fail): отрицательный контроль сломан;
+ *  - failOn без expectFail — не fail: цепочки используют failOn как отказ шага, а не как отрицательный контроль;
+ *    судия его не ждёт, поэтому это note в lines.
+ */
+export function validateNegativeMarkers(spec = {}) {
+  const lines = [];
+  const fails = [];
+  const raw = (k) => (Array.isArray(spec?.[k]) ? spec[k] : []);
+  const expectFail = raw('expectFail');
+  const failOn = raw('failOn');
+  const compile = (r, what) => {
+    if (typeof r !== 'string') {
+      fails.push(`сцена: неверный регэксп ${what} /${String(r)}/: не строка`);
+      return null;
+    }
+    try {
+      return new RegExp(r);
+    } catch (err) {
+      fails.push(`сцена: неверный регэксп ${what} /${r}/: ${err.message}`);
+      return null;
+    }
+  };
+  for (const r of expectFail) compile(r, 'expectFail');
+  const failOnOk = failOn.map((r) => compile(r, 'failOn') !== null);
+  const expectSet = new Set(expectFail);
+  for (const [i, r] of failOn.entries())
+    if (failOnOk[i] && expectSet.has(r))
+      fails.push(
+        `сцена: один и тот же отказ /${r}/ и в expectFail (отрицательный контроль), и в failOn (исполнитель) — конфликт, отрицательный контроль сломан`,
+      );
+  const uncovered = failOn.filter((r, i) => failOnOk[i] && !expectSet.has(r));
+  if (uncovered.length)
+    lines.push(
+      `отказы: failOn ${uncovered.map((r) => `/${r}/`).join(' ')} без соответствующего expectFail — судия эти строки не ожидает; если это отказ шага (не отрицательный контроль) — нормально, если отрицательный контроль — объяви expectFail`,
+    );
+  lines.push(
+    'отказы: стандартные SCENE FAIL/*CLIENT FAIL/ASSERTFAIL; expectFail — кастомные ожидаемые отказы (отрицательный контроль, должны случиться); failOn — строки, из-за которых исполнитель считает шаг провальным (должны совпадать с expectFail)',
+  );
+  return { ok: !fails.length, lines, fails };
+}
+
+/**
+ * Проверка bootstrap сцены (dev #398, проблема #2): Scene.launch должен вызываться из проверочного jar —
+ * quickplay на сохранённом мире не открывает TitleScreen, поэтому сцена не может ждать экрана, а обязана
+ * запустить Scene.launch(starter) (обычно в статическом блоке devtest-мода). Не находит вызов — только note,
+ * не fail: старые сцены на fresh-мире работают и без него. Без запрошенной сцены (нет scene и spec.source) — молчит.
+ * → { ok, lines, fails }
+ */
+export function validateSceneBootstrap(dir, devtestJar, { scene, spec } = {}) {
+  const lines = [];
+  const fails = [];
+  if (!scene && !spec?.source) return { ok: true, lines, fails };
+  const label = scene ?? spec.source;
+  const entries = zipEntries(devtestJar).filter((e) => e.name.endsWith('.class'));
+  let found = false;
+  for (const e of entries) {
+    let cls;
+    try {
+      cls = parseClassFull(zipRead(devtestJar, e));
+    } catch (err) {
+      lines.push(`bootstrap сцены: не разобран байткод ${e.name}: ${err.message}`);
+      continue;
+    }
+    for (const m of cls.methods) {
+      if (
+        codeRefs(cls, m).some((r) => r.kind === 'method' && r.owner === 'tfc/stand/scene/Scene' && r.name === 'launch')
+      ) {
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  if (found) lines.push('bootstrap сцены: Scene.launch найден в devtest jar');
+  else
+    lines.push(
+      `сцена ${label}: в проверочном jar нет вызова Scene.launch — quickplay на сохранённом мире не откроет TitleScreen; сцена должна вызывать Scene.launch(starter) в статическом блоке (см. tools/stand-scene и ClientTest аддонов)`,
+    );
+  return { ok: !fails.length, lines, fails };
+}
+
+/**
  * Проверка состава: что лежит в jar против того, что скомпилировал Gradle. → { ok, lines[], fails[] }
  * scene — имя сцены (Scene.class обязателен), spec — объявление из stand.json.
  */
-export function preflight(dir, { main, devtest }, { scene = null, spec = {}, card = null } = {}) {
+export function preflight(dir, { main, devtest }, { scene = null, spec = {}, card = null, version = null } = {}) {
   const lines = [];
   const fails = [];
   const fail = (s) => fails.push(s);
@@ -289,6 +430,28 @@ export function preflight(dir, { main, devtest }, { scene = null, spec = {}, car
   const clash = idDev.filter((id) => idMain.includes(id));
   if (clash.length) fail(`проверочный jar повторяет modId основного: ${clash.join(', ')}`);
   lines.push(`modId: ${idMain.join(', ') || '—'} + ${idDev.join(', ') || '—'}`);
+  // Версии: mods.toml против mod_version (gradle.properties) и против имени jar (dev #398, проблема #4).
+  // Основной jar проверяется жёстко (mods.toml ≡ mod_version ≡ имя jar).
+  // Проверочный jar — это отдельный тестовый мод с própria версией в mods.toml; жёстко требуем только,
+  // что имя jar содержит mod_version (gradle archiveVersion = version). Несовпадение mods.toml — инфо, не fail.
+  const base = gradleNames(dir).base;
+  const verChecks = [
+    { label: 'основной', jar: main, es: eMain, strict: true },
+    { label: 'проверочный', jar: devtest, es: eDev, strict: false },
+  ];
+  for (const { label, jar, es, strict } of verChecks) {
+    const toml = modVersion(jar, es);
+    const file = jarFileVersion(jar, base);
+    if (!toml) fail(`${label} jar: нет version в META-INF/neoforge.mods.toml`);
+    if (strict && version && toml && toml !== version)
+      fail(`${label} jar: версия в mods.toml ${toml}, а mod_version ${version}`);
+    if (version && file !== version) fail(`${label} jar: имя jar не содержит версию mod_version (${version})`);
+    if (strict && file && toml && file !== toml)
+      fail(`${label} jar: в имени jar версия ${file}, а в mods.toml — ${toml}`);
+  }
+  lines.push(
+    `версия: основной ${verChecks[0].file ?? '—'} (mods.toml ${verChecks[0].toml ?? '—'}), проверочный ${verChecks[1].file ?? '—'} (mods.toml ${verChecks[1].toml ?? '—'})`,
+  );
   const pMain = new Set([...cMain].map(pkg));
   const split = [...new Set([...cDev].map(pkg))].filter((p) => pMain.has(p));
   if (split.length) fail(`split package — общие пакеты основного и проверочного jar: ${split.slice(0, 5).join(', ')}`);
@@ -299,6 +462,15 @@ export function preflight(dir, { main, devtest }, { scene = null, spec = {}, car
     const name = c.replaceAll('.', '/') + (c.endsWith('.class') ? '' : '.class');
     if (!cDev.has(name)) fail(`проверочный jar: нет обязательного ${c} (stand.json)`);
   }
+  const subs = validateSubscribers(dir, devtest);
+  lines.push(...subs.lines);
+  fails.push(...subs.fails);
+  const markers = validateNegativeMarkers(spec);
+  lines.push(...markers.lines);
+  fails.push(...markers.fails);
+  const boot = validateSceneBootstrap(dir, devtest, { scene, spec });
+  lines.push(...boot.lines);
+  fails.push(...boot.fails);
   if (scene && !spec.source && !spec.declared) fail(`сцены «${scene}» нет в исходниках devtest`);
   return { ok: !fails.length, lines, fails };
 }
@@ -375,6 +547,7 @@ export async function addonStandRun(a) {
   const baseEnv = { ...(spec.env ?? {}), ...(a.env ?? {}) };
   const card = readJson(path.join(dir, 'addon.json'));
   const text = [`Аддон ${path.basename(dir)} (${dir}), сцена ${scene}${spec.source ? ` — ${spec.source}` : ''}`];
+  const names = gradleNames(dir);
   let jars;
   if (a.build === false) {
     jars = findJars(dir);
@@ -384,14 +557,13 @@ export async function addonStandRun(a) {
     jars = b;
     text.push(`сборка: ${b.steps.join('; ')}`);
   }
-  const pf = preflight(dir, jars, { scene, spec, card });
+  const pf = preflight(dir, jars, { scene, spec, card, version: names.version });
   text.push(...pf.lines.map((l) => `  ${l}`));
   if (!pf.ok) {
     text.push('Проверка jar: ПРОВАЛ — на стенд не отправлено:', ...pf.fails.map((f) => `  ✗ ${f}`));
     return { text: text.join('\n'), ok: false };
   }
   text.push('Проверка jar: пройдена (классы полные, split package нет, modId различны)');
-  const names = gradleNames(dir);
   const prefix = card?.jar && card?.version ? card.jar.replace(`${card.version}.jar`, '') : `${names.base}-`;
   const profiles = validateProfiles(spec.profiles, scene);
   const fz = freeze(dir, jars, {
@@ -464,7 +636,7 @@ function validateProfiles(profiles, scene) {
 }
 
 /** Сборка (или готовые jar) и проверка состава → { jars, pf, text[] } */
-function buildAndCheck(dir, a, { env, scene, spec, card }) {
+function buildAndCheck(dir, a, { env, scene, spec, card, version }) {
   const text = [];
   let jars;
   if (a.build === false) {
@@ -474,7 +646,7 @@ function buildAndCheck(dir, a, { env, scene, spec, card }) {
     jars = buildJars(dir, { env, libs: Boolean(a.libs) });
     text.push(`сборка: ${jars.steps.join('; ')}`);
   }
-  const pf = preflight(dir, jars, { scene, spec, card });
+  const pf = preflight(dir, jars, { scene, spec, card, version });
   text.push(...pf.lines.map((l) => `  ${l}`));
   return { jars, pf, text };
 }
@@ -533,7 +705,8 @@ async function chainRun(dir, a) {
   const env = { ...(chain.env ?? {}), ...(a.env ?? {}) };
   const text = [`Аддон ${path.basename(dir)} (${dir}), цепочка ${name}: ${chain.steps.map(stepLabel).join(' → ')}`];
   const spec = { classes: chain.classes ?? [], source: true };
-  const b = buildAndCheck(dir, a, { env, scene: sceneSteps[0]?.scene ?? null, spec, card });
+  const names = gradleNames(dir);
+  const b = buildAndCheck(dir, a, { env, scene: sceneSteps[0]?.scene ?? null, spec, card, version: names.version });
   text.push(...b.text);
   for (const st of sceneSteps)
     if (!scenes[st.scene]) b.pf.fails.push(`шаг ${st.name}: сцены «${st.scene}» нет в исходниках devtest`);
@@ -542,7 +715,6 @@ async function chainRun(dir, a) {
     return { text: text.join('\n'), ok: false };
   }
   text.push('Проверка jar: пройдена (классы полные, split package нет, modId различны)');
-  const names = gradleNames(dir);
   const prefix = card?.jar && card?.version ? card.jar.replace(`${card.version}.jar`, '') : `${names.base}-`;
   const fz = freeze(dir, b.jars, {
     scene: null,

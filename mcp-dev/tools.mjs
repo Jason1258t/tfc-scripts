@@ -70,10 +70,67 @@ const BRANCH_TYPES = ['feat', 'refactor', 'fix'];
 const validName = (n) => /^[a-z0-9][a-z0-9-]*$/.test(n);
 
 const worktreeDir = (root, name) => path.join(root, '.claude', 'worktrees', name);
-const worktreeBranch = (root, name) => {
-  const r = git(['branch', '--show-current'], worktreeDir(root, name));
+
+/** Все зарегистрированные worktree этого репозитория: {path, branch} (git worktree list --porcelain). */
+function registeredWorktrees(root) {
+  const r = git(['worktree', 'list', '--porcelain'], root);
+  if (!r.ok) return [];
+  const list = [];
+  let cur = null;
+  for (const line of r.out.split('\n')) {
+    if (line.startsWith('worktree ')) {
+      if (cur) list.push(cur);
+      cur = { path: line.slice('worktree '.length).trim() };
+    } else if (cur && line.startsWith('branch ')) {
+      cur.branch = line
+        .slice('branch '.length)
+        .replace(/^refs\/heads\//, '')
+        .trim();
+    } else if (cur && line === '') {
+      list.push(cur);
+      cur = null;
+    }
+  }
+  if (cur) list.push(cur);
+  return list;
+}
+
+/**
+ * Найти папку worktree по короткому имени или абсолютному пути.
+ * - Абсолютный путь (worktreePath): проверить, что это зарегистрированный worktree этого репозитория.
+ * - Имя (worktree): сначала .claude/worktrees/<name>, иначе поиск по git worktree list по basename пути
+ *   или по ветке с любым префиксом feat/refactor/fix/<name>. Возвращает { dir, name }.
+ */
+function resolveWorktree(root, name, worktreePath) {
+  const wt = registeredWorktrees(root);
+  const byPath = new Map(wt.map((w) => [w.path, w]));
+  const byBasename = new Map(wt.map((w) => [path.basename(w.path), w]));
+  const byBranch = new Map(wt.map((w) => [w.branch, w]));
+
+  if (worktreePath) {
+    const abs = path.resolve(worktreePath);
+    if (!byPath.has(abs)) throw new Error(`путь ${abs} не является зарегистрированным worktree репозитория ${root}`);
+    const w = byPath.get(abs);
+    return { dir: abs, name: w.name ?? path.basename(abs) };
+  }
+
+  const standard = worktreeDir(root, name);
+  if (fs.existsSync(standard)) return { dir: standard, name };
+
+  if (byBasename.has(name)) return { dir: byBasename.get(name).path, name: path.basename(name) };
+  const branchName = [...BRANCH_TYPES, ''].map((t) => (t ? `${t}/${name}` : name)).find((b) => byBranch.has(b));
+  if (branchName) return { dir: byBranch.get(branchName).path, name };
+
+  throw new Error(
+    `Ворктри ${name} не найден (ни .claude/worktrees/${name}, ни в git worktree list репозитория ${root})`,
+  );
+}
+
+/** Текущая ветка worktree по его папке. */
+function currentBranch(dir) {
+  const r = git(['branch', '--show-current'], dir);
   return r.ok ? r.out : '';
-};
+}
 
 /** Находится ли текущая рабочая папка процесса внутри указанного ворктри (включая сам ворктри). */
 function cwdInsideWorktree(wtDir) {
@@ -196,17 +253,18 @@ function commit(a) {
   const root = repoRoot();
   const name = String(a.worktree ?? '').trim();
   const message = String(a.message ?? '').trim();
+  const worktreePath = String(a.worktreePath ?? '').trim();
   if (!validName(name)) throw new Error('worktree — имя ворктри (kebab-case)');
   if (!message) throw new Error('message — текст коммита (одна строка: Раздел: что сделано)');
-  const wt = worktreeDir(root, name);
-  if (!fs.existsSync(wt)) throw new Error(`Ворктри ${name} нет`);
-  const br = worktreeBranch(root, name);
+  const { dir: wt, name: wtName } = resolveWorktree(root, name, worktreePath);
+  if (!fs.existsSync(wt)) throw new Error(`Ворктри ${wtName} нет`);
+  const br = currentBranch(wt);
   if (br === 'main') throw new Error('в main не коммитим');
   if (!git(['config', 'user.name'], wt).out) throw new Error('нет git identity (git config user.name) — задай');
   const add = git(['add', '-A'], wt);
   if (!add.ok) throw new Error(add.err || add.out);
   const st = git(['status', '--short'], wt);
-  if (!st.out) return `В ворктри ${name} нечего коммитить (чисто).`;
+  if (!st.out) return `В ворктри ${wtName} нечего коммитить (чисто).`;
   const problems = lintGate(root, wt, br, true);
   if (problems.length) throw new Error(problems.join('\n'));
   const r = git(['commit', '-m', message], wt);
@@ -218,11 +276,12 @@ function ship(a) {
   const root = repoRoot();
   const name = String(a.worktree ?? '').trim();
   const confirm = a.confirm === true;
+  const worktreePath = String(a.worktreePath ?? '').trim();
   if (!validName(name)) throw new Error('worktree — имя ворктри (kebab-case)');
-  const wt = worktreeDir(root, name);
-  if (!fs.existsSync(wt)) throw new Error(`Ворктри ${name} нет`);
-  const branch = worktreeBranch(root, name);
-  if (!branch) throw new Error(`Не вижу ветку ворктри ${name}`);
+  const { dir: wt, name: wtName } = resolveWorktree(root, name, worktreePath);
+  if (!fs.existsSync(wt)) throw new Error(`Ворктри ${wtName} нет`);
+  const branch = currentBranch(wt);
+  if (!branch) throw new Error(`Не вижу ветку ворктри ${wtName}`);
   if (branch === 'main') throw new Error('worktree — ветка main, нечего сливать');
 
   const subj = String(a.note ?? '').trim() || git(['log', '-1', '--format=%s', branch], root).out;
@@ -234,12 +293,12 @@ function ship(a) {
     lint.push('Ветка отстала от main — влейте main в ворктри и повторите проверки до сдачи');
   for (const p of [addonsPointerProblem(root, wt, branch), addonsLocalProblem(wt)]) if (p) lint.push(p);
   const plan = [
-    `Сдача ворктри ${name} (ветка ${branch}):`,
+    `Сдача ворктри ${wtName} (ветка ${branch}):`,
     `  1) git merge --no-ff ${branch} -m "Слияние ${branch}: ${subj}"`,
     `  2) npm ci --no-audit --no-fund (основная копия)`,
     `  3) git push origin main`,
     `main: ветка ${mainBr}; статус: ${mainSt || '(чисто)'}`,
-    `ворктри ${name}: ${wtSt ? 'незакоммиченное: ' + wtSt : '(чисто)'}`,
+    `ворктри ${wtName}: ${wtSt ? 'незакоммиченное: ' + wtSt : '(чисто)'}`,
     `проверки CI: ${lint.length ? 'ЕСТЬ ПРОБЛЕМЫ' : 'ок'}`,
   ];
   if (!confirm)
@@ -252,7 +311,7 @@ function ship(a) {
 
   if (mainBr !== 'main') throw new Error(`main не на ветке main (${mainBr}) — отказываюсь`);
   if (mainSt) throw new Error(`в main есть незакоммиченное: ${mainSt}`);
-  if (wtSt) throw new Error(`в ворктри ${name} есть незакоммиченное: ${wtSt}`);
+  if (wtSt) throw new Error(`в ворктри ${wtName} есть незакоммиченное: ${wtSt}`);
   if (lint.length) throw new Error(`проверки CI не прошли — почини и повтори:\n${lint.join('\n')}`);
   const before = git(['rev-parse', 'HEAD'], root);
   if (!before.ok) throw new Error(`не вижу текущий main: ${before.err || before.out}`);
@@ -280,7 +339,7 @@ function ship(a) {
         (r.ok
           ? `main возвращён на ${before.out.slice(0, 8)} — локального слияния в нём нет.`
           : `откатить main не удалось (${r.err || r.out}) — вручную: git reset --hard ${before.out}`) +
-        `\n(ветка ${branch} и ворктри ${name} сохранены — исправь причину и повтори)`,
+        `\n(ветка ${branch} и ворктри ${wtName} сохранены — исправь причину и повтори)`,
     );
   };
   try {
@@ -305,7 +364,7 @@ function ship(a) {
       `Слито и запушено: ${branch} → main.`,
       m.out,
       p.out,
-      `Ворктри ${name} не удалён. После переезда сессии в основную папку (session.move) удали его отдельным вызовом worktree_remove.`,
+      `Ворктри ${wtName} не удалён. После переезда сессии в основную папку (session.move) удали его отдельным вызовом worktree_remove.`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -317,21 +376,22 @@ function ship(a) {
 function worktreeRemove(a) {
   const root = repoRoot();
   const name = String(a.worktree ?? '').trim();
+  const worktreePath = String(a.worktreePath ?? '').trim();
   if (!validName(name)) throw new Error('worktree — имя ворктри (kebab-case)');
-  const wt = worktreeDir(root, name);
-  if (!fs.existsSync(wt)) throw new Error(`Ворктри ${name} нет`);
+  const { dir: wt, name: wtName } = resolveWorktree(root, name, worktreePath);
+  if (!fs.existsSync(wt)) throw new Error(`Ворктри ${wtName} нет`);
   if (cwdInsideWorktree(wt))
     throw new Error(
       `Сессия работает из этого ворктри (${path.resolve(process.cwd())}) — нельзя удалить его. ` +
         `Сначала перенеси сессию в основную папку (session.move в ${root}), затем повтори worktree_remove.`,
     );
-  const branch = worktreeBranch(root, name);
+  const branch = currentBranch(wt);
   releaseAddons(root, wt);
-  const r = git(['worktree', 'remove', `.claude/worktrees/${name}`], root);
+  const r = git(['worktree', 'remove', wt], root);
   if (!r.ok) throw new Error(r.err || r.out);
   const d = git(['branch', '-d', branch], root);
   return [
-    `Ворктри ${name} удалён.`,
+    `Ворктри ${wtName} удалён.`,
     d.ok
       ? `Ветка ${branch} удалена.`
       : `Ветка ${branch} НЕ удалена (${d.err || d.out}) — git branch -D вручную, если уверен.`,
@@ -407,7 +467,13 @@ export const TOOLS = [
       'Stage all, run shared CI checks and commit in a worktree (refuses on main; message one line «Раздел: что сделано»).',
     inputSchema: {
       type: 'object',
-      properties: { worktree: str('worktree short name'), message: str('commit message') },
+      properties: {
+        worktree: str('worktree short name'),
+        worktreePath: str(
+          'absolute path to a registered worktree of this repository (alternative to the worktree name)',
+        ),
+        message: str('commit message'),
+      },
       required: ['worktree', 'message'],
     },
     handler: commit,
@@ -420,6 +486,9 @@ export const TOOLS = [
       type: 'object',
       properties: {
         worktree: str('worktree short name'),
+        worktreePath: str(
+          'absolute path to a registered worktree of this repository (alternative to the worktree name)',
+        ),
         note: str('merge-commit summary (default — last commit subject)'),
         confirm: { type: 'boolean', description: 'execute (default false = preview only)' },
       },
@@ -441,7 +510,16 @@ export const TOOLS = [
     name: 'worktree_remove',
     description:
       'Remove a worktree and delete its branch (branch only if merged). Refuses while the caller session runs from that worktree; move the session to the main checkout first.',
-    inputSchema: { type: 'object', properties: { worktree: str('worktree short name') }, required: ['worktree'] },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        worktree: str('worktree short name'),
+        worktreePath: str(
+          'absolute path to a registered worktree of this repository (alternative to the worktree name)',
+        ),
+      },
+      required: ['worktree'],
+    },
     handler: worktreeRemove,
   },
   ...DEV_TOOLS,

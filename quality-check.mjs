@@ -23,11 +23,23 @@ const require = createRequire(import.meta.url);
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 const args = process.argv.slice(2);
 
-function run(title, file, argv = []) {
+function run(title, file, argv = [], warn = false) {
   console.log(`\n[проверка] ${title}`);
   const result = spawnSync(process.execPath, [file, ...argv], { cwd: ROOT, stdio: 'inherit' });
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`${title}: проверка не прошла (${result.status})`);
+  if (result.error) {
+    if (warn) {
+      console.warn(`[проверка] ${title}: ошибка запуска: ${result.error.message} — предупреждение, не блокирует`);
+      return;
+    }
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    if (warn) {
+      console.warn(`[проверка] ${title}: проверка не прошла (${result.status}) — предупреждение, не блокирует`);
+      return;
+    }
+    throw new Error(`${title}: проверка не прошла (${result.status})`);
+  }
 }
 
 /** Шаги проверки: ключ — для --only, название — в отчёте. Порядок в отчёте не меняется. */
@@ -91,8 +103,8 @@ try {
   if (want('layers')) run('Границы слоёв', path.join(ROOT, 'scripts/ui/boundaries.mjs'));
   if (want('packages')) run('Границы пакетов', path.join(ROOT, 'scripts/repo-boundaries.mjs'));
   if (want('agents')) run('Определения агентов', path.join(ROOT, 'scripts/agents-sync.mjs'), ['--check']);
-  // if (want('docs')) run('Бюджет документации', path.join(ROOT, 'scripts/agent-docs-report.mjs'), ['--ci']);
-  // if (want('hooks')) run('Git hooks: отказ и успех', path.join(ROOT, 'scripts/git-hooks-smoke.mjs'), ['--short']);
+  if (want('docs')) run('Бюджет документации', path.join(ROOT, 'scripts/agent-docs-report.mjs'), ['--ci'], true);
+  if (want('hooks')) run('Git hooks: отказ и успех', path.join(ROOT, 'scripts/git-hooks-smoke.mjs'), ['--short'], true);
   const format = [...files].filter(
     (f) => /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|yaml|yml)$/.test(f) && f !== 'package-lock.json',
   );

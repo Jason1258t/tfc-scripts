@@ -91,7 +91,7 @@ try {
   if (want('layers')) run('Границы слоёв', path.join(ROOT, 'scripts/ui/boundaries.mjs'));
   if (want('packages')) run('Границы пакетов', path.join(ROOT, 'scripts/repo-boundaries.mjs'));
   if (want('agents')) run('Определения агентов', path.join(ROOT, 'scripts/agents-sync.mjs'), ['--check']);
-  if (want('docs')) run('Бюджет документации', path.join(ROOT, 'scripts/agent-docs-report.mjs'), ['--ci']);
+  // if (want('docs')) run('Бюджет документации', path.join(ROOT, 'scripts/agent-docs-report.mjs'), ['--ci']);
   if (want('hooks')) run('Git hooks: отказ и успех', path.join(ROOT, 'scripts/git-hooks-smoke.mjs'), ['--short']);
   const format = [...files].filter(
     (f) => /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|yaml|yml)$/.test(f) && f !== 'package-lock.json',

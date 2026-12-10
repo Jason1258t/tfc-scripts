@@ -3,8 +3,8 @@
  * модами из libs/, ждёт готовности, шлёт команды через RCON и возвращает ответы и ошибки из лога. Долгий (минута-две)
  * — вызывать только напрямую, не в фоне. Работает на любой ОС (на Windows — через gradlew.bat) и не требует python.
  * pack_devserver — стенд всей сборки (scripts/pack-stand.mjs): production-сервер со снимком и полным KubeJS.
- * pack_client — клиентский стенд на test1a (scripts/client-stand-remote.mjs): полный клиент, меню или мир, PNG.
- * stand_submit / stand_wait / stand_log / stand_jobs — очередь стенда на test1a (scripts/stand-queue-remote.mjs,
+ * pack_client — клиентский стенд на home-server (scripts/client-stand-remote.mjs): полный клиент, меню или мир, PNG.
+ * stand_submit / stand_wait / stand_log / stand_jobs — очередь стенда на home-server (scripts/stand-queue-remote.mjs,
  * dev #310): прогон ставится в очередь, агент ждёт итог одним вызовом вместо опроса журнала.
  * addon_stand — приёмка аддона на клиентском стенде (scripts/addon-stand.mjs, dev #311): сборка обоих jar, проверка,
  * заморозка, сцена в очереди, строгий итог и комплект доказательств; chain — цепочка шагов из stand.json (dev #356):
@@ -368,7 +368,7 @@ function clientArgs(a) {
   return out;
 }
 
-/** Флаги pack-stand.mjs из параметров инструмента (прогон на test1a через очередь) */
+/** Флаги pack-stand.mjs из параметров инструмента (прогон на home-server через очередь) */
 function serverArgs(a) {
   const out = [];
   for (const c of lines(a.commands)) out.push('--cmd', c);
@@ -578,7 +578,7 @@ export const TOOLS = [
   {
     name: 'pack_client',
     description:
-      'Full-pack client on test1a via queue: title screen or world, PNGs, KubeJS/errors/crash summary and local logs. Combines stand_submit kind=client + stand_wait; slow (4–8 min + queue), call directly or submit asynchronously. direct bypasses queue for stand development only. Details: docs/mcp-tool-details.md#pack_client.',
+      'Full-pack client on home-server via queue: title screen or world, PNGs, KubeJS/errors/crash summary and local logs. Combines stand_submit kind=client + stand_wait; slow (4–8 min + queue), call directly or submit asynchronously. direct bypasses queue for stand development only. Details: docs/mcp-tool-details.md#pack_client.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -724,7 +724,7 @@ export const TOOLS = [
   {
     name: 'stand_wait',
     description:
-      'Wait for a stand queue job on test1a (long-poll on the host) until it finishes, or until a progress line matches until, or timeout. Returns state, queue place, new progress lines (stand stages, not the raw game log) and, when finished, the summary + PNGs; logs are copied to ~/.cache/tfc-plans/stand-queue/<id> on the Mac. One call per wait — do not poll. From a shell in the background: node scripts/mcp-call.mjs tfc-pack stand_wait \'{"id":"…"}\' --timeout 1800.',
+      'Wait for a stand queue job on home-server (long-poll on the host) until it finishes, or until a progress line matches until, or timeout. Returns state, queue place, new progress lines (stand stages, not the raw game log) and, when finished, the summary + PNGs; logs are copied to ~/.cache/tfc-plans/stand-queue/<id> on the Mac. One call per wait — do not poll. From a shell in the background: node scripts/mcp-call.mjs tfc-pack stand_wait \'{"id":"…"}\' --timeout 1800.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -745,7 +745,7 @@ export const TOOLS = [
   {
     name: 'stand_log',
     description:
-      'Targeted bounded read of wrapper output, client console or Minecraft latest.log of an active or finished stand queue job on test1a. Not for polling.',
+      'Targeted bounded read of wrapper output, client console or Minecraft latest.log of an active or finished stand queue job on home-server. Not for polling.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -779,7 +779,7 @@ export const TOOLS = [
   {
     name: 'stand_jobs',
     description:
-      'Stand queue on test1a: what runs now and the last 20 jobs (state, place, who, note). cancel=<id> — cancel a job.',
+      'Stand queue on home-server: what runs now and the last 20 jobs (state, place, who, note). cancel=<id> — cancel a job.',
     inputSchema: {
       type: 'object',
       properties: {

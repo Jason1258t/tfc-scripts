@@ -3,7 +3,7 @@
  * Клиентский стенд сборки (dev #279, #284, #288): полный клиент NeoForge со снимком сборки на виртуальном экране Xvfb,
  * без sudo и без окна. Запускает игру, ждёт главное меню (или вход в одиночный мир — --world), снимает экран в PNG,
  * выходит штатно и складывает журналы.
- * Работает на Linux (test1a); с Mac его зовёт client-stand-remote.mjs (npm run client-stand). Только встроенные
+ * Работает на Linux (home-server); с Mac его зовёт client-stand-remote.mjs (npm run client-stand). Только встроенные
  * модули Node: на хосте не нужен npm ci.
  *
  *   TFC_CLIENT_STAND — папка стенда (по умолчанию ~/.cache/tfc-plans/client-stand):
@@ -233,7 +233,7 @@ async function ensureVanilla(mc) {
 
 /**
  * NeoForge его установщиком. Толстый (с сервера сборки, tfc admin neoforge build) несёт библиотеки NeoForge внутри:
- * maven.neoforged.net с test1a не открывается. Установщику нужен launcher_profiles.json, как после лаунчера.
+ * maven.neoforged.net с home-server не открывается. Установщику нужен launcher_profiles.json, как после лаунчера.
  */
 function ensureNeoforge(nf, installer) {
   const id = `neoforge-${nf}`;
@@ -341,7 +341,7 @@ export async function prepare({ neoforge = null, installer = null, assets = 'bas
     return `Самостоятельный worker ${profile.identity.version} доступен. Дистрибутивы клиента проверяются по SHA256 при постановке задания.`;
   }
   if (process.platform !== 'linux')
-    throw new Error('клиентский стенд — для Linux (test1a); с Mac: npm run client-stand');
+    throw new Error('клиентский стенд — для Linux (home-server); с Mac: npm run client-stand');
   const nf = neoforge || neoforgeOf(packVersion(cache).loader) || DEFAULT_NF;
   fs.mkdirSync(LAUNCHER, { recursive: true });
   ensureXvfb();
@@ -968,7 +968,7 @@ export async function runClient({
     );
   }
   if (process.platform !== 'linux')
-    throw new Error('клиентский стенд — для Linux (test1a); с Mac: npm run client-stand');
+    throw new Error('клиентский стенд — для Linux (home-server); с Mac: npm run client-stand');
   const ver = packVersion(cache);
   const nf = neoforgeOf(ver.loader) || DEFAULT_NF;
   if (!fs.existsSync(XVFB) || !fs.existsSync(path.join(LAUNCHER, 'versions', `neoforge-${nf}`)))

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Исполнитель фоновой проверки печати схем (dev #305) на машине со стендом (test1a): берёт у сервера сборки пачку
+ * Исполнитель фоновой проверки печати схем (dev #305) на машине со стендом (home-server): берёт у сервера сборки пачку
  * схем (POST /print-checks/claim), подтягивает снимок и выпущенные аддоны, печатает их пушкой на стенде
  * (schematic_print_check, scripts/mcp/tools/printcheck.mjs) и отдаёт итог (POST /print-checks/result). Стенд упал
  * или не уложился в срок — итог «неясное» с хвостом лога; сам исполнитель пропал — пачку закроет сервер.
  *
- *   node scripts/print-worker.mjs            — пачки, пока очередь не пуста (вручную; на test1a его зовёт очередь стенда — stand-queue.mjs, --once)
+ *   node scripts/print-worker.mjs            — пачки, пока очередь не пуста (вручную; на home-server его зовёт очередь стенда — stand-queue.mjs, --once)
  *   node scripts/print-worker.mjs --once     — одна пачка
  *   --max N — схем в пачке (8); --memory 6G
  *

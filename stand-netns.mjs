@@ -4,7 +4,7 @@
  * отдельный network namespace. Внутри единственный интерфейс lo (bwrap поднимает его сам), маршрутов вне loopback
  * нет, внешний TCP и DNS недоступны; loopback TCP работает — RCON, сервер и клиент общаются, как в задаче.
  *
- * Почему bwrap: на test1a (Ubuntu, apparmor_restrict_unprivileged_userns=1) голый unshare не может создать netns
+ * Почему bwrap: на home-server (Ubuntu, apparmor_restrict_unprivileged_userns=1) голый unshare не может создать netns
  * (детям userns AppArmor-профиль запрещает capability), а systemd-user молча игнорирует PrivateNetwork (в журнале
  * юнита «lacks privileges for network namespace, proceeding without»); bwrap идёт с профилем Ubuntu, который
  * разрешает ему userns и поднятый lo. Дети bwrap capabilities не имеют — изоляции игры это не мешает: сама игра
@@ -174,9 +174,9 @@ async function workerCmd(argv) {
   const cmd = sep >= 0 ? argv.slice(sep + 1) : [];
   if (!cmd.length) throw new Error('worker: после «--» нужна команда (например, … cli.mjs serve …)');
   if (!inside()) {
-    if (process.platform !== 'linux') throw new Error('обёртка netns — только на Linux-хосте стенда (test1a)');
+    if (process.platform !== 'linux') throw new Error('обёртка netns — только на Linux-хосте стенда (home-server)');
     const bwrap = findBwrap();
-    if (!bwrap) throw new Error('bwrap не найден (на test1a есть; TFC_STAND_BWRAP — свой путь)');
+    if (!bwrap) throw new Error('bwrap не найден (на home-server есть; TFC_STAND_BWRAP — свой путь)');
     const [file, ...args] = bwrapArgs(bwrap, [process.execPath, ...process.argv.slice(1)]);
     if (!proofFile) throw new Error('worker: нужен --proof <файл> для доказательств каждого прогона');
     // Не используем spawnSync: внешний родитель должен наблюдать живые процессы внутри bwrap.

@@ -415,7 +415,7 @@ try {
   await assert.rejects(selectSnapshot([{ id: 'source', snapshot: pinned }], 'snapshot-B'), /разные снимки/);
   for (const host of [
     'master@100.109.147.20',
-    'master@test1a',
+    'master@home-server',
     'master@fd7a:115c:a1e0::d31:9315',
     'master@[fd7a:115c:a1e0::d31:9315]',
   ]) {

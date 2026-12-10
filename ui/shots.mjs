@@ -124,7 +124,7 @@ export async function launchChrome({ profile } = {}) {
       `--user-data-dir=${dir}`,
       '--no-first-run',
       '--no-default-browser-check',
-      // В контейнере без поддержки пользовательских пространств имён (test1a) Chromium требует --no-sandbox
+      // В контейнере без поддержки пользовательских пространств имён (home-server) Chromium требует --no-sandbox
       '--no-sandbox',
       // Без них macOS просит пароль к «Chrome Safe Storage» в Связке ключей — агент упирается в системное окно
       '--use-mock-keychain',

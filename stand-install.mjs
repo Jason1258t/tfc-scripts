@@ -3,7 +3,7 @@
  * (профиль стенда, sender target, очередь frontend), а саму установку и проверку выполняет ядро стенда.
  *
  * Ядро ничего не знает про TFC: профиль, target и очередь — входные данные манифеста. Здесь они
- * собираются в привычном для test1a виде, поэтому шаг «поставить worker и зарегистрировать профиль»
+ * собираются в привычном для home-server виде, поэтому шаг «поставить worker и зарегистрировать профиль»
  * повторяется одной командой.
  */
 import fs from 'node:fs/promises';
@@ -17,7 +17,7 @@ const { installStand } = provision;
 const DOWNLOAD = 'https://github.com/Jason1258t/minecraft-stand/releases/download';
 const HEX = /^[0-9a-f]{64}$/;
 
-/** Стандартные пути test1a: профиль, target, каталог выпусков, unit и служебные каталоги. */
+/** Стандартные пути home-server: профиль, target, каталог выпусков, unit и служебные каталоги. */
 export function standPaths(home = os.homedir()) {
   return {
     profile: path.join(home, 'tfc-stand/standalone-profile.json'),

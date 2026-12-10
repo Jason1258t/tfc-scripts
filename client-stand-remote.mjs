@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Клиентский стенд на test1a с Mac (dev #284): заливает по ssh код стенда, снимок сборки и толстый установщик NeoForge,
+ * Клиентский стенд на home-server с Mac (dev #284): заливает по ssh код стенда, снимок сборки и толстый установщик NeoForge,
  * запускает scripts/client-stand.mjs там и забирает результаты прогона (журналы, PNG) сюда.
  *
  *   npm run client-stand -- prepare [--assets base|all|none]   — Xvfb, Minecraft, NeoForge на хосте (один раз на версию)
@@ -9,7 +9,7 @@
  *   npm run client-stand -- clean [--results 10]                — брошенные прогоны, лишние Xvfb, старые результаты
  *   --no-pack — не синхронизировать снимок (уже залит); остальные флаги run — как у client-stand.mjs
  *
- *   TFC_CLIENT_HOST       — ssh-адрес (по умолчанию master@100.109.147.20, test1a в Tailscale владельца)
+ *   TFC_CLIENT_HOST       — ssh-адрес (по умолчанию master@100.109.147.20, home-server в Tailscale владельца)
  *   TFC_CLIENT_HOST_ALIAS — HostKeyAlias для known_hosts (по умолчанию 192.168.0.101 — ключ записан под адресом в
  *                           локальной сети; проверку ключа не отключаем)
  *   TFC_CLIENT_OPT        — где на хосте Node и Java (по умолчанию ~/.local/opt/tfc-stand: node/, java/)

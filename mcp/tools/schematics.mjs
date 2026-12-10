@@ -291,7 +291,7 @@ async function printRecheck(a) {
     );
   }
   out.push(
-    'Исполнитель на test1a берёт очередь раз в 10 минут, пачками до 8 схем; итог — schematic_get (блок «Проверка печати») или schematics_list print=…',
+    'Исполнитель на home-server берёт очередь раз в 10 минут, пачками до 8 схем; итог — schematic_get (блок «Проверка печати») или schematics_list print=…',
   );
   return out.join('\n');
 }
@@ -1154,7 +1154,7 @@ export const TOOLS = [
   {
     name: 'schematic_print_recheck',
     description:
-      'Put library schematics back into the background print-check queue (pack server POST /print-checks/recheck, admin key; 0 Firestore reads): id (one or a list) or all=true. The worker on test1a drains the queue every 10 min; answers with the new queue positions. Use after a harness fix or a manual review; edits of the schematic, a new snapshot or addon requeue by themselves.',
+      'Put library schematics back into the background print-check queue (pack server POST /print-checks/recheck, admin key; 0 Firestore reads): id (one or a list) or all=true. The worker on home-server drains the queue every 10 min; answers with the new queue positions. Use after a harness fix or a manual review; edits of the schematic, a new snapshot or addon requeue by themselves.',
     inputSchema: {
       type: 'object',
       properties: {

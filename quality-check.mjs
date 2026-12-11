@@ -4,7 +4,7 @@
  *
  *   node scripts/quality-check.mjs [--base <коммит>] [--only <шаги через запятую>]
  *
- * --only сужает набор до перечисленных шагов (см. STEP_KEYS): нужен смоуку Git hooks, которому важны
+ * --only сужает набор до перечисленных шагов (см. STEPS): нужен смоуку Git hooks, которому важны
  * быстрые локальные проверки, а не стенд и типы. Обычный запуск (CI, hooks, MCP, деплой) — все шаги.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -30,20 +30,54 @@ function run(title, file, argv = []) {
   if (result.status !== 0) throw new Error(`${title}: проверка не прошла (${result.status})`);
 }
 
-/** Шаги проверки: ключ — для --only, название — в отчёте. Порядок в отчёте не меняется. */
-const STEP_KEYS = [
-  'lint',
-  'stand',
-  'media',
-  'worker',
-  'types',
-  'layers',
-  'packages',
-  'agents',
-  'docs',
-  'hooks',
-  'format',
+/**
+ * Шаги проверки: ключ — для --only, название — в отчёте, запуск — код. Порядок в отчёте не меняется.
+ * Ключ без запуска невозможен: список шагов — единственный источник, `--only` принимает только его.
+ */
+const STEPS = [
+  {
+    key: 'lint',
+    run: () =>
+      run('Линт', path.join(path.dirname(require.resolve('oxlint/package.json')), 'bin/oxlint'), [
+        'src',
+        'scripts',
+        'packages',
+        'cli',
+        'server',
+      ]),
+  },
+  { key: 'stand', run: () => run('Стенд без Minecraft и SSH', path.join(ROOT, 'scripts/stand-smoke.mjs')) },
+  { key: 'media', run: () => run('Файловый API', path.join(ROOT, 'scripts/media-smoke.mjs')) },
+  {
+    key: 'worker',
+    run: () => {
+      run('Воркер: выбор модели', path.join(ROOT, 'server/opencode-worker/smoke.mjs'));
+      run('Воркер: контракты очереди', path.join(ROOT, 'server/opencode-worker/contracts.mjs'));
+    },
+  },
+  { key: 'types', run: () => run('Типы', require.resolve('typescript/bin/tsc'), ['-b']) },
+  { key: 'layers', run: () => run('Границы слоёв', path.join(ROOT, 'scripts/ui/boundaries.mjs')) },
+  { key: 'packages', run: () => run('Границы пакетов', path.join(ROOT, 'scripts/repo-boundaries.mjs')) },
+  {
+    key: 'agents',
+    run: () => run('Определения агентов', path.join(ROOT, 'scripts/agents-sync.mjs'), ['--check']),
+  },
+  {
+    key: 'format',
+    run: ({ files }) => {
+      const format = [...files].filter(
+        (f) => /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|yaml|yml)$/.test(f) && f !== 'package-lock.json',
+      );
+      if (format.length)
+        run(
+          'Формат изменённых файлов',
+          path.join(path.dirname(require.resolve('prettier/package.json')), 'bin/prettier.cjs'),
+          ['--check', '--', ...format],
+        );
+    },
+  },
 ];
+const STEP_KEYS = STEPS.map((step) => step.key);
 
 try {
   let base = 'HEAD';
@@ -73,33 +107,7 @@ try {
       .flatMap((s) => s.split('\0'))
       .filter((f) => f && f !== 'tools' && !f.startsWith('tools/') && fs.existsSync(path.join(ROOT, f))),
   );
-  if (want('lint'))
-    run('Линт', path.join(path.dirname(require.resolve('oxlint/package.json')), 'bin/oxlint'), [
-      'src',
-      'scripts',
-      'packages',
-      'cli',
-      'server',
-    ]);
-  if (want('stand')) run('Стенд без Minecraft и SSH', path.join(ROOT, 'scripts/stand-smoke.mjs'));
-  if (want('media')) run('Файловый API', path.join(ROOT, 'scripts/media-smoke.mjs'));
-  if (want('worker')) {
-    run('Воркер: выбор модели', path.join(ROOT, 'server/opencode-worker/smoke.mjs'));
-    run('Воркер: контракты очереди', path.join(ROOT, 'server/opencode-worker/contracts.mjs'));
-  }
-  if (want('types')) run('Типы', require.resolve('typescript/bin/tsc'), ['-b']);
-  if (want('layers')) run('Границы слоёв', path.join(ROOT, 'scripts/ui/boundaries.mjs'));
-  if (want('packages')) run('Границы пакетов', path.join(ROOT, 'scripts/repo-boundaries.mjs'));
-  if (want('agents')) run('Определения агентов', path.join(ROOT, 'scripts/agents-sync.mjs'), ['--check']);
-  const format = [...files].filter(
-    (f) => /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|yaml|yml)$/.test(f) && f !== 'package-lock.json',
-  );
-  if (want('format') && format.length)
-    run(
-      'Формат изменённых файлов',
-      path.join(path.dirname(require.resolve('prettier/package.json')), 'bin/prettier.cjs'),
-      ['--check', '--', ...format],
-    );
+  for (const step of STEPS) if (want(step.key)) step.run({ files });
   console.log(only ? `\nПроверки пройдены: ${[...only].join(', ')}.` : '\nВсе проверки пройдены.');
 } catch (error) {
   console.error(`\nПроверки остановлены: ${error.message}`);

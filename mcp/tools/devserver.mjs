@@ -566,7 +566,7 @@ export const TOOLS = [
         failFast: {
           type: 'boolean',
           description:
-            'stop sending commands after the first failure (ASSERTFAIL, command exception/syntax error, failOn, failed expect or negative check); untilLog is skipped. Commands also take "!cmd" — negative check, must fail — and "expect A=4.95±0.002 A+B-C=0±1e-7 B=5±1% C<=1e-11" — numbers (Name:1.5d / Name=1.5) from the last sent command reply. Any of these turns on the scenario: summary line «Сценарий: ПРОЙДЕН|ПРОВАЛ», scenario.json (measured/expected/tolerance), failure — non-zero result; without them runs are unchanged',
+            'stop sending commands after the first failure (ASSERTFAIL, exception/syntax error, failOn, failed expect or negative check); untilLog is skipped. Commands also take "!cmd" — negative check, must fail — and "expect A=4.95±0.002 A+B-C=0±1e-7 B=5±1% C<=1e-11" — numbers (Name:1.5d / Name=1.5) from the last reply. Any of these turns on the scenario: summary line «Сценарий: ПРОЙДЕН|ПРОВАЛ», scenario.json (measured/expected/tolerance), failure — non-zero result; without them runs are unchanged',
         },
         failOn: { type: 'array', items: { type: 'string' }, description: 'extra reply regexes that count as failure' },
         memory: str('-Xmx (6G)'),

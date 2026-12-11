@@ -10,9 +10,10 @@
  */
 import readline from 'node:readline';
 import { INSTRUCTIONS_READ, TOOLS_READ } from './tools-read.mjs';
+import * as cm from './code-mode-read.mjs';
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const byName = new Map(TOOLS_READ.map((t) => [t.name, t]));
+const byName = new Map(TOOLS_READ.map((t) => [t.name, { ...t, handler: cm[t.name] }]));
 
 const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
 

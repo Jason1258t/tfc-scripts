@@ -18,6 +18,14 @@ single tools — [docs/mcp-tool-details.md](../../docs/mcp-tool-details.md).
 ```
 scripts/mcp/
   server.mjs        MCP protocol over stdio; answers to stdout, log to stderr
+  server-write.mjs  MCP-сервер только на действия и записи (stdio); handler'ы — код-mode-write.mjs
+  code-mode-read.mjs  Code Mode версии read-инструментов: 75 именованных async-функций
+                      (item_get, class_find, jar_find и др.) над теми же handler-ами из tools.mjs;
+                      ответы идентичны server.mjs, не зависят от транспорта
+  code-mode-write.mjs Code Mode версии write-инструментов: 18 именованных async-функций
+                      (guide_put, config_propose, task_create и др.) над теми же handler-ами из tools.mjs;
+                      ответы идентичны server-write.mjs, не зависят от транспорта
+  server-read.mjs   MCP-сервер только на чтение (stdio); handler'ы — код-mode-read.mjs
   tools.mjs         base tools, the combined TOOLS list, INSTRUCTIONS
   fmt.mjs           shared helpers: paging, clip, search words
   env.mjs           env var expansion, agent nick detection

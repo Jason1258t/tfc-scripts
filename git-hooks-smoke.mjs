@@ -5,11 +5,11 @@
  *
  *   node scripts/git-hooks-smoke.mjs [--protocol <файл>] [--json] [--short] [--keep]
  *
- * Сценарии: отказ на синтаксической ошибке, отказ за переполнение бюджета документации, отказ push из-за
- * форматной ошибки в раннем коммите, успешные commit и push, общий core.hooksPath у клона и ворктри, очистка
- * git-переменных окружения (GIT_DIR/GIT_INDEX_FILE) — проверка не должна смотреть в чужой индекс.
+ * Сценарии: отказ на синтаксической ошибке, отказ на неизвестном шаге --only, отказ push из-за форматной ошибки
+ * в раннем коммите, успешные commit и push, общий core.hooksPath у клона и ворктри, очистка git-переменных
+ * окружения (GIT_DIR/GIT_INDEX_FILE) — проверка не должна смотреть в чужой индекс.
  *
- * В клоне набор проверок ограничен (--only lint,docs,format): полный набор (стенд, медиа, типы) проверяет CI.
+ * В клоне набор проверок ограничен (--only lint,format): полный набор (стенд, медиа, типы) проверяет CI.
  * Изменённые подмодули переносятся как gitlink в индекс клона, без копирования их каталогов.
  * Протокол — в файл (--protocol) и в stdout; в dev-задачу его кладёт dev_file_put.
  */
@@ -98,7 +98,7 @@ function protocol({ startedAt, commit, dirty, temp, remote, decoy, log }) {
     `- Временный bare remote: ${remote}`,
     `- Ловушка (чужой индекс): ${decoy}`,
     '- Живой origin не использовался: push идёт только во временный bare remote. Сеть и Firestore не затронуты.',
-    '- В клоне набор проверок ограничен: lint, бюджет документации, формат (полный набор проверяет CI).',
+    '- В клоне набор проверок ограничен: lint и формат (полный набор проверяет CI).',
     '',
     `## Итог: ${passed} из ${results.length} проверок пройдено, ошибок — ${failed.length}`,
     '',
@@ -214,7 +214,7 @@ async function scenarios({ temp, decoy }) {
   });
 
   await step('Окружение', 'Проверки в клоне ограничены быстрым набором', () => {
-    // Полный набор (стенд, медиа, типы) проверяет CI; смоуку нужны линт, бюджет документации и формат.
+    // Полный набор (стенд, медиа, типы) проверяет CI; смоуку нужны линт и формат.
     const real = path.join(clone, 'scripts/quality-check.mjs');
     const full = path.join(clone, 'scripts/quality-check-full.mjs');
     fs.renameSync(real, full);
@@ -229,13 +229,22 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const result = spawnSync(
   process.execPath,
-  [path.join(here, 'quality-check-full.mjs'), '--only', 'lint,docs,format', ...process.argv.slice(2)],
+  [path.join(here, 'quality-check-full.mjs'), '--only', 'lint,format', ...process.argv.slice(2)],
   { stdio: 'inherit' },
 );
 process.exit(result.status ?? 1);
 `,
     );
-    return 'в клоне: lint, бюджет документации, формат';
+    return 'в клоне: lint, формат';
+  });
+
+  await step('Окружение', 'Неизвестный шаг --only — ошибка, а не тихий пропуск', () => {
+    // Бывший шаг `docs` в наборе отсутствует: опечатка в --only обязана останавливать проверку, а не проходить.
+    const r = node(path.join(worktree, 'scripts/quality-check.mjs'), ['--only', 'docs'], { cwd: worktree });
+    const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+    assert.notEqual(r.status, 0, 'неизвестный шаг должен останавливать проверку');
+    assert.match(out, /неизвестный шаг «docs»/);
+    return refusal(out);
   });
 
   const head = () => git(worktree, 'rev-parse', 'HEAD');
@@ -252,20 +261,6 @@ process.exit(result.status ?? 1);
     const r = gitTry(worktree, 'commit', '-m', 'Смоук: синтаксическая ошибка');
     assert.notEqual(r.status, 0, 'коммит с ошибочным синтаксисом должен быть отклонён');
     assert.match(r.out, /Линт: проверка не прошла/);
-    assert.equal(head(), before, 'коммит не должен был появиться');
-    return refusal(r.out);
-  });
-
-  await step('Отказ', 'Переполнение бюджета документации — коммит не проходит', () => {
-    clean();
-    fs.writeFileSync(path.join(worktree, 'docs/__oversized.md'), 'я'.repeat(45 * 1024));
-    git(worktree, 'add', 'docs/__oversized.md');
-    const before = head();
-    const r = gitTry(worktree, 'commit', '-m', 'Смоук: бюджет документации');
-    assert.notEqual(r.status, 0, 'коммит с превышением бюджета должен быть отклонён');
-    assert.match(r.out, /Бюджет документации: проверка не прошла/);
-    assert.match(r.out, /Бюджет превышен/, 'отказ должен быть из-за бюджета, а не из-за сбоя замера');
-    assert.match(r.out, /__oversized\.md/);
     assert.equal(head(), before, 'коммит не должен был появиться');
     return refusal(r.out);
   });

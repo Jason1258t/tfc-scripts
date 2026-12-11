@@ -56,13 +56,13 @@ function changedFiles(root, branch) {
     .filter(Boolean);
 }
 
-/** Все проверки CI до коммита и слияния; ошибка базы или отсутствующий runner — отказ. */
-function lintGate(root, wt, branch, staged = false) {
-  const base = staged ? { ok: true, out: 'HEAD' } : git(['merge-base', 'main', branch], root);
+/** Проверки шлюза (commit — быстрый статический, ci — полный набор CI) до коммита и слияния. */
+function lintGate(root, wt, branch, gate) {
+  const base = gate === 'commit' ? { ok: true, out: 'HEAD' } : git(['merge-base', 'main', branch], root);
   if (!base.ok) return ['Не удалось определить базу проверок'];
   const runner = path.join(wt, 'scripts', 'quality-check.mjs');
   if (!fs.existsSync(runner)) return ['Нет scripts/quality-check.mjs — обновите ветку из main'];
-  const r = runBin(process.execPath, [runner, '--base', base.out], wt);
+  const r = runBin(process.execPath, [runner, '--base', base.out, '--gate', gate], wt);
   return r.ok ? [] : [`Проверки CI:\n${r.out}\n${r.err}`];
 }
 
@@ -265,7 +265,7 @@ function commit(a) {
   if (!add.ok) throw new Error(add.err || add.out);
   const st = git(['status', '--short'], wt);
   if (!st.out) return `В ворктри ${wtName} нечего коммитить (чисто).`;
-  const problems = lintGate(root, wt, br, true);
+  const problems = lintGate(root, wt, br, 'commit');
   if (problems.length) throw new Error(problems.join('\n'));
   const r = git(['commit', '-m', message], wt);
   if (!r.ok) throw new Error(r.err || r.out);
@@ -288,7 +288,7 @@ function ship(a) {
   const mainBr = git(['branch', '--show-current'], root).out;
   const mainSt = git(['status', '--short'], root).out;
   const wtSt = git(['status', '--short'], wt).out;
-  const lint = lintGate(root, wt, branch);
+  const lint = lintGate(root, wt, branch, 'ci');
   if (!git(['merge-base', '--is-ancestor', 'main', branch], root).ok)
     lint.push('Ветка отстала от main — влейте main в ворктри и повторите проверки до сдачи');
   for (const p of [addonsPointerProblem(root, wt, branch), addonsLocalProblem(wt)]) if (p) lint.push(p);

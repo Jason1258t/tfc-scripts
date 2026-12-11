@@ -2,10 +2,12 @@
 /**
  * Общие для CI, git, MCP и деплоя проверки. Формат — только для изменённых файлов.
  *
- *   node scripts/quality-check.mjs [--base <коммит>] [--only <шаги через запятую>]
+ *   node scripts/quality-check.mjs [--base <коммит>] [--gate <шлюз>] [--only <шаги через запятую>]
  *
- * --only сужает набор до перечисленных шагов (см. STEPS): нужен смоуку Git hooks, которому важны
- * быстрые локальные проверки, а не стенд и типы. Обычный запуск (CI, hooks, MCP, деплой) — все шаги.
+ * --gate — набор проверок шлюза: commit (секундные статические), push и ci (статические, инфраструктурные smoke и
+ * сборка), deploy (статические и сборка — без стендов), full (всё, без пропусков). Шаг вне набора или без изменений
+ * в его путях пропускается, причина — в отчёте. --only — точный список шагов: смоуку Git hooks нужны быстрые
+ * локальные проверки, а не стенд и типы. Запуск без --gate — полный набор, как раньше.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -31,14 +33,18 @@ function run(title, file, argv = []) {
 }
 
 /**
- * Шаги проверки: ключ — для --only, название — в отчёте, запуск — код. Порядок в отчёте не меняется.
- * Ключ без запуска невозможен: список шагов — единственный источник, `--only` принимает только его.
+ * Шаги проверки: ключ — для --only, класс (static/build/infra) — для шлюзов, paths — какие изменения требуют шаг
+ * (каталог с «/» на конце или точное имя файла; null — всегда). Список шагов — единственный источник: ключ без
+ * запуска невозможен, `--only` и `--gate` берут только его.
  */
 const STEPS = [
   {
     key: 'lint',
-    run: () =>
-      run('Линт', path.join(path.dirname(require.resolve('oxlint/package.json')), 'bin/oxlint'), [
+    title: 'Линт',
+    kind: 'static',
+    paths: null,
+    run: (step) =>
+      run(step.title, path.join(path.dirname(require.resolve('oxlint/package.json')), 'bin/oxlint'), [
         'src',
         'scripts',
         'packages',
@@ -46,45 +52,123 @@ const STEPS = [
         'server',
       ]),
   },
-  { key: 'stand', run: () => run('Стенд без Minecraft и SSH', path.join(ROOT, 'scripts/stand-smoke.mjs')) },
-  { key: 'media', run: () => run('Файловый API', path.join(ROOT, 'scripts/media-smoke.mjs')) },
+  {
+    key: 'stand',
+    title: 'Стенд без Minecraft и SSH',
+    kind: 'infra',
+    paths: ['scripts/', 'server/pack-server/', 'packages/core/', 'package.json', 'package-lock.json'],
+    run: (step) => run(step.title, path.join(ROOT, 'scripts/stand-smoke.mjs')),
+  },
+  {
+    key: 'media',
+    title: 'Файловый API',
+    kind: 'infra',
+    paths: ['server/pack-server/', 'packages/core/', 'scripts/media-smoke.mjs'],
+    run: (step) => run(step.title, path.join(ROOT, 'scripts/media-smoke.mjs')),
+  },
   {
     key: 'worker',
-    run: () => {
-      run('Воркер: выбор модели', path.join(ROOT, 'server/opencode-worker/smoke.mjs'));
-      run('Воркер: контракты очереди', path.join(ROOT, 'server/opencode-worker/contracts.mjs'));
+    title: 'Воркер',
+    kind: 'infra',
+    paths: ['server/opencode-worker/', 'package.json', 'package-lock.json'],
+    run: (step) => {
+      run(`${step.title}: выбор модели`, path.join(ROOT, 'server/opencode-worker/smoke.mjs'));
+      run(`${step.title}: контракты очереди`, path.join(ROOT, 'server/opencode-worker/contracts.mjs'));
     },
   },
-  { key: 'types', run: () => run('Типы', require.resolve('typescript/bin/tsc'), ['-b']) },
-  { key: 'layers', run: () => run('Границы слоёв', path.join(ROOT, 'scripts/ui/boundaries.mjs')) },
-  { key: 'packages', run: () => run('Границы пакетов', path.join(ROOT, 'scripts/repo-boundaries.mjs')) },
+  {
+    key: 'types',
+    title: 'Типы',
+    kind: 'build',
+    paths: [
+      'src/',
+      'packages/',
+      'scripts/',
+      'cli/',
+      'server/',
+      'tsconfig.json',
+      'tsconfig.app.json',
+      'tsconfig.core.json',
+      'tsconfig.node.json',
+      'package.json',
+      'package-lock.json',
+    ],
+    run: (step) => run(step.title, require.resolve('typescript/bin/tsc'), ['-b']),
+  },
+  {
+    key: 'layers',
+    title: 'Границы слоёв',
+    kind: 'static',
+    paths: ['src/', 'scripts/ui/boundaries.mjs'],
+    run: (step) => run(step.title, path.join(ROOT, 'scripts/ui/boundaries.mjs')),
+  },
+  {
+    key: 'packages',
+    title: 'Границы пакетов',
+    kind: 'static',
+    paths: ['src/', 'packages/', 'scripts/', 'cli/', 'server/', 'package.json', 'package-lock.json'],
+    run: (step) => run(step.title, path.join(ROOT, 'scripts/repo-boundaries.mjs')),
+  },
   {
     key: 'agents',
-    run: () => run('Определения агентов', path.join(ROOT, 'scripts/agents-sync.mjs'), ['--check']),
+    title: 'Определения агентов',
+    kind: 'static',
+    paths: [
+      'agents/',
+      '.zcode/agents/',
+      '.claude/agents/',
+      'scripts/agents-sync.mjs',
+      'scripts/mcp/',
+      'scripts/mcp-dev/',
+    ],
+    run: (step) => run(step.title, path.join(ROOT, 'scripts/agents-sync.mjs'), ['--check']),
   },
   {
     key: 'format',
-    run: ({ files }) => {
+    title: 'Формат изменённых файлов',
+    kind: 'static',
+    paths: null,
+    run: (step, files) => {
       const format = [...files].filter(
         (f) => /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|yaml|yml)$/.test(f) && f !== 'package-lock.json',
       );
       if (format.length)
-        run(
-          'Формат изменённых файлов',
-          path.join(path.dirname(require.resolve('prettier/package.json')), 'bin/prettier.cjs'),
-          ['--check', '--', ...format],
-        );
+        run(step.title, path.join(path.dirname(require.resolve('prettier/package.json')), 'bin/prettier.cjs'), [
+          '--check',
+          '--',
+          ...format,
+        ]);
     },
   },
 ];
 const STEP_KEYS = STEPS.map((step) => step.key);
 
+/** Шлюз → классы шагов. full — всё и без учёта paths: явный полный прогон. */
+const GATES = {
+  commit: ['static'],
+  push: ['static', 'infra', 'build'],
+  ci: ['static', 'infra', 'build'],
+  deploy: ['static', 'build'],
+  full: null,
+};
+
+/** Требуют ли изменённые файлы шага: paths — каталоги с «/» на конце или точные имена. */
+const touched = (paths, files) => {
+  for (const file of files) if (paths.some((p) => (p.endsWith('/') ? file.startsWith(p) : file === p))) return true;
+  return false;
+};
+
 try {
   let base = 'HEAD';
+  let gate = 'full';
   let only = null;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--base' && args[i + 1]) base = args[++i];
-    else if (args[i] === '--only' && args[i + 1]) {
+    else if (args[i] === '--gate' && args[i + 1]) {
+      gate = args[++i];
+      if (!(gate in GATES))
+        throw new Error(`--gate: неизвестный шлюз «${gate}». Доступны: ${Object.keys(GATES).join(', ')}`);
+    } else if (args[i] === '--only' && args[i + 1]) {
       only = new Set(
         args[++i]
           .split(',')
@@ -94,9 +178,11 @@ try {
       for (const key of only)
         if (!STEP_KEYS.includes(key))
           throw new Error(`--only: неизвестный шаг «${key}». Доступны: ${STEP_KEYS.join(', ')}`);
-    } else throw new Error('Использование: npm run check -- [--base <коммит>] [--only <шаги через запятую>]');
+    } else
+      throw new Error(
+        'Использование: npm run check -- [--base <коммит>] [--gate commit|push|ci|deploy|full] [--only <шаги через запятую>]',
+      );
   }
-  const want = (key) => !only || only.has(key);
   // --end-of-options не позволяет принять ref за аргумент git. Ошибка базы останавливает проверку.
   const sha = git('rev-parse', '--verify', '--end-of-options', `${base}^{commit}`);
   const files = new Set(
@@ -107,8 +193,28 @@ try {
       .flatMap((s) => s.split('\0'))
       .filter((f) => f && f !== 'tools' && !f.startsWith('tools/') && fs.existsSync(path.join(ROOT, f))),
   );
-  for (const step of STEPS) if (want(step.key)) step.run({ files });
-  console.log(only ? `\nПроверки пройдены: ${[...only].join(', ')}.` : '\nВсе проверки пройдены.');
+  const skipped = [];
+  for (const step of STEPS) {
+    if (only) {
+      if (only.has(step.key)) step.run(step, files);
+      continue;
+    }
+    const kinds = GATES[gate];
+    if (kinds && !kinds.includes(step.kind)) {
+      skipped.push([step.title, `класс ${step.kind} не входит в набор «${gate}»`]);
+      continue;
+    }
+    if (kinds && step.paths && !touched(step.paths, files)) {
+      skipped.push([step.title, `нет изменений в ${step.paths.join(', ')}`]);
+      continue;
+    }
+    step.run(step, files);
+  }
+  for (const [title, reason] of skipped) console.log(`\n[пропуск] ${title} — ${reason}`);
+  if (only) console.log(`\nПроверки пройдены: ${[...only].join(', ')}.`);
+  else if (gate === 'full') console.log('\nВсе проверки пройдены.');
+  else
+    console.log(`\nПроверки шлюза «${gate}» пройдены${skipped.length ? `, пропущено шагов: ${skipped.length}` : ''}.`);
 } catch (error) {
   console.error(`\nПроверки остановлены: ${error.message}`);
   process.exitCode = 1;

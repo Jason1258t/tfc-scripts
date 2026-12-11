@@ -36,11 +36,15 @@ function cleanSnapshot(commit) {
   }
 }
 
-function check(base) {
-  execFileSync(process.execPath, [fileURLToPath(new URL('./quality-check.mjs', import.meta.url)), '--base', base], {
-    cwd: ROOT,
-    stdio: 'inherit',
-  });
+function check(base, gate) {
+  execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL('./quality-check.mjs', import.meta.url)), '--base', base, '--gate', gate],
+    {
+      cwd: ROOT,
+      stdio: 'inherit',
+    },
+  );
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -49,7 +53,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (mode === 'install') installHooks();
     else if (mode === 'pre-commit') {
       cleanSnapshot(true);
-      check('HEAD');
+      check('HEAD', 'commit');
     } else if (mode === 'pre-push') {
       cleanSnapshot(false);
       const head = git('rev-parse', 'HEAD');
@@ -58,7 +62,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         if (/^0+$/.test(sha) || !remoteRef.startsWith('refs/heads/')) continue;
         if (sha !== head) throw new Error(`Для проверки ${ref} переключитесь на её HEAD и повторите push.`);
         const base = /^0+$/.test(remoteSha) ? git('merge-base', 'HEAD', 'origin/main') : remoteSha;
-        check(base);
+        check(base, 'push');
       }
     } else throw new Error('Ожидалось install, pre-commit или pre-push');
   } catch (error) {

@@ -129,10 +129,14 @@ async function main() {
     throw new Error('Выкладка — только из чистого main. Сначала завершите изменения в ворктри.');
   }
   // Включая --no-build и --dry-run: до сети, сборки и публикации.
-  execFileSync(process.execPath, [path.join(ROOT, 'scripts/quality-check.mjs'), '--base', 'HEAD^'], {
-    cwd: ROOT,
-    stdio: 'inherit',
-  });
+  execFileSync(
+    process.execPath,
+    [path.join(ROOT, 'scripts/quality-check.mjs'), '--base', 'HEAD^', '--gate', 'deploy'],
+    {
+      cwd: ROOT,
+      stdio: 'inherit',
+    },
+  );
   // --dry-run ничего не выпускает и собирает во временную папку — другим выкладкам не мешает
   const unlock = dryRun ? () => {} : deployLock(ROOT, log);
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'tfc-site-'));

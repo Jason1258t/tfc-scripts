@@ -20,6 +20,7 @@ import { addonChains, judge, judgeStep, freeze, addonStandRetry, chainResult } f
 import { buildProfile, badShotPrefixes, menuFrameReady } from './client-stand.mjs';
 import * as remote from './stand-queue-remote.mjs';
 import * as queue from './stand-queue.mjs';
+import * as bridge from './stand-bridge.mjs';
 import { buildManifest } from './stand-install.mjs';
 import {
   cancelDeclaration,
@@ -31,9 +32,11 @@ import {
 } from './stand-declaration.mjs';
 import { serveBridge } from '@tfc/minecraft-stand/bridge';
 import { bridgeRequest } from '@tfc/minecraft-stand/bridge-client';
+import { freezeJob } from '@tfc/minecraft-stand/bundle';
 import * as provision from '@tfc/minecraft-stand/provision';
 import { serveQueue } from '@tfc/minecraft-stand/queue';
 import { workerRequest } from '@tfc/minecraft-stand/queue-client';
+import { ArtifactStore } from '@tfc/minecraft-stand/store';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Сокеты моста — путь до 100 байт (проверяет serveQueue); во временном каталоге macOS он длиннее — тогда /tmp
@@ -685,6 +688,202 @@ try {
     );
     assert.equal((await cancelDeclaration(submitted.id)).state, 'done');
 
+    // Режим моста (stand-bridge.mjs): обычные submit/wait/list/log/cancel без SSH — запись у отправителя, задание в
+    // worker, результаты в прежнем виде; шаги с зависимостями уходят после приёмки прошлого шага.
+    const saved = {};
+    for (const name of ['TFC_STAND_RESULTS', 'TFC_PACK_URL', 'TFC_PACK_TOKEN']) saved[name] = process.env[name];
+    const packBytes = Buffer.from('bridge mode pack fixture');
+    const packApi = createServer((req, res) => {
+      if (req.url.startsWith('/blobs/')) return res.end(packBytes);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          id: 'snapshot-bridge',
+          files: [
+            {
+              path: 'mods/a.jar',
+              size: packBytes.length,
+              sha256: createHash('sha256').update(packBytes).digest('hex'),
+            },
+          ],
+        }),
+      );
+    });
+    await new Promise((resolve) => packApi.listen(0, '127.0.0.1', resolve));
+    // Фикстуры вместо игры: пишут журнал и мир (как сервер с --save-world), долго работают либо падают
+    const javaFixture = (name, script) => {
+      const dir = path.join(stack, `fixture-${name}`, 'java', 'bin');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'java'), `#!/bin/sh\n${script}`);
+      fs.chmodSync(path.join(dir, 'java'), 0o755);
+      return path.join(stack, `fixture-${name}`, 'java');
+    };
+    const worldJava = javaFixture(
+      'world',
+      '/bin/mkdir -p logs world\nprintf "MODE LINE\\n" > logs/latest.log\nprintf "level\\n" > world/level.dat\n',
+    );
+    const failJava = javaFixture('fail', 'exit 3\n');
+    const slowJava = javaFixture(
+      'slow',
+      '/bin/sleep 3\n/bin/mkdir -p logs world\nprintf "SLOW LINE\\n" > logs/latest.log\nprintf "level\\n" > world/level.dat\n',
+    );
+    const results = path.join(stack, 'queue');
+    /** Замороженная декларация в записи задания — вместо prepareStandalone: здесь проверяем транспорт и записи */
+    const freezeFixture = async (id, { worldSource = null, java = worldJava } = {}) => {
+      const frozen = await freezeJob(
+        {
+          schemaVersion: 1,
+          id: 'fixture-bridge-mode',
+          basePack: tree,
+          candidate: { directory: path.join(fixture, 'candidate') },
+          environment: {
+            minecraft: { version: 'fixture', distribution: tree },
+            loader: { version: 'fixture', distribution: tree },
+            java: { version: 'fixture', distribution: { directory: java } },
+          },
+          resources: { memoryMiB: 64, capabilities: [] },
+          limits: { prepareSeconds: 30, totalSeconds: 60 },
+          steps: [
+            {
+              id: 'server',
+              kind: 'server',
+              backend: 'jvm',
+              after: [],
+              timeoutSeconds: 20,
+              launch: { args: [] },
+              checks: [{ id: 'exit', type: 'process-exit' }],
+              artifacts: ['logs', 'world'],
+              ...(worldSource ? { world: { input: { directory: path.join(results, worldSource, 'world') } } } : {}),
+            },
+          ],
+        },
+        new ArtifactStore(path.join(results, 'store')),
+        { base: fixture },
+      );
+      const directory = path.join(results, 'jobs', id, 'standalone');
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(
+        path.join(directory, 'prepared.json'),
+        JSON.stringify({
+          frozen,
+          metadata: {
+            kind: 'server',
+            mods: [],
+            world: null,
+            scene: null,
+            gameShots: [],
+            worldSource,
+            snapshot: 'snapshot-bridge',
+          },
+          directory,
+          profile: await bridge.senderProfile(),
+        }),
+      );
+    };
+    try {
+      process.env.TFC_STAND_RESULTS = results;
+      process.env.TFC_PACK_URL = `http://127.0.0.1:${packApi.address().port}`;
+      process.env.TFC_PACK_TOKEN = 'fixture';
+      process.env.TFC_STAND_TARGET = targetFile;
+
+      // Без профиля владельца рядом с target-файлом — отказ с путём к файлу; обновление очереди — не его дело
+      await assert.rejects(() => remote.submit('server', []), /Стенд через мост недоступен: .*нужен профиль стенда/);
+      const noProfile = await remote.runtimeStatusRemote();
+      assert.equal(noProfile.ok, false);
+      assert.match(remote.runtimeText(noProfile), /НЕДОСТУПЕН[\s\S]*нужен профиль стенда/);
+      await assert.rejects(() => remote.updateRuntimeRemote(), /Под мостом обновлять нечего/);
+
+      fs.writeFileSync(
+        path.join(stack, 'stand-bridge-profile.json'),
+        JSON.stringify({
+          environment: {
+            java: { version: 'fixture', distribution: { sha256: 'a'.repeat(64) } },
+            minecraft: { version: 'fixture', distribution: { sha256: 'b'.repeat(64) } },
+            loader: { version: 'fixture', distribution: { sha256: 'c'.repeat(64) } },
+          },
+        }),
+      );
+      const ready = await remote.runtimeStatusRemote();
+      assert.equal(ready.ok, true, ready.error);
+      assert.match(remote.runtimeText(ready), /Стенд через мост отправителя: worker .+: готов/);
+
+      // Поставилось через мост, дождались, результаты — в прежнем виде
+      const first = await bridge.recordJob('server', [], { note: 'режим моста', by: 'OpenCode' });
+      await freezeFixture(first.id);
+      const done = await remote.waitJob(first.id, { timeout: 60 });
+      assert.equal(done.view.reason, 'final');
+      assert.equal(done.view.job.state, 'done');
+      const summary = (r) => fs.readFileSync(path.join(r.local, 'summary.txt'), 'utf8');
+      assert.equal(done.view.job.ok, true, summary(done));
+      assert.match(fs.readFileSync(path.join(done.local, 'latest.log'), 'utf8'), /MODE LINE/);
+      // Дерево world транспорт SDK не отдаёт: режим моста запрашивает его явно (--save-world → --world-job)
+      assert.equal(fs.readFileSync(path.join(done.local, 'world', 'level.dat'), 'utf8'), 'level\n');
+      assert.equal(done.view.job.world, path.join(done.local, 'world'));
+      assert.match(remote.viewText(done), /Закреплённый снимок: snapshot-bridge[\s\S]*Приёмка: ПРОЙДЕНА/);
+      assert.match(remote.viewText(done), /Результаты: /);
+      assert.match(done.view.events.map((e) => e.text).join('\n'), /конец прогона/);
+      assert.match((await remote.jobLog(first.id, { source: 'latest' })).lines.join('\n'), /MODE LINE/);
+      const listed = remote.listText(await remote.listJobs());
+      assert.match(listed, /Стенд через мост отправителя: worker .+: готов/);
+      assert.match(listed, new RegExp(`${first.id}\\s+готово\\s+серверный\\s+OpenCode`));
+
+      // Идущее задание: ожидание без итога отвечает ходом (результатов ещё нет), а шаг после него — держится
+      const slow = await bridge.recordJob('server', [], { note: 'медленное', by: 'OpenCode' });
+      await freezeFixture(slow.id, { java: slowJava });
+      const running = await remote.waitJob(slow.id, { timeout: 0 });
+      assert.equal(running.view.reason, 'timeout');
+      assert.equal(running.local, null);
+      assert.match(remote.viewText(running), /Ждать дальше: stand_wait id=/);
+      const held = await bridge.recordJob('server', [], { after: slow.id, note: 'после медленного', by: 'OpenCode' });
+      const waitingStep = await remote.waitJob(held.id, { timeout: 0 });
+      assert.equal(waitingStep.view.reason, 'timeout');
+      assert.equal(waitingStep.view.job.standaloneId, null);
+      const slowDone = await remote.waitJob(slow.id, { timeout: 60 });
+      assert.equal(slowDone.view.job.ok, true, remote.viewText(slowDone));
+
+      // Шаг с --world-job не уходит в worker, пока мир прошлого шага не принят; затем — на его мире
+      const step = await remote.submit('server', ['--world-job', first.id], {
+        note: 'рестарт на мире',
+        by: 'OpenCode',
+      });
+      assert.equal(step.position, null);
+      assert.equal((await bridge.listJobs()).jobs.find((j) => j.id === step.id).standaloneId, null);
+      await freezeFixture(step.id, { worldSource: first.id });
+      const restarted = await remote.waitJob(step.id, { timeout: 60 });
+      assert.equal(restarted.view.job.ok, true, summary(restarted));
+      assert.match(summary(restarted), new RegExp(`мир: копия ${first.id}`));
+
+      // Непринятое прошлое задание снимает следующий шаг без постановки в worker
+      const failed = await bridge.recordJob('server', [], { note: 'провальный', by: 'OpenCode' });
+      await freezeFixture(failed.id, { java: failJava });
+      const bad = await remote.waitJob(failed.id, { timeout: 60 });
+      assert.equal(bad.view.job.state, 'done');
+      assert.equal(bad.view.job.ok, false);
+      const next = await remote.submit('server', [], { after: failed.id, note: 'после провала', by: 'OpenCode' });
+      const dropped = await remote.waitJob(next.id, { timeout: 30 });
+      assert.equal(dropped.view.job.state, 'cancelled');
+      assert.match(dropped.view.job.error, new RegExp(`предыдущее задание ${failed.id} не прошло \\(done, код 1\\)`));
+      assert.equal(dropped.view.job.standaloneId, null);
+
+      // Ждущий своего шага снимается до запуска; недоступный мост — причина текстом, а не ошибка Node
+      assert.equal((await remote.cancelJob(held.id)).state, 'cancelled');
+      assert.equal((await remote.jobLog(held.id, { source: 'latest' })).available, false);
+      const unreachable = path.join(stack, 'target-unreachable.json');
+      fs.writeFileSync(
+        unreachable,
+        JSON.stringify({ kind: 'bridge', socket: path.join(stack, 'нет.sock'), token: bridgeToken }),
+      );
+      process.env.TFC_STAND_TARGET = unreachable;
+      const away = await remote.runtimeStatusRemote();
+      assert.equal(away.ok, false);
+      assert.match(remote.runtimeText(away), /Мост отправителя недоступен/);
+    } finally {
+      for (const [name, value] of Object.entries(saved))
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      await new Promise((resolve) => packApi.close(resolve));
+    }
+
     // Чужой отправитель: своих заданий нет, чужое задание недоступно.
     process.env.TFC_STAND_TARGET = otherTargetFile;
     assert.equal((await listDeclarations()).jobs.length, 0);
@@ -708,7 +907,7 @@ try {
   }
 
   console.log(
-    'Стенд smoke: MCP initialize/list/item_get, API очереди, scene+world, отрицательные вердикты, совместимость профиля, манифест установки worker, ответы самостоятельного worker, мост отправителя — OK',
+    'Стенд smoke: MCP initialize/list/item_get, API очереди, scene+world, отрицательные вердикты, совместимость профиля, манифест установки worker, ответы самостоятельного worker, мост отправителя, режим моста — OK',
   );
 } finally {
   child?.kill();

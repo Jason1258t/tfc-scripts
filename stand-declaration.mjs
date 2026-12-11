@@ -8,24 +8,39 @@ import { submitTarget, waitTarget, requestTarget, pullTarget } from '@tfc/minecr
 import { QUEUE_ID } from '@tfc/minecraft-stand/queue';
 const states = { queued: 'в очереди', running: 'идёт', done: 'завершено', error: 'ошибка', cancelled: 'отменено' };
 const verdicts = { passed: 'пройдена', failed: 'провалена', unknown: 'неизвестна' };
-const LOCAL = path.resolve(
-  process.env.TFC_STAND_CACHE ?? path.join(os.homedir(), '.cache', 'tfc-plans', 'stand-declarations'),
-);
+/** Кеш отправителя (TFC_STAND_CACHE): замороженные входы деклараций и их результаты */
+const cacheDir = () =>
+  path.resolve(process.env.TFC_STAND_CACHE ?? path.join(os.homedir(), '.cache', 'tfc-plans', 'stand-declarations'));
 export const declarationId = (id) => QUEUE_ID.test(id);
+/** Настройка отправителя — TFC_STAND_TARGET или ~/.config/tfc/minecraft-stand-target.json; null — не настроен. */
+async function readTarget() {
+  const file = process.env.TFC_STAND_TARGET ?? path.join(os.homedir(), '.config', 'tfc', 'minecraft-stand-target.json');
+  if (!process.env.TFC_STAND_TARGET && !(await fs.stat(file).catch(() => null))) return null;
+  return { file, target: JSON.parse(await fs.readFile(file, 'utf8')) };
+}
 async function target() {
-  const file = process.env.TFC_STAND_TARGET ?? path.join(os.homedir(), '.config/tfc/minecraft-stand-target.json');
-  if (!process.env.TFC_STAND_TARGET && !(await fs.stat(file).catch(() => null)))
+  const read = await readTarget();
+  if (!read)
     throw new Error(
       'Самостоятельный worker не настроен: задайте TFC_STAND_TARGET или ~/.config/tfc/minecraft-stand-target.json',
     );
-  return JSON.parse(await fs.readFile(file, 'utf8'));
+  return read.target;
+}
+
+/**
+ * Режим моста: target — мост отправителя (kind: bridge), → { socket, token | tokenFile, file }. null — обычный
+ * маршрут: SSH к исполнителю очереди на home-server.
+ */
+export async function bridgeConnection() {
+  const read = await readTarget();
+  return read?.target?.kind === 'bridge' ? { ...read.target, file: read.file } : null;
 }
 
 /**
  * Мост отправителя — отдельный сокет с токеном: его недоступность не должна выглядеть как ошибка Node.
  * Прямой worker (`kind: local`) отдаёт понятные сообщения сам, там обёртка не нужна.
  */
-async function throughBridge(connection, action) {
+export async function throughBridge(connection, action) {
   try {
     return await action();
   } catch (error) {
@@ -39,7 +54,7 @@ async function throughBridge(connection, action) {
 }
 export async function submitDeclaration(file, { key, note = '', by = '' } = {}) {
   const spec = JSON.parse(await fs.readFile(file, 'utf8'));
-  const store = new ArtifactStore(path.join(LOCAL, 'inputs'));
+  const store = new ArtifactStore(path.join(cacheDir(), 'inputs'));
   const frozen = await freezeJob(spec, store, { base: path.dirname(path.resolve(file)) });
   const connection = await target();
   const result = await throughBridge(connection, () =>
@@ -66,7 +81,9 @@ export async function waitDeclaration(id, options = {}) {
   let local = null;
   const pngs = [];
   if (view.reason === 'final') {
-    local = await throughBridge(connection, () => pullTarget(connection, view.job, path.join(LOCAL, 'results', id)));
+    local = await throughBridge(connection, () =>
+      pullTarget(connection, view.job, path.join(cacheDir(), 'results', id)),
+    );
     if (local) {
       const walk = async (dir) => {
         for (const item of await fs.readdir(dir, { withFileTypes: true })) {

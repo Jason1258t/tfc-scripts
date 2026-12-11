@@ -160,8 +160,10 @@ export async function finishStandalone(prepared, printed, code) {
     if (valid) kept++;
     else await fs.rm(file, { recursive: true, force: true });
   }
-  const readiness = step?.result.checks.some((c) => c.name === 'Готовность процесса' && c.status === 'passed') ?? false;
-  const failed = step?.result.checks.filter((c) => c.status === 'failed').map((c) => c.name) ?? [];
+  // Шаг мог не дойти до исполнения (отказ до запуска игры) — тогда результата шага нет
+  const checks = step?.result?.checks ?? [];
+  const readiness = checks.some((c) => c.name === 'Готовность процесса' && c.status === 'passed');
+  const failed = checks.filter((c) => c.status === 'failed').map((c) => c.name);
   const scenario = await fs
     .readFile(path.join(out, 'scenario.json'), 'utf8')
     .then(JSON.parse)
@@ -178,7 +180,7 @@ export async function finishStandalone(prepared, printed, code) {
     ...(networkPassed ? ['Сеть: только loopback; проба воркера и внешняя проверка живой Java сохранены.'] : []),
     `свои: ${prepared.metadata.mods.join(', ') || '—'}`,
     `свои sha256: ${hashes.map((file) => `${file.name} ${file.sha256}`).join('; ') || '—'}`,
-    ...(prepared.metadata.kind === 'server' && readiness && Number.isFinite(step?.result.timing?.readyMs)
+    ...(prepared.metadata.kind === 'server' && readiness && Number.isFinite(step?.result?.timing?.readyMs)
       ? [`сервер загрузился за ${Math.ceil(step.result.timing.readyMs / 1000)} с`]
       : []),
     ...(prepared.metadata.kind === 'client' && readiness
@@ -195,7 +197,7 @@ export async function finishStandalone(prepared, printed, code) {
     ...(networkFailed ? ['Провал: нет действительного доказательства сетевой изоляции живой Java этого прогона.'] : []),
     ...failed.map((name) => `Провал: ${name}`),
     ...(result.error ? [`Ошибка: ${result.error.message}`] : []),
-    ...(step?.result.error ? [`Ошибка шага: ${step.result.error}`] : []),
+    ...(step?.result?.error ? [`Ошибка шага: ${step.result.error}`] : []),
     `Паспорт и полный результат: ${printed.output}`,
   ].join('\n');
   await fs.writeFile(path.join(out, 'summary.txt'), text + '\n');

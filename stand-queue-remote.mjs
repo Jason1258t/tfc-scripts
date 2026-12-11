@@ -5,6 +5,8 @@
  * в простое гоняет проверку печати схем. Снимок хост подтягивает с сервера сборки сам; свои jar, оверлей и мир
  * задания заливаются отсюда по rsync.
  *
+ * Отправителю без SSH к хосту (TFC_STAND_TARGET — мост отправителя) те же вызовы идут через мост: stand-bridge.mjs.
+ *
  *   npm run stand-queue -- submit server [--cmd …]… [--mod <jar>]… [--overlay <папка>] [--until <re>] … [--note …]
  *   npm run stand-queue -- submit client [--world new] [--mod <jar>]… [--overlay <папка>] … [--note …]
  *   … submit server|client --after <id> [--world-job <id>] … — следующий шаг цепочки: идёт, только если <id> прошёл;
@@ -15,7 +17,8 @@
  *
  * Флаги прогона — как у pack-stand.mjs (server) и client-stand.mjs run (client). Код стенда на хосте — main
  * (клон ~/tfc-stand/print-worker/repo); проверить правку самого стенда — прямой прогон npm run client-stand.
- * Результаты — в ~/.cache/tfc-plans/stand-queue/<id> на Mac. Библиотека для MCP (stand_*): в stdout не пишет.
+ * Результаты — в ~/.cache/tfc-plans/stand-queue/<id> на Mac (TFC_STAND_RESULTS — другая папка). Библиотека для MCP
+ * (stand_*): в stdout не пишет.
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -28,16 +31,21 @@ import { requireCurrentRuntime } from './stand-runtime.mjs';
 import { HOST, OPT, SSH, q, rsync, ssh, worldKeyword } from './client-stand-remote.mjs';
 
 import {
+  bridgeConnection,
   declarationId,
   waitDeclaration,
   cancelDeclaration,
   logDeclaration,
   declarationText,
 } from './stand-declaration.mjs';
+import * as bridge from './stand-bridge.mjs';
 const REPO = process.env.TFC_QUEUE_REPO ?? '~/tfc-stand/print-worker/repo';
 /** Папка очереди на хосте относительно ~ (как TFC_STAND_QUEUE у stand-queue.mjs) */
 const REMOTE_QUEUE = process.env.TFC_QUEUE_DIR ?? 'tfc-stand/queue';
-const LOCAL = path.join(os.homedir(), '.cache', 'tfc-plans', 'stand-queue');
+/** Результаты заданий — сюда их забираем с хоста; под мостом (stand-bridge.mjs) здесь же и очередь отправителя */
+const LOCAL = path.resolve(
+  process.env.TFC_STAND_RESULTS ?? path.join(os.homedir(), '.cache', 'tfc-plans', 'stand-queue'),
+);
 const KIND_RU = { server: 'серверный', client: 'клиентский' };
 const STATE_RU = {
   queued: 'в очереди',
@@ -131,6 +139,8 @@ export async function submit(
   } = {},
 ) {
   if (!KIND_RU[kind]) throw new Error('вид прогона: server | client');
+  // Под мостом переводит аргументы сам отправитель: его код и есть исполнение runtime=worktree
+  if (await bridgeConnection()) return bridge.submitJob(kind, argv, { note, by, after, chain, retryOf, snapshot, env });
   requireCurrentRuntime(await hostAsync(['runtime']));
   if (!['main', 'worktree'].includes(runtime)) throw new Error('runtime: main | worktree');
   const frozen =
@@ -181,6 +191,7 @@ function pull(view) {
  */
 export async function waitJob(id, { timeout = 600, since = 0, until = null } = {}) {
   if (declarationId(id)) return waitDeclaration(id, { timeout, since, until });
+  if (await bridgeConnection()) return bridge.waitJob(id, { timeout, since, until });
   const t = Math.min(3600, Math.max(0, Number(timeout) | 0));
   const view = await hostAsync(
     ['wait', id, '--timeout', String(t), '--since', String(since), ...(until ? ['--until', until] : [])],
@@ -190,19 +201,34 @@ export async function waitJob(id, { timeout = 600, since = 0, until = null } = {
   return { view, ...got };
 }
 
-export const listJobs = () => hostAsync(['list']);
-/** Статус checkout очереди на хосте */
-export const runtimeStatusRemote = () => hostAsync(['runtime']);
+/** Список заданий: очередь хоста или, под мостом, записи отправителя */
+export const listJobs = async () => ((await bridgeConnection()) ? bridge.listJobs() : hostAsync(['list']));
+/** Состояние checkout очереди на хосте; под мостом — состояние worker и совпадение с пакетом SDK отправителя */
+export const runtimeStatusRemote = async () =>
+  (await bridgeConnection()) ? bridge.workerState() : hostAsync(['runtime']);
 /** Одна безопасная команда обновления свободного runtime (dev #429); wait — дождаться нового worker.head */
-export const updateRuntimeRemote = ({ wait = true } = {}) =>
-  hostAsync(['update-runtime', ...(wait ? [] : ['--no-wait'])], { timeoutSec: wait ? 600 : 180 });
-export const jobLog = (id, { grep = null, tail = 80, source = 'wrapper', step = null } = {}) =>
+export const updateRuntimeRemote = async ({ wait = true } = {}) => {
+  if (await bridgeConnection())
+    throw new Error(
+      'Под мостом обновлять нечего: checkout очереди ведёт владелец стенда (SSH к home-server), а аргументы переводит код этого checkout.',
+    );
+  return hostAsync(['update-runtime', ...(wait ? [] : ['--no-wait'])], { timeoutSec: wait ? 600 : 180 });
+};
+export const jobLog = async (id, { grep = null, tail = 80, source = 'wrapper', step = null } = {}) =>
   declarationId(id)
     ? logDeclaration(id, { grep, tail, source, step })
-    : hostAsync(['log', id, '--source', source, ...(grep ? ['--grep', grep] : []), '--tail', String(tail)]);
-export const cancelJob = (id) => (declarationId(id) ? cancelDeclaration(id) : hostAsync(['cancel', id]));
+    : (await bridgeConnection())
+      ? bridge.jobLog(id, { grep, tail, source })
+      : hostAsync(['log', id, '--source', source, ...(grep ? ['--grep', grep] : []), '--tail', String(tail)]);
+export const cancelJob = async (id) =>
+  declarationId(id)
+    ? cancelDeclaration(id)
+    : (await bridgeConnection())
+      ? bridge.cancelJob(id)
+      : hostAsync(['cancel', id]);
 
 const ago = (iso) => {
+  if (!iso) return 'только что';
   const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
   return s < 90 ? `${s} с` : `${Math.round(s / 60)} мин`;
 };
@@ -211,6 +237,8 @@ const ago = (iso) => {
 export function currentText(cur) {
   if (!cur) return 'стенд свободен';
   if (cur.kind === 'print') return `идёт фоновая проверка печати схем (${ago(cur.since)}), задания агентов — следом`;
+  if (cur.kind === 'foreign')
+    return `стенд занят заданием ${cur.id ?? 'другой стороны'} (владелец очереди или другой отправитель)`;
   return `идёт задание ${cur.id} (${KIND_RU[cur.jobKind] ?? cur.jobKind}, ${cur.by}, ${ago(cur.since)})`;
 }
 
@@ -250,7 +278,7 @@ export function viewText(r) {
       const all = [...r.pngs, ...r.gameShots];
       out.push(
         '',
-        `На Mac: ${r.local}${all.length ? ` (PNG: ${r.pngs.length}${r.gameShots.length ? ` + игровых ${r.gameShots.length}` : ''})` : ''}`,
+        `Результаты: ${r.local}${all.length ? ` (PNG: ${r.pngs.length}${r.gameShots.length ? ` + игровых ${r.gameShots.length}` : ''})` : ''}`,
       );
       const latest = path.join(r.local, 'latest.log');
       if (fs.existsSync(latest)) out.push(`Журнал: log_analyze path=${latest}`);
@@ -268,7 +296,8 @@ export function viewText(r) {
 
 export function listText(r) {
   const rows = [currentText(r.current)];
-  if (r.runtime)
+  if (r.runtime?.bridge) rows.push(runtimeText(r.runtime));
+  else if (r.runtime)
     rows.push(`Runtime очереди: ${r.runtime.ok ? 'актуален' : 'ТРЕБУЕТ ОБНОВЛЕНИЯ'} — ${JSON.stringify(r.runtime)}`);
   else rows.push('Runtime очереди: версия неизвестна; обновите код очереди.');
   const jobs = r.jobs.slice().reverse();
@@ -285,6 +314,15 @@ export function listText(r) {
 /** Состояние закреплённого выпуска или checkout очереди — строкой */
 export function runtimeText(r) {
   if (!r) return 'Runtime очереди: версия неизвестна; проверьте связь с home-server.';
+  if (r.bridge) {
+    const short = (s) => String(s ?? '?').slice(0, 8);
+    return [
+      `Стенд через мост отправителя: worker ${r.identity?.version ?? '—'}: ${r.ok ? 'готов' : 'НЕДОСТУПЕН'}.`,
+      ...(r.identity?.sha256 ? [`SHA256 выпуска: ${r.identity.sha256}.`] : []),
+      ...(r.sdk ? [`Пакет SDK отправителя: ${r.sdk.version} (${short(r.sdk.sha256)}).`] : []),
+      ...(r.error ? [`Причина: ${r.error}`] : []),
+    ].join('\n');
+  }
   if (r.standalone) {
     const rows = [
       `Самостоятельный стенд ${r.identity?.version ?? '—'}: ${r.ok ? 'готов' : 'НЕДОСТУПЕН'}.`,

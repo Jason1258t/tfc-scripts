@@ -435,7 +435,7 @@ async function standSubmit(a) {
   const wait = Number(a.wait ?? 0) | 0;
   if (wait > 0) return waitAnswer(await waitJob(r.id, { timeout: wait, until: a.until ?? null }), a.images);
   return [
-    `Задание ${r.id} поставлено: место в очереди ${r.position}.`,
+    `Задание ${r.id} поставлено: ${r.position ? `место в очереди ${r.position}` : 'уйдёт на стенд после прошлого задания'}.`,
     `Ждать итог одним вызовом: stand_wait id=${r.id} (в фоне из shell: node scripts/mcp-call.mjs tfc-pack stand_wait '{"id":"${r.id}"}' --timeout 1800).`,
   ].join('\n');
 }
@@ -460,7 +460,7 @@ async function packClient(a) {
       text,
       ...(r.local
         ? [
-            `На Mac: ${r.local}${all.length ? ` (PNG: ${r.pngs.length}${r.gameShots.length ? ` + игровых ${r.gameShots.length} в screenshots/` : ''}, здесь последние ${shown.length})` : ''}`,
+            `Результаты: ${r.local}${all.length ? ` (PNG: ${r.pngs.length}${r.gameShots.length ? ` + игровых ${r.gameShots.length} в screenshots/` : ''}, здесь последние ${shown.length})` : ''}`,
           ]
         : []),
       ...(r.local ? [`Журнал: log_analyze path=${path.join(r.local, 'latest.log')}`] : []),

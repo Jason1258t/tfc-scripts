@@ -62,6 +62,13 @@ const STEPS = [
     },
   },
   {
+    key: 'classes',
+    title: 'CSS-классы и модули',
+    kind: 'static',
+    paths: ['src/'],
+    run: (step) => run(step.title, path.join(ROOT, 'scripts/ui/classes.mjs'), ['--check']),
+  },
+  {
     key: 'tests',
     title: 'Юнит-тесты @tfc/core (node --test)',
     kind: 'static',

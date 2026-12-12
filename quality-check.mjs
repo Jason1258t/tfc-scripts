@@ -62,6 +62,20 @@ const STEPS = [
     },
   },
   {
+    key: 'tests',
+    title: 'Юнит-тесты @tfc/core (node --test)',
+    kind: 'static',
+    paths: ['packages/core/test/', 'packages/core/src/'],
+    run: (step) => {
+      const result = spawnSync(process.execPath, ['--test', 'packages/core/test/*.test.ts'], {
+        cwd: ROOT,
+        stdio: 'inherit',
+      });
+      if (result.error) throw result.error;
+      if (result.status !== 0) throw new Error(`${step.title}: проверка не прошла (${result.status})`);
+    },
+  },
+  {
     key: 'rules',
     title: 'Правила Firestore из конфига',
     kind: 'static',

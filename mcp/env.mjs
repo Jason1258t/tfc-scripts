@@ -39,8 +39,8 @@ function harnessNick() {
   return UNKNOWN_NICK;
 }
 
-/** Подпись записей: TFC_AGENT_NICK, иначе имя агента, который запустил сервер */
-export const NICK = envValue('TFC_AGENT_NICK') || harnessNick();
+/** Подпись воркера важнее имени ручной сессии из MCP-конфига; дальше — явное имя или определение харнесса */
+export const NICK = envValue('OCW_AGENT_NAME') || envValue('TFC_AGENT_NICK') || harnessNick();
 if (NICK === UNKNOWN_NICK)
   console.error(
     `[tfc] агент не определён — записи подписываются «${UNKNOWN_NICK}»; задай TFC_AGENT_NICK (docs/agents.md)`,

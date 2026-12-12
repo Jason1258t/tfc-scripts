@@ -37,7 +37,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { deployLock } from './deploy-lock.mjs';
-import { ROOT } from './firestore-rest.mjs';
+import { ROOT, SITE } from './firestore-rest.mjs';
 import { isDataPath } from './data-roots.mjs';
 import { acquireReleaseLease } from './release-lease.mjs';
 import {
@@ -58,6 +58,74 @@ const dryRun = argv.includes('--dry-run');
 const noBuild = argv.includes('--no-build');
 const short = (sha) => sha.slice(0, 8);
 let DIST;
+
+/** HTTP GET с таймаутом; отвечает «живо», только когда статус 2xx */
+const httpGet = (url, timeoutMs = 30000) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { signal: controller.signal }).then((r) => {
+    clearTimeout(timer);
+    return r;
+  });
+};
+
+/** Первый хэшированный JS-ассет из dist/ (например, assets/index-*.js) */
+function firstHashedAsset() {
+  for (const rel of distFiles()) {
+    if (rel.startsWith('assets/') && rel.endsWith('.js')) return rel;
+  }
+  return null;
+}
+
+/**
+ * Пост-деплой smoke-проверка живого сайта.
+ * Проверяет: главная отвечает, хэшированный ассет отдаётся, в живом релизе есть отметка коммита сборки,
+ * файл данных пака (items.json) доступен. При провале — ошибка, без автоматического отката.
+ * С --dry-run проверка пропускается (живого релиза не выпускалось).
+ * `released` — был ли выпущен новый релиз (если сайт уже актуален, релиз не создаётся и коммит в нём
+ * остаётся от предыдущего деплоя).
+ */
+async function liveCheck({ head, released }) {
+  if (dryRun) return;
+  const base = SITE;
+  const asset = firstHashedAsset();
+  const dataFile = 'items.json';
+  const steps = [['главная', `${base}/`]];
+  if (asset) steps.push(['ассет ' + asset, `${base}/${asset}`]);
+  if (dataFile) steps.push(['данные ' + dataFile, `${base}/${dataFile}`]);
+  for (const [name, url] of steps) {
+    const r = await httpGet(url);
+    if (!r.ok) {
+      throw new Error(
+        `smoke-проверка не пройдена: ${name} (${url}) вернул ${r.status} ${r.statusText} — живой сайт не отвечает`,
+      );
+    }
+    log(`smoke: ${name} — ${r.status}`);
+  }
+  const rel = await currentRelease();
+  if (!rel) throw new Error('smoke-проверка не пройдена: на живом сайте нет релиза');
+  const mark = COMMIT_MARK.exec(rel.message ?? '')?.[1];
+  if (mark === head) {
+    log(`smoke: коммит ${short(head)} есть в живом релизе`);
+  } else if (!released) {
+    // Релиз не выпускался (сайт уже актуален): коммит в живом релизе — от предыдущего деплоя.
+    // Принимаем, если коммит живого релиза является предком нашего коммита (наш коммит включает развёрнутое).
+    if (mark && contains(head, mark)) {
+      log(`smoke: коммит живого релиза ${short(mark)} предок собранного ${short(head)} — сайт актуален`);
+    } else if (!mark) {
+      log(`smoke: в живом релизе нет отметки коммита — файлы сайта совпадают с развёрнутыми`);
+    } else {
+      throw new Error(
+        `smoke-проверка не пройдена: в живом релизе коммит ${short(mark)}, а собран ${short(head)} — сайт не из этой сборки`,
+      );
+    }
+  } else {
+    throw new Error(
+      `smoke-проверка не пройдена: в живом релизе коммит ${short(mark)}, а собран ${short(head)} — сайт не из этой сборки`,
+    );
+  }
+  log(`smoke-проверка живого сайта пройдена`);
+}
 
 /** Файлы dist/ как у firebase CLI: без firebase.json и скрытых (ignore в firebase.json) */
 function distFiles() {
@@ -175,6 +243,7 @@ async function deploy() {
   // В Hosting пишет только держатель аренды (release-lease.mjs): сервер сборки, выпустивший публикацию в то же
   // окно, своими сверками уже не виден — его файлы пропали бы. Живой релиз читаем уже под арендой.
   const lease = dryRun ? null : await acquireReleaseLease({ log });
+  let result;
   try {
     let cur = await currentRelease();
     if (!cur) throw new Error('у сайта нет ни одного релиза — первую выкладку делайте firebase deploy');
@@ -182,7 +251,8 @@ async function deploy() {
     const own = new Set();
     for (let retries = RELEASE_RETRIES; ; retries--) {
       try {
-        return await deployOnto(cur, config, must, own, head, lease);
+        result = await deployOnto(cur, config, must, own, head, lease);
+        break;
       } catch (e) {
         if (!(e instanceof ReleaseConflict) || !retries) throw e;
         checkForeignRelease(e, head);
@@ -194,6 +264,8 @@ async function deploy() {
   } finally {
     await lease?.release();
   }
+  if (!dryRun) await liveCheck({ head, released: Boolean(result) });
+  return result;
 }
 
 /** Новая версия поверх релиза cur: файлы сайта из dist/, остальное из cur. must — выложить, даже если отличий нет */

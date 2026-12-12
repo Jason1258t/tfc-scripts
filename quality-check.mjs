@@ -48,14 +48,39 @@ const STEPS = [
     title: 'Линт',
     kind: 'static',
     paths: null,
-    run: (step) =>
-      run(step.title, path.join(path.dirname(require.resolve('oxlint/package.json')), 'bin/oxlint'), [
-        'src',
-        'scripts',
-        'packages',
-        'cli',
-        'server',
-      ]),
+    run: (step) => {
+      const oxlint = path.join(path.dirname(require.resolve('oxlint/package.json')), 'bin/oxlint');
+      const argv = ['src', 'scripts', 'packages', 'cli', 'server', '--max-warnings', '41'];
+      // Тихий прогон: важен только код выхода, предупреждения не засоряют протокол успешной проверки.
+      const quiet = spawnSync(process.execPath, [oxlint, ...argv, '--quiet'], { cwd: ROOT, stdio: 'inherit' });
+      if (quiet.error) throw quiet.error;
+      if (quiet.status === 0) return;
+      // Провалился — повтор без --quiet, чтобы в протоколе была причина (какие предупреждения перешли лимит).
+      const loud = spawnSync(process.execPath, [oxlint, ...argv], { cwd: ROOT, stdio: 'inherit' });
+      if (loud.error) throw loud.error;
+      throw new Error(`${step.title}: проверка не прошла (${loud.status})`);
+    },
+  },
+  {
+    key: 'classes',
+    title: 'CSS-классы и модули',
+    kind: 'static',
+    paths: ['src/'],
+    run: (step) => run(step.title, path.join(ROOT, 'scripts/ui/classes.mjs'), ['--check']),
+  },
+  {
+    key: 'tests',
+    title: 'Юнит-тесты @tfc/core (node --test)',
+    kind: 'static',
+    paths: ['packages/core/test/', 'packages/core/src/'],
+    run: (step) => {
+      const result = spawnSync(process.execPath, ['--test', 'packages/core/test/*.test.ts'], {
+        cwd: ROOT,
+        stdio: 'inherit',
+      });
+      if (result.error) throw result.error;
+      if (result.status !== 0) throw new Error(`${step.title}: проверка не прошла (${result.status})`);
+    },
   },
   {
     key: 'rules',

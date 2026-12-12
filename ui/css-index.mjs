@@ -249,13 +249,25 @@ export function loadUsages(root) {
       } else if (
         ts.isElementAccessExpression(node) &&
         ts.isIdentifier(node.expression) &&
-        modules.has(node.expression.text) &&
-        ts.isStringLiteralLike(node.argumentExpression)
+        modules.has(node.expression.text)
       ) {
-        push(node.argumentExpression.text, node.argumentExpression, 'module', {
-          module: modules.get(node.expression.text),
-        });
-        return;
+        const arg = node.argumentExpression;
+        if (ts.isStringLiteralLike(arg)) {
+          push(arg.text, arg, 'module', {
+            module: modules.get(node.expression.text),
+          });
+          return;
+        }
+        // styles[`префикс${x}`] — динамический ключ модуля: не помечать такие классы мёртвыми
+        if (ts.isTemplateLiteral(arg) && arg.head) {
+          const m = /^([_a-zA-Z][\w-]*)/.exec(arg.head.text);
+          if (m) {
+            push(m[1], arg.head, 'dynamic', {
+              module: modules.get(node.expression.text),
+            });
+          }
+          return;
+        }
       }
       ts.forEachChild(node, visit);
     };
@@ -362,7 +374,15 @@ export function checkModules(index) {
       if (!keys.get(u.module)?.has(u.name)) missing.push(u);
     }
   const unused = [];
-  for (const [file, set] of keys) for (const k of set) if (!used.get(file)?.has(k)) unused.push({ file, name: k });
+  for (const [file, set] of keys) {
+    const usedSet = used.get(file) ?? new Set();
+    for (const k of set) {
+      if (usedSet.has(k)) continue;
+      // Динамический ключ модуля styles[`префикс${x}`]: классы, чьи имена начинаются с префикса, не мёртвые
+      const dead = !index.dynamic.some((d) => d.module === file && k.startsWith(d.name) && k !== d.name);
+      if (dead) unused.push({ file, name: k });
+    }
+  }
   return { missing, unused };
 }
 

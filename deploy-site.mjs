@@ -82,8 +82,10 @@ function firstHashedAsset() {
  * Проверяет: главная отвечает, хэшированный ассет отдаётся, в живом релизе есть отметка коммита сборки,
  * файл данных пака (items.json) доступен. При провале — ошибка, без автоматического отката.
  * С --dry-run проверка пропускается (живого релиза не выпускалось).
+ * `released` — был ли выпущен новый релиз (если сайт уже актуален, релиз не создаётся и коммит в нём
+ * остаётся от предыдущего деплоя).
  */
-async function liveCheck({ head }) {
+async function liveCheck({ head, released }) {
   if (dryRun) return;
   const base = SITE;
   const asset = firstHashedAsset();
@@ -103,17 +105,25 @@ async function liveCheck({ head }) {
   const rel = await currentRelease();
   if (!rel) throw new Error('smoke-проверка не пройдена: на живом сайте нет релиза');
   const mark = COMMIT_MARK.exec(rel.message ?? '')?.[1];
-  if (!mark) {
-    throw new Error(
-      `smoke-проверка не пройдена: в живом релизе ${rel.version.name.split('/').pop()} нет отметки коммита`,
-    );
-  }
-  if (mark !== head) {
+  if (mark === head) {
+    log(`smoke: коммит ${short(head)} есть в живом релизе`);
+  } else if (!released) {
+    // Релиз не выпускался (сайт уже актуален): коммит в живом релизе — от предыдущего деплоя.
+    // Принимаем, если коммит живого релиза является предком нашего коммита (наш коммит включает развёрнутое).
+    if (mark && contains(head, mark)) {
+      log(`smoke: коммит живого релиза ${short(mark)} предок собранного ${short(head)} — сайт актуален`);
+    } else if (!mark) {
+      log(`smoke: в живом релизе нет отметки коммита — файлы сайта совпадают с развёрнутыми`);
+    } else {
+      throw new Error(
+        `smoke-проверка не пройдена: в живом релизе коммит ${short(mark)}, а собран ${short(head)} — сайт не из этой сборки`,
+      );
+    }
+  } else {
     throw new Error(
       `smoke-проверка не пройдена: в живом релизе коммит ${short(mark)}, а собран ${short(head)} — сайт не из этой сборки`,
     );
   }
-  log(`smoke: коммит ${short(head)} есть в живом релизе`);
   log(`smoke-проверка живого сайта пройдена`);
 }
 
@@ -254,7 +264,7 @@ async function deploy() {
   } finally {
     await lease?.release();
   }
-  if (!dryRun) await liveCheck({ head });
+  if (!dryRun) await liveCheck({ head, released: Boolean(result) });
   return result;
 }
 

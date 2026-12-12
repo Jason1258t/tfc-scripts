@@ -206,6 +206,38 @@ const STEPS = [
         ]);
     },
   },
+  {
+    key: 'tools-submodule',
+    title: 'Указатель сабмодуля tools',
+    kind: 'static',
+    paths: null,
+    run: (step) => {
+      const changed = git('diff', '--name-only', base, 'HEAD', '--', 'tools');
+      if (!changed) {
+        console.log(`\n[пропуск] ${step.title} — указатель tools не менялся`);
+        return;
+      }
+      const subSha = /^160000 commit ([0-9a-f]+) 0\ttools$/.exec(git('ls-tree', 'HEAD', '--', 'tools'))?.[1];
+      if (!subSha) throw new Error(`${step.title}: не удалось прочитать указатель tools в HEAD.`);
+      const toolsDir = path.join(ROOT, 'tools');
+      try {
+        execFileSync('git', ['-C', toolsDir, 'fetch', '--quiet', 'origin'], { encoding: 'utf8', stdio: 'pipe' });
+      } catch (error) {
+        throw new Error(
+          `${step.title}: не удалось получить обновления сабмодуля tools: ${error.message}. Запушьте аддоны первыми.`,
+        );
+      }
+      const result = spawnSync('git', ['-C', toolsDir, 'merge-base', '--is-ancestor', subSha, 'origin/main'], {
+        encoding: 'utf8',
+      });
+      if (result.status !== 0) {
+        throw new Error(
+          `${step.title}: указатель tools ведет на коммит сабмодуля ${subSha.slice(0, 7)}, которого нет в origin/main tfc-addons. ` +
+            'Сначала запушьте аддоны (tools/), а затем повторите push.',
+        );
+      }
+    },
+  },
 ];
 const STEP_KEYS = STEPS.map((step) => step.key);
 

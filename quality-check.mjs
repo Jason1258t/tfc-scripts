@@ -48,14 +48,18 @@ const STEPS = [
     title: 'Линт',
     kind: 'static',
     paths: null,
-    run: (step) =>
-      run(step.title, path.join(path.dirname(require.resolve('oxlint/package.json')), 'bin/oxlint'), [
-        'src',
-        'scripts',
-        'packages',
-        'cli',
-        'server',
-      ]),
+    run: (step) => {
+      const oxlint = path.join(path.dirname(require.resolve('oxlint/package.json')), 'bin/oxlint');
+      const argv = ['src', 'scripts', 'packages', 'cli', 'server', '--max-warnings', '41'];
+      // Тихий прогон: важен только код выхода, предупреждения не засоряют протокол успешной проверки.
+      const quiet = spawnSync(process.execPath, [oxlint, ...argv, '--quiet'], { cwd: ROOT, stdio: 'inherit' });
+      if (quiet.error) throw quiet.error;
+      if (quiet.status === 0) return;
+      // Провалился — повтор без --quiet, чтобы в протоколе была причина (какие предупреждения перешли лимит).
+      const loud = spawnSync(process.execPath, [oxlint, ...argv], { cwd: ROOT, stdio: 'inherit' });
+      if (loud.error) throw loud.error;
+      throw new Error(`${step.title}: проверка не прошла (${loud.status})`);
+    },
   },
   {
     key: 'rules',

@@ -545,14 +545,6 @@ export async function addonStandRun(a) {
   if (!SCENE_NAME.test(scene)) throw new Error(`имя сцены — буквы, цифры, . _ - (${scene})`);
   const spec = { ...(scenes[scene] ?? {}), declared: Boolean(readJson(path.join(dir, 'stand.json'))?.scenes?.[scene]) };
   const baseEnv = { ...(spec.env ?? {}), ...(a.env ?? {}) };
-  if (process.env.TFC_STAND_PROFILE) {
-    const hasEnv = a.env && Object.keys(a.env).length;
-    const hasProfiles = spec.profiles && spec.profiles.length;
-    if (hasEnv || hasProfiles)
-      throw new Error(
-        'Самостоятельный профиль: env/profiles не применяются установленным SDK — не ставьте env и profiles под профилем',
-      );
-  }
   const card = readJson(path.join(dir, 'addon.json'));
   const text = [`Аддон ${path.basename(dir)} (${dir}), сцена ${scene}${spec.source ? ` — ${spec.source}` : ''}`];
   const names = gradleNames(dir);

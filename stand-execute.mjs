@@ -38,7 +38,16 @@ export async function checkStandalone(profile) {
   return health;
 }
 
-export async function prepareStandalone({ kind, args, cache, profile, directory, worldSource = null, report = null }) {
+export async function prepareStandalone({
+  kind,
+  args,
+  cache,
+  profile,
+  directory,
+  worldSource = null,
+  report = null,
+  env,
+}) {
   await fs.mkdir(directory, { recursive: true });
   const identity = await installedIdentity(profile.runnerRoot);
   if (identity.sha256 !== profile.identity.sha256 || identity.version !== profile.identity.version)
@@ -52,6 +61,7 @@ export async function prepareStandalone({ kind, args, cache, profile, directory,
     cache,
     environment: profile.environment,
     runner: identity,
+    env,
   });
   if (report) prepared.spec.report = report;
   try {

@@ -203,6 +203,9 @@ async function add(spec) {
   if (after && !readJob(after)) throw new Error(`after: нет задания ${after}`);
   let savedRuntime;
   const sourceJob = spec.retryOf ? readJob(String(spec.retryOf)) : after ? readJob(after) : null;
+  const standalone = Boolean(process.env.TFC_STAND_PROFILE || sourceJob?.runtime?.standalone);
+  if (standalone && spec.env && Object.keys(spec.env).length)
+    throw new Error('Самостоятельный профиль: env не применяется установленным SDK — не ставьте env под профилем');
   const profile = sourceJob?.runtime?.standalone
     ? sourceJob.runtime.profile
     : process.env.TFC_STAND_PROFILE
@@ -679,6 +682,7 @@ async function runStandaloneJob(id, job, cache) {
       profile: job.runtime.profile,
       directory: path.join(jobDir(id), 'standalone'),
       worldSource: job.args.includes('--world-job') ? job.args[job.args.indexOf('--world-job') + 1] : null,
+      env: job.env,
     });
   let result = null;
   const code = await runChild(id, prepared.args, {

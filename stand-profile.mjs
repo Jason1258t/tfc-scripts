@@ -70,6 +70,19 @@ function memory(value) {
 }
 const matchMod = (mod, queries) =>
   queries.some((q) => mod.ids.includes(q) || path.basename(mod.file).toLowerCase().includes(q.toLowerCase()));
+const envName = /^[A-Z_][A-Z0-9_]*$/;
+const validateEnv = (env) => {
+  if (env === undefined || env === null) return undefined;
+  if (!env || typeof env !== 'object' || Array.isArray(env)) throw new Error('Профиль: env — объект');
+  const out = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!envName.test(key)) throw new Error(`Профиль: недопустимое имя переменной ${key}`);
+    if (typeof value !== 'string' || /[\r\n\0]/.test(value))
+      throw new Error(`Профиль: ${key} — строка без перевода строки`);
+    out[key] = value;
+  }
+  return out;
+};
 
 /** environment — зарегистрированные по SHA256 Java/Minecraft/loader; runner — identity установленного выпуска. */
 export async function tfcProfile({
@@ -80,15 +93,19 @@ export async function tfcProfile({
   runner,
   basePack = { directory: cache },
   world = null,
+  env,
 }) {
   if (!['client', 'server'].includes(kind)) throw new Error('Профиль: client | server');
   const args = profileArgs(argv);
+  const envMap = validateEnv(env);
   for (const prefix of args['--game-shots'] ?? [])
     if (!/^[\w.-]+$/.test(prefix)) throw new Error('Префикс снимка — буквы, цифры, . _ -');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tfc-stand-profile-'));
   const candidate = path.join(root, 'candidate');
   try {
     await fs.mkdir(candidate);
+    if (envMap && Object.keys(envMap).length)
+      await fs.writeFile(path.join(candidate, 'env.json'), JSON.stringify(envMap, null, 2) + '\n');
     const overlay = args['--overlay'];
     if (overlay) await fs.cp(path.resolve(overlay), candidate, { recursive: true });
     const extra = (args['--mod'] ?? []).map((f) => path.resolve(f));
@@ -133,6 +150,7 @@ export async function tfcProfile({
       artifacts: ['logs'],
       optionalArtifacts: ['crashes'],
     };
+    if (envMap && Object.keys(envMap).length) step.env = envMap;
     const nf = environment.loader.version.replace(/^neoforge-/, '');
     if (kind === 'server') {
       step.launch = { args: [`@libraries/net/neoforged/neoforge/${nf}/unix_args.txt`, 'nogui'] };
@@ -282,6 +300,7 @@ export async function tfcProfile({
         world: world ?? args['--world'] ?? null,
         scene: args['--scene'] ?? null,
         gameShots: [...(args['--game-shots'] ?? []), ...(args['--scene'] ? [`scene-${args['--scene']}`] : [])],
+        env: envMap ?? null,
       },
       cleanup: () => fs.rm(root, { recursive: true, force: true }),
     };

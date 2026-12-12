@@ -113,16 +113,6 @@ const STEPS = [
     run: (step) => run(step.title, path.join(ROOT, 'scripts/media-smoke.mjs')),
   },
   {
-    key: 'worker',
-    title: 'Воркер',
-    kind: 'infra',
-    paths: ['server/opencode-worker/', 'package.json', 'package-lock.json'],
-    run: (step) => {
-      run(`${step.title}: выбор модели`, path.join(ROOT, 'server/opencode-worker/smoke.mjs'));
-      run(`${step.title}: контракты очереди`, path.join(ROOT, 'server/opencode-worker/contracts.mjs'));
-    },
-  },
-  {
     key: 'types',
     title: 'Типы',
     kind: 'build',

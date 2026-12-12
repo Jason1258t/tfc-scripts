@@ -10,7 +10,7 @@ const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8'
 
 /** SHA коммита сабмодуля tools, на который указывает gitlink в данном коммите. */
 function toolsSubSha(commit) {
-  const m = /^160000 commit ([0-9a-f]+) 0\ttools$/.exec(git('ls-tree', commit, '--', 'tools'));
+  const m = /^160000 commit ([0-9a-f]+)\ttools$/.exec(git('ls-tree', commit, '--', 'tools'));
   return m ? m[1] : null;
 }
 

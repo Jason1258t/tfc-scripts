@@ -25,6 +25,7 @@ const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: '
 const require = createRequire(import.meta.url);
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 const args = process.argv.slice(2);
+let gateBase = 'HEAD';
 
 function run(title, file, argv = [], env) {
   console.log(`\n[проверка] ${title}`);
@@ -212,12 +213,12 @@ const STEPS = [
     kind: 'static',
     paths: null,
     run: (step) => {
-      const changed = git('diff', '--name-only', base, 'HEAD', '--', 'tools');
+      const changed = git('diff', '--name-only', gateBase, 'HEAD', '--', 'tools');
       if (!changed) {
         console.log(`\n[пропуск] ${step.title} — указатель tools не менялся`);
         return;
       }
-      const subSha = /^160000 commit ([0-9a-f]+) 0\ttools$/.exec(git('ls-tree', 'HEAD', '--', 'tools'))?.[1];
+      const subSha = /^160000 commit ([0-9a-f]+)\ttools$/.exec(git('ls-tree', 'HEAD', '--', 'tools'))?.[1];
       if (!subSha) throw new Error(`${step.title}: не удалось прочитать указатель tools в HEAD.`);
       const toolsDir = path.join(ROOT, 'tools');
       try {
@@ -281,6 +282,7 @@ try {
         'Использование: npm run check -- [--base <коммит>] [--gate commit|push|ci|deploy|full] [--only <шаги через запятую>]',
       );
   }
+  gateBase = base;
   // --end-of-options не позволяет принять ref за аргумент git. Ошибка базы останавливает проверку.
   const sha = git('rev-parse', '--verify', '--end-of-options', `${base}^{commit}`);
   const files = new Set(

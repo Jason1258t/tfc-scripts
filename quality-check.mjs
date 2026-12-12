@@ -11,6 +11,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -25,9 +26,13 @@ const require = createRequire(import.meta.url);
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 const args = process.argv.slice(2);
 
-function run(title, file, argv = []) {
+function run(title, file, argv = [], env) {
   console.log(`\n[проверка] ${title}`);
-  const result = spawnSync(process.execPath, [file, ...argv], { cwd: ROOT, stdio: 'inherit' });
+  const result = spawnSync(process.execPath, [file, ...argv], {
+    cwd: ROOT,
+    stdio: 'inherit',
+    env: env ? { ...process.env, ...env } : process.env,
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${title}: проверка не прошла (${result.status})`);
 }
@@ -50,6 +55,22 @@ const STEPS = [
         'packages',
         'cli',
         'server',
+      ]),
+  },
+  {
+    key: 'rules',
+    title: 'Правила Firestore из конфига',
+    kind: 'static',
+    paths: ['firestore.rules', 'packages/core/src/files.config.ts'],
+    // Сверяет блок firestore-files с files.config.ts: правили конфиг, а файл не пересобрали — ошибка
+    run: (step) =>
+      run(step.title, path.join(path.dirname(require.resolve('firestore-files/rules')), '../bin/cli.mjs'), [
+        'rules',
+        '--config',
+        'packages/core/src/files.config.ts',
+        '--write',
+        'firestore.rules',
+        '--check',
       ]),
   },
   {
@@ -94,6 +115,36 @@ const STEPS = [
       'package-lock.json',
     ],
     run: (step) => run(step.title, require.resolve('typescript/bin/tsc'), ['-b']),
+  },
+  {
+    key: 'bundle',
+    title: 'Сборка сайта',
+    kind: 'build',
+    paths: [
+      'src/',
+      'packages/core/',
+      'server/pack-server/',
+      'index.html',
+      'vite.config.ts',
+      'tsconfig.json',
+      'tsconfig.app.json',
+      'package.json',
+      'package-lock.json',
+    ],
+    // Без данных сборки и без tsc: типы проверяет шаг выше, здесь важны алиасы, ассеты и клиентский бандл
+    run: (step) => {
+      const out = fs.mkdtempSync(path.join(os.tmpdir(), 'tfc-build-'));
+      try {
+        run(
+          step.title,
+          path.join(path.dirname(require.resolve('vite/package.json')), 'bin/vite.js'),
+          ['build', '--outDir', out, '--emptyOutDir'],
+          { TFC_SITE_ONLY: '1' },
+        );
+      } finally {
+        fs.rmSync(out, { recursive: true, force: true });
+      }
+    },
   },
   {
     key: 'layers',

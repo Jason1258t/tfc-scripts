@@ -53,13 +53,18 @@ export function freezeCode(repo) {
   try {
     const repositories = codeRepositories(repo);
     const states = repositories.map(repositoryState);
-    const tracked = execFileSync(
-      'git',
-      ['-C', repo, 'ls-files', '-z', '--cached', '--recurse-submodules', '--', ...CODE_PATHS],
-      { encoding: 'utf8' },
-    )
-      .split('\0')
-      .filter(Boolean);
+    // Tracked-файлы берём по каждому репозиторию кода: `ls-files --recurse-submodules` по составному репозиторию
+    // с pathspec не разворачивает подмодули и выдаёт их gitlink-записи (cli, server, …), которые не файлы.
+    const subPaths = new Set(repositories.map(({ path: rel }) => rel).filter(Boolean));
+    const tracked = repositories.flatMap(({ path: rel, dir: root }) =>
+      execFileSync('git', ['-C', root, 'ls-files', '-z', '--cached', ...(!rel ? CODE_PATHS : [])], {
+        encoding: 'utf8',
+      })
+        .split('\0')
+        .filter(Boolean)
+        .map((name) => (rel ? `${rel}/${name}` : name))
+        .filter((name) => codePath(name) && !subPaths.has(name)),
+    );
     // --recurse-submodules нельзя совмещать с --others: незакоммиченные файлы читаем отдельно в каждом репозитории.
     const untracked = repositories.flatMap(({ path: rel, dir: root }) =>
       execFileSync('git', ['-C', root, 'ls-files', '-z', '--others', '--exclude-standard'], { encoding: 'utf8' })

@@ -308,6 +308,37 @@ function commit(a) {
   return `Закоммичено в ${br}: ${message}\n${r.out}`;
 }
 
+/** Новые gitlink заменяют обычные каталоги: их остатки нельзя ни удалять, ни смешивать с checkout подмодуля. */
+function convertedSubmodulePaths(root, before, candidate, wt) {
+  return readSubmodules(wt).flatMap((sub) => {
+    const old = git(['ls-tree', '-z', before, '--', sub.path], root);
+    const next = git(['ls-tree', '-z', candidate, '--', sub.path], root);
+    if (!old.ok || !next.ok) throw new Error(`Не удалось проверить переход подмодуля ${sub.path}`);
+    return /^160000 commit /.test(next.out) && !/^160000 commit /.test(old.out) ? [sub.path] : [];
+  });
+}
+
+/** Только rename: даже неизвестные файлы и .git не теряются при переходе и при неудачном init. */
+function archiveConvertedFolders(root, converted, stage, backups) {
+  let batch;
+  for (const rel of converted) {
+    const source = path.join(root, rel);
+    if (!fs.lstatSync(source, { throwIfNoEntry: false })) continue;
+    if (!batch) {
+      const cache = path.join(os.homedir(), '.cache', 'tfc-plans', 'submodule-migrations');
+      fs.mkdirSync(cache, { recursive: true, mode: 0o700 });
+      batch = fs.mkdtempSync(path.join(cache, `${stage}-`));
+      fs.chmodSync(batch, 0o700);
+    }
+    const destination = path.join(batch, rel);
+    fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+    fs.renameSync(source, destination);
+    backups.push({ path: rel, backup: destination });
+  }
+}
+
+const migrationBackupReport = (backups) => backups.map((item) => `Резервная копия ${item.path}: ${item.backup}`);
+
 function ship(a) {
   const root = repoRoot();
   const name = String(a.worktree ?? '').trim();
@@ -361,6 +392,8 @@ function ship(a) {
       `main (${before.out.slice(0, 8)}) не совпадает с origin/main (${remoteMain.out.slice(0, 8)}) — ` +
         `обновите main (git pull --ff-only) и повторите сдачу`,
     );
+  const converted = convertedSubmodulePaths(root, before.out, branch, wt);
+  const migrationBackups = [];
   const m = git(['merge', '--no-ff', branch, '-m', `Слияние ${branch}: ${subj}`], root);
   if (!m.ok) throw new Error(`merge не удался: ${m.err || m.out}`);
   /**
@@ -368,17 +401,39 @@ function ship(a) {
    * и следующая задача не стартует (`git merge --ff-only`). Ветка и ворктри целы — сдачу можно повторить.
    */
   const undoMerge = (why) => {
+    // Reset обычных исходников поверх оставшегося .git смешает два репозитория — сначала сохраняем новый checkout.
+    try {
+      archiveConvertedFolders(root, converted, 'before-rollback', migrationBackups);
+    } catch (error) {
+      return new Error(
+        [
+          why,
+          `main НЕ возвращён на ${before.out.slice(0, 8)}: не удалось сохранить каталоги до reset: ${error.message}`,
+          ...migrationBackupReport(migrationBackups),
+          `Ветка ${branch} и ворктри ${wtName} сохранены; сначала сохраните оставшиеся каталоги вручную.`,
+        ].join('\n'),
+      );
+    }
     const r = git(['reset', '--hard', before.out], root);
-    if (fs.existsSync(path.join(root, '.gitmodules'))) git(['submodule', 'update', '--init', '--recursive'], root);
+    const restored = fs.existsSync(path.join(root, '.gitmodules'))
+      ? git(['submodule', 'update', '--init', '--recursive'], root)
+      : null;
     return new Error(
       `${why}\n` +
         (r.ok
           ? `main возвращён на ${before.out.slice(0, 8)} — локального слияния в нём нет.`
           : `откатить main не удалось (${r.err || r.out}) — вручную: git reset --hard ${before.out}`) +
+        (restored && !restored.ok ? `\nНе удалось обновить прежние подмодули: ${restored.err || restored.out}` : '') +
+        `\n${migrationBackupReport(migrationBackups).join('\n')}` +
         `\n(ветка ${branch} и ворктри ${wtName} сохранены — исправь причину и повтори)`,
     );
   };
   try {
+    archiveConvertedFolders(root, converted, 'before-init', migrationBackups);
+    if (fs.existsSync(path.join(root, '.gitmodules'))) {
+      const synced = git(['submodule', 'sync', '--recursive'], root);
+      if (!synced.ok) throw new Error(`URL подмодулей не обновлены: ${synced.err || synced.out}`);
+    }
     // merge не трогает рабочую копию подмодулей: обновляем все до указателей main
     const sub = fs.existsSync(path.join(root, '.gitmodules'))
       ? git(['submodule', 'update', '--init', '--recursive'], root)
@@ -400,6 +455,7 @@ function ship(a) {
       `Слито и запушено: ${branch} → main.`,
       m.out,
       p.out,
+      ...migrationBackupReport(migrationBackups),
       `Ворктри ${wtName} не удалён. После переезда сессии в основную папку (session.move) удали его отдельным вызовом worktree_remove.`,
     ]
       .filter(Boolean)

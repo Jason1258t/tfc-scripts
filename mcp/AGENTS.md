@@ -1,8 +1,8 @@
 # scripts/mcp/ — pack MCP server
 
-Reference — [docs/mcp.md](../../docs/mcp.md): connection, data sources, the usual path, conventions and limits. What
-the descriptions do not say about the tools — [docs/mcp-tools.md](../../docs/mcp-tools.md), by section; formats of
-single tools — [docs/mcp-tool-details.md](../../docs/mcp-tool-details.md).
+Reference — [docs/mcp.md](https://github.com/Jason1258t/tfc-plans/blob/main/docs/mcp.md): connection, data sources, the usual path, conventions and limits. What
+the descriptions do not say about the tools — [docs/mcp-tools.md](https://github.com/Jason1258t/tfc-plans/blob/main/docs/mcp-tools.md), by section; formats of
+single tools — [docs/mcp-tool-details.md](https://github.com/Jason1258t/tfc-plans/blob/main/docs/mcp-tool-details.md).
 
 - Tools of a section — `tools/<section>.mjs` (`export const TOOLS`), shared helpers — `fmt.mjs`, server instructions —
   `INSTRUCTIONS` in `tools.mjs`.
@@ -70,6 +70,6 @@ inputSchema, handler }]` and an import + a line in the `TOOLS` list at the end o
    `configChanges` collection. A new write needs the same protection against overwriting others.
 6. The tool documents itself in its `description` — do not restate it in the docs. If it changes the agent's usual
    path (like `log_analyze` for crashes) — also update `INSTRUCTIONS` in `tools.mjs` and «Agent's usual path» in
-   [docs/mcp.md](../../docs/mcp.md), and add a one-line pointer in the matching section of
-   [docs/mcp-tools.md](../../docs/mcp-tools.md). A new tool grows `tools/list`, which has a budget —
-   [measuring session overhead](../../docs/mcp-tool-details.md#measuring-session-overhead).
+   [docs/mcp.md](https://github.com/Jason1258t/tfc-plans/blob/main/docs/mcp.md), and add a one-line pointer in the matching section of
+   [docs/mcp-tools.md](https://github.com/Jason1258t/tfc-plans/blob/main/docs/mcp-tools.md). A new tool grows `tools/list`, which has a budget —
+   [measuring session overhead](https://github.com/Jason1258t/tfc-plans/blob/main/docs/mcp-tool-details.md#measuring-session-overhead).

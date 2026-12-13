@@ -26,16 +26,22 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Изолированные копии подмодулей без обращений к живым origin и без изменения исходных репозиториев. */
 function localSubmodules(dest, source) {
   const config = path.join(source, '.gitmodules');
-  if (fs.existsSync(config)) fs.copyFileSync(config, path.join(dest, '.gitmodules'));
+  if (fs.existsSync(config)) {
+    fs.copyFileSync(config, path.join(dest, '.gitmodules'));
+    // В исходном worktree список подмодулей может быть новее HEAD клона. Git rm требует согласованный индекс.
+    git(dest, 'add', '--', '.gitmodules');
+  }
   for (const sub of readSubmodules(source)) {
     const from = path.join(source, sub.path);
     const to = path.join(dest, sub.path);
     const sha = git(from, 'rev-parse', 'HEAD');
     // В исходном HEAD здесь ещё мог быть обычный каталог: в смоуке нужен текущий gitlink.
-    git(dest, 'rm', '--quiet', '--cached', '-r', '--ignore-unmatch', '--', sub.path);
+    if (!/^160000 /.test(git(dest, 'ls-files', '--stage', '--', sub.path)))
+      git(dest, 'rm', '--quiet', '--cached', '-r', '--ignore-unmatch', '--', sub.path);
     fs.rmSync(to, { recursive: true, force: true });
     git(dest, 'update-index', '--add', '--cacheinfo', `160000,${sha},${sub.path}`);
     git(dest, 'config', `submodule.${sub.name}.url`, from);
+    git(dest, 'config', `submodule.${sub.name}.active`, 'true');
     git(dest, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--', sub.path);
     git(to, 'config', 'user.name', 'Проверка hooks');
     git(to, 'config', 'user.email', 'hooks-smoke@example.invalid');

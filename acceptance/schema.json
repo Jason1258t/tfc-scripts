@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "case/usecase — сценарий приёмки бенчмарка или обычной задачи",
+  "type": "object",
+  "required": ["schemaVersion", "caseId", "title", "input", "expected", "verification", "budget", "judge"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1",
+      "description": "Версия формата кейса. Pin'ится вместе с judge."
+    },
+    "caseId": {
+      "type": "string",
+      "description": "Уникальный идентификатор кейса, например `case-001`."
+    },
+    "title": {
+      "type": "string",
+      "description": "Человекочитаемое название кейса."
+    },
+    "input": {
+      "type": "object",
+      "description": "Входные данные кейса: файлы, аргументы, конфиги, параметры среды."
+    },
+    "expected": {
+      "type": "object",
+      "description": "Ожидаемое поведение: что должен сделать код/среда, какие пороги."
+    },
+    "verification": {
+      "type": "object",
+      "required": ["criteria", "adapters"],
+      "properties": {
+        "criteria": {
+          "type": "array",
+          "description": "Список критериев приёмки. Каждый — машинно проверяемое утверждение.",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "mandatory"],
+            "properties": {
+              "id": { "type": "string", "description": "Идентификатор критерия." },
+              "title": { "type": "string", "description": "Описание критерия." },
+              "mandatory": {
+                "type": "boolean",
+                "description": "Обязательный критерий. Если не проверяется — unverified, не passed."
+              },
+              "adapter": {
+                "type": "string",
+                "enum": ["project", "browser", "stand"],
+                "description": "Адаптер, который проверяет критерий."
+              },
+              "command": {
+                "type": "string",
+                "description": "Команда адаптера (например, `--only lint` для project)."
+              },
+              "holdout": {
+                "type": "object",
+                "description": "Независимый holdout: отдельные входы/ожидания, не входящие в основной прогон."
+              }
+            }
+          }
+        },
+        "adapters": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["project", "browser", "stand"] },
+          "description": "Какие адаптеры требуются для кейса."
+        },
+        "holdout": {
+          "type": "object",
+          "description": "Независимый holdout для всего кейса: отдельные входы/ожидания."
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "timeSeconds": { "type": "number", "description": "Бюджет времени на прогон кейса." },
+        "memoryMiB": { "type": "number", "description": "Бюджет памяти." },
+        "tokens": { "type": "number", "description": "Бюджет токенов (если применимо)." }
+      }
+    },
+    "judge": {
+      "type": "object",
+      "required": ["version", "pinned"],
+      "properties": {
+        "version": { "type": "string", "description": "Версия оценщика/судьи. Pin'ится." },
+        "pinned": {
+          "type": "boolean",
+          "const": true,
+          "description": "Версия закреплена — не меняется без нового caseId."
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "description": "Ссылки на доказательства (пути к логам, скриншотам, scenario.json, dev_file id). Заполняется при прогоне."
+    }
+  },
+  "additionalProperties": false
+}

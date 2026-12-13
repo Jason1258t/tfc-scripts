@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "1",
+  "caseId": "case-002-broken",
+  "title": "Project check: несуществующий шаг — намеренно сломанный кейс",
+  "input": {
+    "adapter": "project",
+    "command": "--only нет-такого-шага"
+  },
+  "expected": {
+    "adapter": "project",
+    "command": "--only нет-такого-шага",
+    "exitCode": 1,
+    "stdoutContains": ["неизвестный шаг"]
+  },
+  "verification": {
+    "criteria": [
+      {
+        "id": "crit-1",
+        "title": "Шаг проверки существует и проходит",
+        "mandatory": true,
+        "adapter": "project",
+        "command": "--only нет-такого-шага"
+      }
+    ],
+    "adapters": ["project"]
+  },
+  "budget": {
+    "timeSeconds": 30
+  },
+  "judge": {
+    "version": "1",
+    "pinned": true
+  }
+}

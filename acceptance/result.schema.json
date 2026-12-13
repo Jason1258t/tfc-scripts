@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Вердикт приёмки (JSON для benchmark processor #762)",
+  "type": "object",
+  "required": ["schemaVersion", "judge", "caseId", "verdict", "criteria", "evidence"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1",
+      "description": "Версия формата вердикта."
+    },
+    "judge": {
+      "type": "object",
+      "required": ["version", "pinned"],
+      "properties": {
+        "version": { "type": "string", "description": "Версия оценщика (судьи), pin'ится." },
+        "pinned": { "type": "boolean", "const": true }
+      }
+    },
+    "caseId": { "type": "string", "description": "Идентификатор кейса." },
+    "verdict": {
+      "type": "string",
+      "enum": ["passed", "failed", "unverified", "skipped"],
+      "description": "Итоговый вердикт приёмки."
+    },
+    "criteria": {
+      "type": "array",
+      "description": "Вердикт по каждому критерию.",
+      "items": {
+        "type": "object",
+        "required": ["id", "verdict", "adapter"],
+        "properties": {
+          "id": { "type": "string" },
+          "verdict": {
+            "type": "string",
+            "enum": ["passed", "failed", "unverified", "skipped"]
+          },
+          "adapter": { "type": "string", "enum": ["project", "browser", "stand"] },
+          "reason": { "type": "string", "description": "Почему такой вердикт (особенно unverified/failed)." },
+          "evidence": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Ссылки на доказательства для этого критерия."
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Общие доказательства прогона (пути к логам, скриншотам, scenario.json, dev_file id)."
+    },
+    "reason": { "type": "string", "description": "Объяснение итогового вердикта." },
+    "runAt": { "type": "string", "description": "Время прогона (ISO)." },
+    "runBy": { "type": "string", "description": "Кто запустил приёмку (agent nick)." }
+  },
+  "additionalProperties": false
+}

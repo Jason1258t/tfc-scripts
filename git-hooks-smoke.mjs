@@ -10,7 +10,7 @@
  * окружения (GIT_DIR/GIT_INDEX_FILE) — проверка не должна смотреть в чужой индекс.
  *
  * В клоне набор проверок ограничен (--only lint,format): полный набор (стенд, медиа, типы) проверяет CI.
- * Изменённые подмодули переносятся как gitlink в индекс клона, без копирования их каталогов.
+ * Подмодули клонируются только из локальных исходников; их незакоммиченные правки фиксируются во временных копиях.
  * Протокол — в файл (--protocol) и в stdout; в dev-задачу его кладёт dev_file_put.
  */
 import assert from 'node:assert/strict';
@@ -19,8 +19,39 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { changedFilesWithSubmodules, readSubmodules } from './repo-submodules.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Изолированные копии подмодулей без обращений к живым origin и без изменения исходных репозиториев. */
+function localSubmodules(dest, source) {
+  const config = path.join(source, '.gitmodules');
+  if (fs.existsSync(config)) fs.copyFileSync(config, path.join(dest, '.gitmodules'));
+  for (const sub of readSubmodules(source)) {
+    const from = path.join(source, sub.path);
+    const to = path.join(dest, sub.path);
+    const sha = git(from, 'rev-parse', 'HEAD');
+    // В исходном HEAD здесь ещё мог быть обычный каталог: в смоуке нужен текущий gitlink.
+    git(dest, 'rm', '--quiet', '--cached', '-r', '--ignore-unmatch', '--', sub.path);
+    fs.rmSync(to, { recursive: true, force: true });
+    git(dest, 'update-index', '--add', '--cacheinfo', `160000,${sha},${sub.path}`);
+    git(dest, 'config', `submodule.${sub.name}.url`, from);
+    git(dest, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--', sub.path);
+    git(to, 'config', 'user.name', 'Проверка hooks');
+    git(to, 'config', 'user.email', 'hooks-smoke@example.invalid');
+    localSubmodules(to, from);
+  }
+}
+
+function snapshotSubmodules(root) {
+  for (const sub of readSubmodules(root)) {
+    const dir = path.join(root, sub.path);
+    snapshotSubmodules(dir);
+    git(dir, 'add', '-A');
+    if (git(dir, 'diff', '--cached', '--name-only'))
+      git(dir, '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'Смоук: состояние подмодуля');
+  }
+}
 
 const argv = process.argv.slice(2);
 const flag = (name) => {
@@ -155,29 +186,23 @@ async function scenarios({ temp, decoy }) {
     git(clone, 'remote', 'set-url', 'origin', remote);
     git(clone, 'config', 'user.name', 'Проверка hooks');
     git(clone, 'config', 'user.email', 'hooks-smoke@example.invalid');
+    localSubmodules(clone, ROOT);
     // Текущее состояние рабочей копии (включая незакоммиченное) — клон должен проверяться тем же кодом.
-    const changed = git(ROOT, 'diff', '--name-only', '--diff-filter=ACMRD', 'HEAD').split('\n').filter(Boolean);
-    const untracked = git(ROOT, 'ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean);
-    const gitlinks = [];
-    for (const file of [...new Set([...changed, ...untracked])]) {
+    for (const file of changedFilesWithSubmodules(ROOT, 'HEAD')) {
       const gitlink = /^160000 ([0-9a-f]+) 0\t/.exec(git(ROOT, 'ls-files', '--stage', '--', file));
-      if (gitlink) {
-        gitlinks.push([file, gitlink[1]]);
-        continue;
-      }
+      if (gitlink) continue;
       const from = path.join(ROOT, file);
       const to = path.join(clone, file);
       if (!fs.existsSync(from)) {
-        fs.rmSync(to, { force: true });
+        fs.rmSync(to, { recursive: true, force: true });
         continue;
       }
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(from, to);
       fs.chmodSync(to, fs.statSync(from).mode & 0o777);
     }
+    snapshotSubmodules(clone);
     git(clone, 'add', '-A');
-    // Указатель относится к другому репозиторию: сохраняем его после add, не трогая индекс исходного ворктри.
-    for (const [file, hash] of gitlinks) git(clone, 'update-index', '--add', '--cacheinfo', `160000,${hash},${file}`);
     if (gitTry(clone, 'status', '--porcelain').out.trim())
       git(clone, '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'Смоук: текущее состояние');
     // База для push: только временный bare remote, живой origin не участвует.
@@ -199,6 +224,7 @@ async function scenarios({ temp, decoy }) {
       'hooksPath должен указывать на .githooks клона',
     );
     git(clone, 'worktree', 'add', '--quiet', worktree, '-b', 'smoke/hooks');
+    localSubmodules(worktree, clone);
     fs.symlinkSync(deps, path.join(worktree, 'node_modules'));
     assert.equal(
       git(worktree, 'config', '--get', 'core.hooksPath'),
@@ -255,8 +281,8 @@ process.exit(result.status ?? 1);
 
   await step('Отказ', 'Синтаксическая ошибка — коммит не проходит', () => {
     clean();
-    fs.writeFileSync(path.join(worktree, 'scripts/__broken.mjs'), 'const = ;\n');
-    git(worktree, 'add', 'scripts/__broken.mjs');
+    fs.writeFileSync(path.join(worktree, 'src/__broken.ts'), 'const = ;\n');
+    git(worktree, 'add', 'src/__broken.ts');
     const before = head();
     const r = gitTry(worktree, 'commit', '-m', 'Смоук: синтаксическая ошибка');
     assert.notEqual(r.status, 0, 'коммит с ошибочным синтаксисом должен быть отклонён');
@@ -267,11 +293,11 @@ process.exit(result.status ?? 1);
 
   await step('Отказ', 'Форматная ошибка в раннем коммите — push не проходит', () => {
     clean();
-    fs.writeFileSync(path.join(worktree, 'scripts/__format.mjs'), 'console.log(  "ошибка" )\n');
+    fs.writeFileSync(path.join(worktree, 'src/__format.ts'), 'console.log(  "ошибка" )\n');
     git(worktree, 'add', '-A');
     // Ранний коммит с ошибкой мимо hooks — его пропустит только отправка.
     git(worktree, '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'Смоук: ранний коммит с ошибкой');
-    fs.writeFileSync(path.join(worktree, 'scripts/__good.mjs'), "export const good = 'хорошо';\n");
+    fs.writeFileSync(path.join(worktree, 'src/__good.ts'), "export const good = 'хорошо';\n");
     git(worktree, 'add', '-A');
     const ok = gitTry(worktree, 'commit', '-m', 'Смоук: следующий коммит');
     assert.ok(ok.ok, `чистый коммит должен проходить: ${ok.out}`);
@@ -288,7 +314,7 @@ process.exit(result.status ?? 1);
   });
 
   await step('Успех', 'Исправленный формат — commit и push проходят', () => {
-    fs.writeFileSync(path.join(worktree, 'scripts/__format.mjs'), "console.log('ошибка');\n");
+    fs.writeFileSync(path.join(worktree, 'src/__format.ts'), "console.log('ошибка');\n");
     git(worktree, 'add', '-A');
     const r = gitTry(worktree, 'commit', '-m', 'Смоук: исправленный формат');
     assert.ok(r.ok, `коммит должен проходить: ${r.out}`);
@@ -300,7 +326,7 @@ process.exit(result.status ?? 1);
 
   await step('Окружение', 'Проверка не смотрит в чужой индекс (GIT_DIR/GIT_INDEX_FILE)', () => {
     clean();
-    fs.writeFileSync(path.join(worktree, 'scripts/__broken.mjs'), 'const = ;\n');
+    fs.writeFileSync(path.join(worktree, 'src/__broken.ts'), 'const = ;\n');
     const polluted = {
       ...CLEAN_ENV,
       GIT_DIR: path.join(decoy, '.git'),
@@ -313,7 +339,7 @@ process.exit(result.status ?? 1);
     const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
     assert.notEqual(r.status, 0, 'проверка должна увидеть ошибочный файл в ворктри');
     assert.match(out, /Линт: проверка не прошла/);
-    assert.match(out, /__broken\.mjs/, 'проверка должна смотреть в ворктри, а не в чужой репозиторий');
+    assert.match(out, /__broken\.ts/, 'проверка должна смотреть в ворктри, а не в чужой репозиторий');
     assert.equal(git(decoy, 'diff', '--cached', '--name-only'), '', 'индекс ловушки не должен быть затронут');
     return 'проверка посмотрела в ворктри, индекс ловушки пуст';
   });

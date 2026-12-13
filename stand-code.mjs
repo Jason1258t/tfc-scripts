@@ -4,34 +4,74 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readSubmodules } from './repo-submodules.mjs';
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const CODE_PATHS = ['scripts', 'cli', 'packages', 'server', 'package.json', 'package-lock.json'];
+const codePath = (name) => CODE_PATHS.some((part) => name === part || name.startsWith(`${part}/`));
+
+/** Подмодули исходников должны быть заполнены, иначе git ls-files пропустит их без ошибки. */
+function codeRepositories(repo) {
+  const found = [{ path: '', dir: repo }];
+  const walk = (root, prefix = '') => {
+    for (const sub of readSubmodules(root)) {
+      const rel = prefix ? `${prefix}/${sub.path}` : sub.path;
+      if (!codePath(rel)) continue;
+      const dir = path.join(root, sub.path);
+      let actual;
+      try {
+        actual = execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }).trim();
+      } catch {
+        throw new Error(`Подмодуль ${rel} не заполнен; выполните git submodule update --init --recursive`);
+      }
+      if (fs.realpathSync(actual) !== fs.realpathSync(dir))
+        throw new Error(`Подмодуль ${rel} не заполнен; выполните git submodule update --init --recursive`);
+      found.push({ path: rel, dir });
+      walk(dir, rel);
+    }
+  };
+  walk(repo);
+  return found;
+}
+
+const repositoryState = ({ path: rel, dir }) => ({
+  path: rel,
+  head: execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  status: execFileSync(
+    'git',
+    ['-C', dir, 'status', '--porcelain', '--untracked-files=all', '--', ...(!rel ? CODE_PATHS : [])],
+    {
+      encoding: 'utf8',
+    },
+  ).trim(),
+});
+
 export function freezeCode(repo) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tfc-stand-code-'));
   try {
-    const files = execFileSync(
+    const repositories = codeRepositories(repo);
+    const states = repositories.map(repositoryState);
+    const tracked = execFileSync(
       'git',
-      [
-        '-C',
-        repo,
-        'ls-files',
-        '-z',
-        '--cached',
-        '--others',
-        '--exclude-standard',
-        '--',
-        'scripts',
-        'cli',
-        'packages',
-        'server',
-        'package.json',
-        'package-lock.json',
-      ],
+      ['-C', repo, 'ls-files', '-z', '--cached', '--recurse-submodules', '--', ...CODE_PATHS],
       { encoding: 'utf8' },
     )
       .split('\0')
       .filter(Boolean);
+    // --recurse-submodules нельзя совмещать с --others: незакоммиченные файлы читаем отдельно в каждом репозитории.
+    const untracked = repositories.flatMap(({ path: rel, dir: root }) =>
+      execFileSync('git', ['-C', root, 'ls-files', '-z', '--others', '--exclude-standard'], { encoding: 'utf8' })
+        .split('\0')
+        .filter(Boolean)
+        .map((name) => (rel ? `${rel}/${name}` : name))
+        .filter(codePath),
+    );
+    const files = [...tracked, ...untracked];
     const manifest = {
-      head: execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+      head: states[0].head,
+      repositories: states,
       files: [],
     };
     for (const name of [...new Set(files)].sort()) {
@@ -46,6 +86,8 @@ export function freezeCode(repo) {
     for (const entry of manifest.files)
       if (hash(path.join(repo, entry.path)) !== entry.sha256)
         throw new Error('Исходники менялись при подготовке runtime; повторите постановку');
+    if (JSON.stringify(repositories.map(repositoryState)) !== JSON.stringify(states))
+      throw new Error('Состояние репозиториев менялось при подготовке runtime; повторите постановку');
     fs.writeFileSync(path.join(dir, 'stand-code.json'), JSON.stringify(manifest));
     return { dir, manifest };
   } catch (e) {

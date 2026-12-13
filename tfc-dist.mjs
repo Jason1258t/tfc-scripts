@@ -25,6 +25,7 @@ import { build } from 'esbuild';
 import { zipSync } from 'fflate';
 import { inject } from 'postject';
 import { compareVersions } from '@tfc/core/addonVersions';
+import { readSubmodules } from './repo-submodules.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const NODE_VERSION = process.versions.node;
@@ -67,12 +68,50 @@ function buildVersion() {
     'packages/core/src/nbt.ts',
     'packages/core/src/addonVersions.ts',
   ];
-  const [ct, hash] = git('log', '-1', '--format=%ct %h', '--', ...srcs).split(' ');
+  const modules = readSubmodules(ROOT);
+  const groups = new Map();
+  for (const source of srcs) {
+    const sub = modules.find((entry) => source === entry.path || source.startsWith(`${entry.path}/`));
+    const dir = sub ? path.join(ROOT, sub.path) : ROOT;
+    const rel = sub ? source.slice(sub.path.length + 1) || '.' : source;
+    if (!groups.has(dir)) groups.set(dir, []);
+    groups.get(dir).push(rel);
+  }
+  const records = [...groups].map(([dir, paths]) => {
+    const run = (...argv) => execFileSync('git', argv, { cwd: dir, encoding: 'utf8' }).trim();
+    if (fs.realpathSync(run('rev-parse', '--show-toplevel')) !== fs.realpathSync(dir))
+      throw new Error('Для версии tfc нужны заполненные подмодули: git submodule update --init --recursive');
+    const [ct, hash] = run('log', '-1', '--format=%ct %H', '--', ...paths).split(' ');
+    return {
+      dir: path.relative(ROOT, dir),
+      time: Number(ct),
+      hash,
+      shortHash: run('rev-parse', '--short', hash),
+      dirty: run('status', '--porcelain', '--', ...paths) !== '',
+      count: Number(run('rev-list', '--count', 'HEAD', '--', ...paths)),
+    };
+  });
+  const split = records.some((record) => record.dir);
+  const ct = Math.max(...records.map((record) => record.time));
+  // После выноса один коммит сайта уже не описывает программу: метка учитывает только истории её исходников.
+  const hash = split
+    ? sha256(
+        Buffer.from(
+          records
+            .map((record) => `${record.dir}:${record.hash}`)
+            .sort()
+            .join('\n'),
+        ),
+      ).slice(0, 12)
+    : records[0].shortHash;
   const time = Number(ct) * 1000;
   const day = new Date(time).toISOString().slice(0, 10).replaceAll('-', '.');
-  const dirty = git('status', '--porcelain', '--', ...srcs) !== '';
+  const dirty = records.some((record) => record.dirty);
   if (dirty) console.warn('[tfc:dist] в cli/ есть незакоммиченные правки — версия помечена -dirty');
-  const build = Number(git('rev-list', '--count', 'HEAD', '--', ...srcs));
+  const build = split
+    ? Number(git('rev-list', '--count', 'HEAD', '--', ...srcs)) +
+      records.filter((record) => record.dir).reduce((n, record) => n + record.count, 0)
+    : records[0].count;
   const { version: release } = JSON.parse(fs.readFileSync(path.join(ROOT, 'cli', 'package.json'), 'utf8'));
   if (!/^\d+\.\d+\.\d+$/.test(release)) throw new Error(`версия в cli/package.json — «${release}», нужна вида 1.2.3`);
   return { version: `${day}-${hash}${dirty ? '-dirty' : ''}`, time, release, build };

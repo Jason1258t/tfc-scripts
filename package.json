@@ -1,16 +1,16 @@
 {
   "name": "@tfc/scripts",
   "private": true,
-  "version": "0.1.0",
-  "description": "\u0420\u0430\u0437\u0431\u043e\u0440\u0449\u0438\u043a\u0438 \u0441\u0431\u043e\u0440\u043a\u0438 \u00abTFC Studio\u00bb (\u0434\u0430\u043d\u043d\u044b\u0435 \u0441\u0430\u0439\u0442\u0430 \u0438\u0437 jar, KubeJS, \u043a\u043e\u043d\u0444\u0438\u0433\u043e\u0432, \u043c\u0438\u0440\u0430), MCP tfc-pack \u0438 tfc-plans-dev, \u0434\u0435\u043f\u043b\u043e\u0439 \u0438 ui-\u0443\u0442\u0438\u043b\u0438\u0442\u044b",
+  "version": "0.2.0",
+  "description": "Разборщики сборки «TFC Studio» (данные сайта из jar, KubeJS, конфигов, мира), MCP tfc-pack и tfc-plans-dev, деплой и ui-утилиты",
   "type": "module",
   "exports": {
     "./*": "./*.mjs"
   },
   "dependencies": {
-    "@tfc/cli": "1.0.6",
+    "@tfc/cli": "1.1.0",
     "@tfc/core": "0.1.0",
-    "@tfc/pack-server": "1.1.1",
+    "@tfc/pack-server": "1.1.2",
     "adm-zip": "^0.6.1",
     "esbuild": "^0.28.2",
     "fflate": "^0.8.3",

@@ -1023,7 +1023,7 @@ function renderGeo(layers, id, { view, size, aa, texture, bones, silhouette }) {
 
 // ---------------------------------------------------------------- командная строка
 
-function cli(argv) {
+export function renderCli(argv) {
   const opts = { out: '.', size: 256, kind: 'icon', view: 'gui', aa: 4, state: undefined };
   const pos = [];
   for (let i = 0; i < argv.length; i++) {
@@ -1062,4 +1062,4 @@ function cli(argv) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href)
-  cli(process.argv.slice(2));
+  renderCli(process.argv.slice(2));

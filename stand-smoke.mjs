@@ -256,7 +256,13 @@ try {
   git(checkout, 'config', 'user.email', 'smoke@localhost');
   git(checkout, 'config', 'user.name', 'Smoke');
   fs.mkdirSync(path.join(checkout, 'scripts'));
-  for (const file of ['stand-queue.mjs', 'stand-runtime.mjs', 'stand-snapshot.mjs', 'stand-code.mjs'])
+  for (const file of [
+    'stand-queue.mjs',
+    'stand-runtime.mjs',
+    'stand-snapshot.mjs',
+    'stand-code.mjs',
+    'repo-submodules.mjs',
+  ])
     fs.copyFileSync(path.join(root, 'scripts', file), path.join(checkout, 'scripts', file));
   for (const file of ['package-lock.json', 'package.json', '.gitignore'])
     fs.copyFileSync(path.join(root, file), path.join(checkout, file));

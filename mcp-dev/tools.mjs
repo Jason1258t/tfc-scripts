@@ -12,6 +12,7 @@ import { DEV_TOOLS } from './devtasks.mjs';
 import { forgetGonePreviews, previewHint } from './preview.mjs';
 import { WORKER_TOOLS } from './worker.mjs';
 import { linkWorkspaces } from '../worktree-workspaces.mjs';
+import { readSubmodules } from '../repo-submodules.mjs';
 
 const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -19,13 +20,17 @@ const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 function repoRoot() {
   if (process.env.TFC_PLANS_REPO) return path.resolve(process.env.TFC_PLANS_REPO);
   try {
-    const common = execFileSync('git', ['-C', HERE, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
+    const common = execFileSync(
+      'git',
+      ['-C', path.resolve(HERE, '../..'), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    ).trim();
     return path.resolve(path.dirname(common));
   } catch {
-    return HERE;
+    throw new Error('Не удалось определить основной репозиторий; задайте TFC_PLANS_REPO');
   }
 }
 
@@ -103,12 +108,13 @@ function registeredWorktrees(root) {
  */
 function resolveWorktree(root, name, worktreePath) {
   const wt = registeredWorktrees(root);
-  const byPath = new Map(wt.map((w) => [w.path, w]));
+  const byPath = new Map(wt.map((w) => [fs.realpathSync(w.path), w]));
   const byBasename = new Map(wt.map((w) => [path.basename(w.path), w]));
   const byBranch = new Map(wt.map((w) => [w.branch, w]));
 
   if (worktreePath) {
-    const abs = path.resolve(worktreePath);
+    const requested = path.resolve(worktreePath);
+    const abs = fs.existsSync(requested) ? fs.realpathSync(requested) : requested;
     if (!byPath.has(abs)) throw new Error(`путь ${abs} не является зарегистрированным worktree репозитория ${root}`);
     const w = byPath.get(abs);
     return { dir: abs, name: w.name ?? path.basename(abs) };
@@ -134,8 +140,8 @@ function currentBranch(dir) {
 
 /** Находится ли текущая рабочая папка процесса внутри указанного ворктри (включая сам ворктри). */
 function cwdInsideWorktree(wtDir) {
-  const cwd = path.resolve(process.cwd());
-  const wt = path.resolve(wtDir);
+  const cwd = fs.realpathSync(process.cwd());
+  const wt = fs.realpathSync(wtDir);
   return cwd === wt || cwd.startsWith(wt + path.sep);
 }
 
@@ -180,7 +186,7 @@ function worktreeAdd(a) {
   if (fs.existsSync(worktreeDir(root, name))) throw new Error(`Ворктри ${name} уже есть`);
   const r = git(['worktree', 'add', `.claude/worktrees/${name}`, '-b', branch, 'main'], root);
   if (!r.ok) throw new Error(r.err || r.out);
-  const sub = initAddons(root, worktreeDir(root, name));
+  const sub = initSubmodules(root, worktreeDir(root, name));
   return [
     `Создано: ворктри .claude/worktrees/${name}, ветка ${branch}. Работай только в нём.`,
     previewHint(root, worktreeDir(root, name), name),
@@ -200,53 +206,81 @@ function worktreePreview(a) {
   return previewHint(root, wt, name);
 }
 
-/**
- * Аддоны — submodule tools/ (репозиторий tfc-addons, dev #138): достать в ворктри. Объекты берём из копии основной
- * папки (.git/modules/tools), чтобы не качать заново. Вернуть строку-предупреждение или ''.
- */
-function initAddons(root, wt) {
-  if (!fs.existsSync(path.join(wt, '.gitmodules'))) return '';
-  const ref = path.join(root, '.git', 'modules', 'tools');
-  const args = ['submodule', 'update', '--init', ...(fs.existsSync(ref) ? ['--reference', ref] : []), 'tools'];
-  const s = git(args, wt);
-  return s.ok ? '' : `⚠ аддоны (tools/) не подтянулись: ${s.err || s.out} — git submodule update --init tools`;
+/** Подмодули ворктри: локальные объекты основной копии служат кешем для клонирования. */
+function initSubmodules(root, wt) {
+  const modules = readSubmodules(wt);
+  for (const sub of modules) {
+    const source = path.join(root, sub.path);
+    const ref = fs.existsSync(path.join(source, '.git'))
+      ? git(['rev-parse', '--path-format=absolute', '--git-common-dir'], source)
+      : null;
+    const args = [
+      'submodule',
+      'update',
+      '--init',
+      '--recursive',
+      ...(ref?.ok ? ['--reference', ref.out] : []),
+      '--',
+      sub.path,
+    ];
+    const result = git(args, wt);
+    if (!result.ok) throw new Error(`Подмодуль ${sub.path} не инициализирован: ${result.err || result.out}`);
+  }
+  return modules.length ? `Подмодули инициализированы: ${modules.map((sub) => sub.path).join(', ')}` : '';
 }
 
-/**
- * git не удаляет ворктри с подключённым submodule. Если в tools/ нет правок и незапушенных коммитов — отключаем его
- * (deinit без -f сам откажется при правках) и убираем его .git ворктри; дальше обычный worktree remove.
- */
-function addonsLocalProblem(wt) {
-  const tools = path.join(wt, 'tools');
-  if (!fs.existsSync(path.join(tools, '.git'))) return '';
-  const dirty = git(['status', '--short'], tools);
-  if (!dirty.ok || dirty.out) return `в tools/ есть незакоммиченное: ${dirty.out || dirty.err}`;
-  const local = git(['log', '--branches', '--not', '--remotes', '--oneline'], tools);
-  return local.out ? `в tools/ есть незапушенные коммиты tfc-addons:\n${local.out}` : '';
+/** Не теряем правки, локальные ветки и detached-коммиты при отключении подмодулей. */
+function submodulesLocalProblem(wt, allowMissing = false) {
+  for (const sub of readSubmodules(wt)) {
+    const directory = path.join(wt, sub.path);
+    if (!fs.existsSync(path.join(directory, '.git'))) {
+      if (allowMissing) continue;
+      return `Подмодуль ${sub.path} не инициализирован`;
+    }
+    const dirty = git(['status', '--short'], directory);
+    if (!dirty.ok || dirty.out) return `В ${sub.path}/ есть незакоммиченное: ${dirty.out || dirty.err}`;
+    const local = git(['log', '--branches', 'HEAD', '--not', '--remotes', '--oneline'], directory);
+    if (!local.ok) return `Не удалось проверить локальные коммиты ${sub.path}: ${local.err || local.out}`;
+    if (local.out) return `В ${sub.path}/ есть незапушенные коммиты:\n${local.out}`;
+    const nested = submodulesLocalProblem(directory, allowMissing);
+    if (nested) return `${sub.path}/${nested}`;
+  }
+  return '';
 }
 
-function releaseAddons(root, wt) {
-  if (!fs.existsSync(path.join(wt, 'tools', '.git'))) return;
-  const problem = addonsLocalProblem(wt);
+/** git отказывается удалять ворктри с активными подмодулями: сначала безопасный deinit. */
+function releaseSubmodules(wt) {
+  const modules = readSubmodules(wt);
+  if (!modules.length) return;
+  const problem = submodulesLocalProblem(wt, true);
   if (problem) throw new Error(problem);
-  const d = git(['submodule', 'deinit', 'tools'], wt);
-  if (!d.ok) throw new Error(`submodule deinit tools: ${d.err || d.out}`);
+  for (const sub of modules) {
+    const result = git(['submodule', 'deinit', '--', sub.path], wt);
+    if (!result.ok) throw new Error(`submodule deinit ${sub.path}: ${result.err || result.out}`);
+  }
   const gd = git(['rev-parse', '--path-format=absolute', '--git-dir'], wt);
-  if (gd.ok) fs.rmSync(path.join(gd.out, 'modules'), { recursive: true, force: true });
+  if (!gd.ok) throw new Error(`Не удалось определить git-dir ворктри: ${gd.err || gd.out}`);
+  fs.rmSync(path.join(gd.out, 'modules'), { recursive: true, force: true });
 }
 
-/** Указатель tools/ ветки должен быть в origin/main репозитория аддонов — иначе main сошлётся на чужой коммит */
-function addonsPointerProblem(root, wt, branch) {
-  if (!changedFiles(root, branch).includes('tools')) return '';
-  const sha = git(['rev-parse', `${branch}:tools`], root);
-  if (!sha.ok) return '';
-  const tools = path.join(wt, 'tools');
-  const f = git(['fetch', '-q', 'origin', 'main'], tools);
-  if (!f.ok) return `tools/: не смог проверить ${sha.out.slice(0, 8)} в tfc-addons (${f.err || f.out})`;
-  const anc = git(['merge-base', '--is-ancestor', sha.out, 'origin/main'], tools);
-  return anc.ok
-    ? ''
-    : `tools/ указывает на ${sha.out.slice(0, 8)}, которого нет в origin/main tfc-addons — запушь и влей аддон там`;
+/** Каждый новый gitlink должен ссылаться на опубликованный коммит origin/main своего репозитория. */
+function submodulesPointerProblem(root, wt, branch) {
+  const changed = new Set(changedFiles(root, branch));
+  for (const sub of readSubmodules(wt)) {
+    if (!changed.has(sub.path)) continue;
+    const entry = git(['ls-tree', branch, '--', sub.path], root);
+    const sha = /^160000 commit ([a-f0-9]+)\t/.exec(entry.out)?.[1];
+    if (!entry.ok || !sha) return `Не удалось прочитать указатель подмодуля ${sub.path}`;
+    const directory = path.join(wt, sub.path);
+    if (!fs.existsSync(path.join(directory, '.git'))) return `Подмодуль ${sub.path} не инициализирован`;
+    const fetched = git(['fetch', '-q', 'origin', 'main:refs/remotes/origin/main'], directory);
+    if (!fetched.ok)
+      return `${sub.path}/: не удалось проверить ${sha.slice(0, 8)} в origin/main: ${fetched.err || fetched.out}`;
+    const ancestor = git(['merge-base', '--is-ancestor', sha, 'origin/main'], directory);
+    if (!ancestor.ok)
+      return `${sub.path}/ указывает на ${sha.slice(0, 8)}, которого нет в origin/main — сначала влейте и запушьте изменение там`;
+  }
+  return '';
 }
 
 function commit(a) {
@@ -261,6 +295,8 @@ function commit(a) {
   const br = currentBranch(wt);
   if (br === 'main') throw new Error('в main не коммитим');
   if (!git(['config', 'user.name'], wt).out) throw new Error('нет git identity (git config user.name) — задай');
+  const submoduleProblem = submodulesLocalProblem(wt);
+  if (submoduleProblem) throw new Error(submoduleProblem);
   const add = git(['add', '-A'], wt);
   if (!add.ok) throw new Error(add.err || add.out);
   const st = git(['status', '--short'], wt);
@@ -291,7 +327,7 @@ function ship(a) {
   const lint = lintGate(root, wt, branch, 'ci');
   if (!git(['merge-base', '--is-ancestor', 'main', branch], root).ok)
     lint.push('Ветка отстала от main — влейте main в ворктри и повторите проверки до сдачи');
-  for (const p of [addonsPointerProblem(root, wt, branch), addonsLocalProblem(wt)]) if (p) lint.push(p);
+  for (const p of [submodulesPointerProblem(root, wt, branch), submodulesLocalProblem(wt)]) if (p) lint.push(p);
   const plan = [
     `Сдача ворктри ${wtName} (ветка ${branch}):`,
     `  1) git merge --no-ff ${branch} -m "Слияние ${branch}: ${subj}"`,
@@ -333,7 +369,7 @@ function ship(a) {
    */
   const undoMerge = (why) => {
     const r = git(['reset', '--hard', before.out], root);
-    if (fs.existsSync(path.join(root, '.gitmodules'))) git(['submodule', 'update', '--init', 'tools'], root);
+    if (fs.existsSync(path.join(root, '.gitmodules'))) git(['submodule', 'update', '--init', '--recursive'], root);
     return new Error(
       `${why}\n` +
         (r.ok
@@ -343,11 +379,11 @@ function ship(a) {
     );
   };
   try {
-    // merge не трогает рабочую копию submodule: аддоны в основной папке — на указатель из main
+    // merge не трогает рабочую копию подмодулей: обновляем все до указателей main
     const sub = fs.existsSync(path.join(root, '.gitmodules'))
-      ? git(['submodule', 'update', '--init', 'tools'], root)
+      ? git(['submodule', 'update', '--init', '--recursive'], root)
       : null;
-    if (sub && !sub.ok) throw new Error(`tools/ в основной папке не обновлён: ${sub.err || sub.out}`);
+    if (sub && !sub.ok) throw new Error(`Подмодули основной папки не обновлены: ${sub.err || sub.out}`);
     const deps = runBin('npm', ['ci', '--no-audit', '--no-fund'], root);
     if (!deps.ok) throw new Error(`npm ci в основной копии не удался: ${deps.err || deps.out}`);
     requireMainClean(root);
@@ -386,7 +422,7 @@ function worktreeRemove(a) {
         `Сначала перенеси сессию в основную папку (session.move в ${root}), затем повтори worktree_remove.`,
     );
   const branch = currentBranch(wt);
-  releaseAddons(root, wt);
+  releaseSubmodules(wt);
   const r = git(['worktree', 'remove', wt], root);
   if (!r.ok) throw new Error(r.err || r.out);
   const d = git(['branch', '-d', branch], root);

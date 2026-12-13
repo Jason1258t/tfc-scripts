@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { changedFilesWithSubmodules, readSubmodules } from './repo-submodules.mjs';
 
 // Git hooks наследуют GIT_DIR/GIT_INDEX_FILE. Smoke создают свои репозитории:
 // эти переменные не должны направлять их git add/commit в индекс вызывающего ворктри.
@@ -197,7 +198,10 @@ const STEPS = [
     paths: null,
     run: (step, files) => {
       const format = [...files].filter(
-        (f) => /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|yaml|yml)$/.test(f) && f !== 'package-lock.json',
+        (f) =>
+          /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|yaml|yml)$/.test(f) &&
+          f !== 'package-lock.json' &&
+          fs.statSync(path.join(ROOT, f), { throwIfNoEntry: false })?.isFile(),
       );
       if (format.length)
         run(step.title, path.join(path.dirname(require.resolve('prettier/package.json')), 'bin/prettier.cjs'), [
@@ -209,33 +213,31 @@ const STEPS = [
   },
   {
     key: 'tools-submodule',
-    title: 'Указатель сабмодуля tools',
+    title: 'Указатели подмодулей',
     kind: 'static',
     paths: null,
     run: (step) => {
-      const changed = git('diff', '--name-only', gateBase, 'HEAD', '--', 'tools');
-      if (!changed) {
-        console.log(`\n[пропуск] ${step.title} — указатель tools не менялся`);
-        return;
-      }
-      const subSha = /^160000 commit ([0-9a-f]+)\ttools$/.exec(git('ls-tree', 'HEAD', '--', 'tools'))?.[1];
-      if (!subSha) throw new Error(`${step.title}: не удалось прочитать указатель tools в HEAD.`);
-      const toolsDir = path.join(ROOT, 'tools');
-      try {
-        execFileSync('git', ['-C', toolsDir, 'fetch', '--quiet', 'origin'], { encoding: 'utf8', stdio: 'pipe' });
-      } catch (error) {
-        throw new Error(
-          `${step.title}: не удалось получить обновления сабмодуля tools: ${error.message}. Запушьте аддоны первыми.`,
-        );
-      }
-      const result = spawnSync('git', ['-C', toolsDir, 'merge-base', '--is-ancestor', subSha, 'origin/main'], {
-        encoding: 'utf8',
-      });
-      if (result.status !== 0) {
-        throw new Error(
-          `${step.title}: указатель tools ведет на коммит сабмодуля ${subSha.slice(0, 7)}, которого нет в origin/main tfc-addons. ` +
-            'Сначала запушьте аддоны (tools/), а затем повторите push.',
-        );
+      for (const sub of readSubmodules(ROOT)) {
+        if (!git('diff', '--name-only', gateBase, '--', sub.path)) continue;
+        const subSha = /^160000 ([0-9a-f]+) 0\t/.exec(git('ls-files', '--stage', '--', sub.path))?.[1];
+        if (!subSha) throw new Error(`${step.title}: не удалось прочитать указатель ${sub.path} в индексе.`);
+        const dir = path.join(ROOT, sub.path);
+        try {
+          execFileSync('git', ['-C', dir, 'fetch', '--quiet', 'origin'], { encoding: 'utf8', stdio: 'pipe' });
+        } catch (error) {
+          throw new Error(
+            `${step.title}: не удалось обновить ${sub.path}: ${error.message}. Сначала запушьте этот подмодуль.`,
+          );
+        }
+        const remote = `origin/${sub.branch || 'main'}`;
+        const result = spawnSync('git', ['-C', dir, 'merge-base', '--is-ancestor', subSha, remote], {
+          encoding: 'utf8',
+        });
+        if (result.status !== 0)
+          throw new Error(
+            `${step.title}: коммита ${subSha.slice(0, 7)} подмодуля ${sub.path} нет в ${remote}. ` +
+              'Сначала влейте и запушьте подмодуль, затем повторите проверку.',
+          );
       }
     },
   },
@@ -286,12 +288,7 @@ try {
   // --end-of-options не позволяет принять ref за аргумент git. Ошибка базы останавливает проверку.
   const sha = git('rev-parse', '--verify', '--end-of-options', `${base}^{commit}`);
   const files = new Set(
-    [
-      git('diff', '--name-only', '-z', '--diff-filter=ACMR', sha, '--'),
-      git('ls-files', '--others', '--exclude-standard', '-z'),
-    ]
-      .flatMap((s) => s.split('\0'))
-      .filter((f) => f && f !== 'tools' && !f.startsWith('tools/') && fs.existsSync(path.join(ROOT, f))),
+    changedFilesWithSubmodules(ROOT, sha).filter((f) => f && f !== 'tools' && !f.startsWith('tools/')),
   );
   const skipped = [];
   for (const step of STEPS) {

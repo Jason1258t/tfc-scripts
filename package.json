@@ -8,9 +8,9 @@
     "./*": "./*.mjs"
   },
   "dependencies": {
-    "@tfc/cli": "*",
-    "@tfc/core": "*",
-    "@tfc/pack-server": "*",
+    "@tfc/cli": "1.0.6",
+    "@tfc/core": "0.1.0",
+    "@tfc/pack-server": "1.1.1",
     "adm-zip": "^0.6.1",
     "esbuild": "^0.28.2",
     "fflate": "^0.8.3",

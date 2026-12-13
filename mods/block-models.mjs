@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { encodePng } from '../mcp/tools/map-png.mjs';
 import { loadTexture, objTriangles } from '../mcp/render.mjs';
-import { loadModel, readJsonRes, resolveTexture, resLoc } from '../mcp/resources.mjs';
+import { loadModel, readJsonRes, resolveFaceTexture, resLoc } from '../mcp/resources.mjs';
 
 export const BLOCK_MODELS_VERSION = 1;
 
@@ -157,8 +157,7 @@ export function writeBlockModels({
         for (const [dir, face] of Object.entries(el.faces ?? {})) {
           if (!DIRS.has(dir) || !face) continue;
           // Текстура грани — переменная модели, «#» необязателен (BlockModel.getMaterial)
-          const bare = typeof face.texture === 'string' && !face.texture.startsWith('#') && face.texture in p.textures;
-          const tex = resolveTexture(p.textures, bare ? `#${face.texture}` : face.texture);
+          const tex = resolveFaceTexture(p.textures, face.texture);
           let s = slots.indexOf(tex ?? '');
           if (s < 0) s = slots.push(tex ?? '') - 1;
           const f = { s };

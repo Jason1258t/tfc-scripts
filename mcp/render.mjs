@@ -43,6 +43,7 @@ import {
   pickVariant,
   readJsonRes,
   resLoc,
+  resolveFaceTexture,
   resolveTexture,
   resourceLayers,
   statePropsOf,
@@ -580,7 +581,7 @@ export function renderModel(layers, parts, { view = 'gui', size = 256, aa = 4 } 
         const [o, pu, pv] = faceQuad(from, to, name);
         // Текстура грани — имя переменной модели, «#» необязателен (BlockModel.getMaterial):
         // строка без «#» ищется как ключ словаря textures, прямая ResourceLocation не разрешается
-        const texId = resolveTexture(m.textures, face.texture);
+        const texId = resolveFaceTexture(m.textures, face.texture);
         if (!texId) warnings.add(`${m.id}: текстура ${face.texture} не задана`);
         const tint = face.tintindex != null && face.tintindex >= 0 ? (m.tints?.[face.tintindex] ?? null) : null;
         if (face.tintindex != null && face.tintindex >= 0 && tint == null)

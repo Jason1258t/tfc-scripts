@@ -25,6 +25,7 @@ import {
   parseState,
   readJsonRes,
   resLoc,
+  resolveFaceTexture,
   resolveTexture,
   resourceLayers,
   stateText,
@@ -686,7 +687,7 @@ function resourcesCheck(a) {
     }
     if (m.generated) for (const k of Object.keys(m.textures)) if (/^layer\d+$/.test(k)) refs.add(`#${k}`);
     for (const r of refs) {
-      const t = resolveTexture(m.textures, r);
+      const t = resolveFaceTexture(m.textures, r);
       if (!t) {
         if (strict && (direct || !parents.has(key)))
           err(`модель ${key}: текстура ${r} не задана — грань будет пурпурно-чёрной`);

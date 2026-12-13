@@ -50,6 +50,10 @@ const LONG_POLL = /\/Listen\/channel|\/Write\/channel|google\.firestore|__vite_p
 function findChrome() {
   const candidates = [
     process.env.CHROME_PATH,
+    // Установка под своего пользователя (без root): ~/.local/bin/google-chrome
+    // или полный путь к бинарнику в ~/.local/opt/google-chrome.
+    `${homedir()}/.local/bin/google-chrome`,
+    `${homedir()}/.local/opt/google-chrome/opt/google/chrome/google-chrome`,
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
     '/usr/bin/google-chrome',

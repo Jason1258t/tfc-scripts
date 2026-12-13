@@ -142,6 +142,12 @@ async function main() {
 
   // 3. Ветки origin: только с --remote; закрытые, но невлитые — с --allow-unmerged.
   if (args.remote) {
+    const fetched = fetchOrigin(root);
+    if (!fetched.ok) {
+      console.warn(
+        `Предупреждение: git fetch --prune origin не удался (${fetched.err || fetched.out}) — работаю по текущим локальным refs origin.`,
+      );
+    }
     for (const remote of listRemoteBranches(root)) {
       const item = describeBranch(root, remote.branch, branchTasks, now, remote.ref);
       item.remote = true;
@@ -348,6 +354,11 @@ function listRemoteBranches(root) {
     .filter((ref) => ref !== 'origin/HEAD' && ref !== 'origin')
     .map((ref) => ({ ref, branch: ref.replace(/^origin\//, '') }))
     .filter(({ branch }) => branch !== 'main');
+}
+
+/** Best-effort обновление refs origin перед аудитом веток. Сеть недоступна — false, работаем по текущим refs. */
+function fetchOrigin(root) {
+  return git(root, ['fetch', '--prune', 'origin'], { timeout: 15_000 });
 }
 
 /** Описание worktree: вердикт remove|review|keep и причина. */

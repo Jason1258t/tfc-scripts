@@ -1,6 +1,14 @@
 # scripts/ — data builders
 
-Pipeline overview — [docs/architecture.md](../docs/architecture.md). MCP server — `scripts/mcp/AGENTS.md`.
+## Repository context
+
+This repository is mounted at `scripts/` in the
+[tfc-plans composition](https://github.com/Jason1258t/tfc-plans).
+Read its [AGENTS.md](https://github.com/Jason1258t/tfc-plans/blob/main/AGENTS.md) for shared workflow and language rules.
+Run dependency installation and integration checks from that composition's root, never from this package.
+Commit package changes here first; after they reach this repository's `origin/main`, update the composition's gitlink.
+
+Pipeline overview — [docs/architecture.md](https://github.com/Jason1258t/tfc-plans/blob/main/docs/architecture.md). MCP server — `scripts/mcp/AGENTS.md`.
 
 - Parsers are a library: input, output (instead of `public/`) and cache dirs are parameters (`buildMods`,
   `buildKubejs`, `configDocs`, `worldDocs`, `packRelease`, `runPack`); repo-root paths are only `npm run …` defaults.

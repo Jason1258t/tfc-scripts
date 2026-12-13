@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "1",
+  "caseId": "case-001-format",
+  "title": "Project check: формат файлов соответствует Prettier",
+  "input": {
+    "adapter": "project",
+    "command": "--only format"
+  },
+  "expected": {
+    "adapter": "project",
+    "command": "--only format",
+    "exitCode": 0,
+    "stdoutContains": ["All matched files use Prettier code style"]
+  },
+  "verification": {
+    "criteria": [
+      {
+        "id": "crit-1",
+        "title": "Шаг проверки формата проходит без ошибок",
+        "mandatory": true,
+        "adapter": "project",
+        "command": "--only format"
+      }
+    ],
+    "adapters": ["project"]
+  },
+  "budget": {
+    "timeSeconds": 60
+  },
+  "judge": {
+    "version": "1",
+    "pinned": true
+  }
+}

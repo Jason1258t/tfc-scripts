@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1",
+  "caseId": "case-004-browser-unverified",
+  "title": "Browser check: страница открывается (нет браузера — unverified)",
+  "input": {
+    "adapter": "browser",
+    "page": "/dev",
+    "port": 5176
+  },
+  "expected": {
+    "adapter": "browser",
+    "page": "/dev",
+    "port": 5176,
+    "screenshotBefore": true,
+    "screenshotAfter": true
+  },
+  "verification": {
+    "criteria": [
+      {
+        "id": "crit-1",
+        "title": "Страница /dev открывается в браузере без ошибок",
+        "mandatory": true,
+        "adapter": "browser",
+        "command": "открыть /dev, сделать before/after скриншоты"
+      }
+    ],
+    "adapters": ["browser"],
+    "holdout": {
+      "reason": "Браузер не доступен в автономной сессии OCW — критерий не проверяется"
+    }
+  },
+  "budget": {
+    "timeSeconds": 60
+  },
+  "judge": {
+    "version": "1",
+    "pinned": true
+  }
+}

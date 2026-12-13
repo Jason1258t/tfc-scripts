@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1",
+  "caseId": "case-005-stand-unverified",
+  "title": "Stand check: сервер запускается (нет стенда — unverified)",
+  "input": {
+    "adapter": "stand",
+    "kind": "server",
+    "overlay": null
+  },
+  "expected": {
+    "adapter": "stand",
+    "kind": "server",
+    "scenario": "Сценарий: ПРОЙДЕН"
+  },
+  "verification": {
+    "criteria": [
+      {
+        "id": "crit-1",
+        "title": "Whole-pack сервер запускается и scénario проходит",
+        "mandatory": true,
+        "adapter": "stand",
+        "command": "stand_submit kind=server → stand_wait"
+      }
+    ],
+    "adapters": ["stand"],
+    "holdout": {
+      "reason": "Стенд home-server через мост отправителя не доступен в этой сессии — критерий не проверяется"
+    }
+  },
+  "budget": {
+    "timeSeconds": 900
+  },
+  "judge": {
+    "version": "1",
+    "pinned": true
+  }
+}

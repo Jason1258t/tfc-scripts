@@ -285,7 +285,7 @@ async function npmPackage(work, version, outDir) {
     version: npmVersion(version.time),
     description: 'tfc — сборка TFC RealWorld на вашем ПК: моды, конфиги, KubeJS, датапаки и схемы с сайта «TFC Studio»',
     homepage: 'https://tfc-plans-fd2c.web.app/updates',
-    repository: { type: 'git', url: 'git+https://github.com/Jason1258t/tfc-plans.git', directory: 'cli' },
+    repository: { type: 'git', url: 'git+https://github.com/Jason1258t/tfc-cli.git' },
     type: 'module',
     bin: { tfc: 'tfc.mjs' },
     files: ['tfc.mjs'],

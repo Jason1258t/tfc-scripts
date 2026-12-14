@@ -13,12 +13,18 @@
  *
  * По умолчанию — только чтение и отчёт. Ничего не удаляется без --apply.
  *
+ * Отдельный режим `--repair-main` — служба гигиены основного клона: очередь воркера стоит, если в клоне остались
+ * изменённые отслеживаемые файлы. Клон лечится только безопасное: старый снимок (содержимое уже есть в истории) —
+ * восстановление из origin/main, незакоммиченные файлы — перенос в архив, подмодуль — update по указателю HEAD.
+ * Уникальные правки не трогаются: код возврата 2 значит «нужен человек» (0 — клон чист или вылечен сам).
+ *
  * Примеры:
  *   npm run workspaces                       # отчёт по репозиторию из текущего каталога
  *   npm run workspaces -- --apply            # удалить безопасное локально
  *   npm run workspaces -- --apply --remote   # ещё и влитые ветки origin (git push --delete)
  *   npm run workspaces -- --json             # машинный вывод для автоматизации
  *   npm run workspaces -- --repo /path/to/clone --apply
+ *   npm run workspaces -- --repair-main --apply --json   # служба: вылечить основной клон (код 0/2)
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -46,6 +52,12 @@ main().catch((e) => {
 
 async function main() {
   const root = repoRoot(args.repo);
+  if (args.repairMain) {
+    const repaired = repairMain(root);
+    console.log(args.json ? JSON.stringify(repaired, null, 2) : renderRepair(repaired));
+    process.exitCode = repaired.unresolved.length ? 2 : 0;
+    return;
+  }
   const main = root;
   const tasks = await loadTasks();
   const branchTasks = indexTasks(tasks);
@@ -187,6 +199,297 @@ async function main() {
   else console.log(render(report));
 }
 
+/**
+ * Служба гигиены основного клона (--repair-main). Очередь воркера стоит, если в клоне остались изменённые
+ * отслеживаемые файлы, поэтому безопасные остатки лечатся здесь, а чужие правки остаются человеку.
+ * Код возврата: 0 — клон чист (или вылечен), 2 — есть то, что трогать нельзя.
+ */
+function repairMain(root) {
+  const report = {
+    repo: root,
+    mode: args.apply ? 'apply' : 'dry-run',
+    main: {
+      branch: git(root, ['branch', '--show-current']).out,
+      head: git(root, ['rev-parse', '--short', 'HEAD']).out,
+      originMain: git(root, ['rev-parse', '--short', 'origin/main']).out || null,
+    },
+    items: [],
+    resolved: 0,
+    unresolved: [],
+    archive: null,
+  };
+  const ref = report.main.originMain ? 'origin/main' : 'HEAD';
+  const blockers = mainCloneBlockers(root);
+  if (blockers.length) {
+    report.unresolved.push(...blockers);
+    return report;
+  }
+  const entries = statusEntries(root);
+  if (!entries.length) return report;
+
+  const restore = [];
+  const move = [];
+  const update = [];
+  const fail = (file, detail) => {
+    const item = report.items.find((x) => x.path === file);
+    if (item) Object.assign(item, { verdict: 'kept', detail });
+    else report.items.push({ path: file, kind: 'modified', verdict: 'kept', detail });
+  };
+
+  for (const entry of entries) {
+    const file = entry.path;
+    if (entry.xy === '??') {
+      if (tooFresh(root, file)) {
+        report.items.push({
+          path: file,
+          kind: 'untracked',
+          verdict: 'skip',
+          detail: 'свежий файл — возможно, идёт работа',
+        });
+        continue;
+      }
+      report.items.push({ path: file, kind: 'untracked', verdict: 'moved', detail: 'переносится в архив' });
+      move.push(file);
+      continue;
+    }
+    if (isGitlink(root, file)) {
+      const item = submodulePointerItem(root, file);
+      report.items.push(item);
+      if (item.verdict === 'updated') update.push(file);
+      continue;
+    }
+    if (entry.xy.includes('D')) {
+      report.items.push({
+        path: file,
+        kind: 'deleted',
+        verdict: 'kept',
+        detail: 'удаление без коммита — решает человек',
+      });
+      continue;
+    }
+    if (tooFresh(root, file)) {
+      report.items.push({ path: file, kind: 'modified', verdict: 'skip', detail: 'свежая правка — не трогаю' });
+      continue;
+    }
+    const blob = git(root, ['hash-object', '--', file]);
+    const known =
+      blob.ok && git(root, ['log', '--all', '--max-count=1', '--format=%H', `--find-object=${blob.out}`]).out;
+    if (!blob.ok) report.items.push({ path: file, kind: 'modified', verdict: 'kept', detail: blob.err || blob.out });
+    else if (known) {
+      report.items.push({
+        path: file,
+        kind: 'stale',
+        verdict: 'restored',
+        detail: `содержимое уже в истории (${blob.out.slice(0, 8)}) — старый снимок`,
+      });
+      restore.push(file);
+    } else {
+      report.items.push({
+        path: file,
+        kind: 'modified',
+        verdict: 'kept',
+        detail: 'содержимого нет в истории — чужая правка',
+      });
+    }
+  }
+
+  if (args.apply && restore.length + move.length + update.length) {
+    // Ничего не пропадает: патч изменённых путей и сами незакоммиченные файлы уходят в архив до лечения.
+    const dir = path.join(archiveDir(), 'main-clone');
+    fs.mkdirSync(dir, { recursive: true });
+    report.archive = dir;
+    const tracked = [...restore, ...update];
+    fs.writeFileSync(
+      path.join(dir, 'patch.diff'),
+      tracked.length ? `${git(root, ['diff', 'HEAD', '--', ...tracked]).out}\n` : '',
+    );
+    fs.writeFileSync(
+      path.join(dir, 'manifest.json'),
+      JSON.stringify({ createdAt: new Date().toISOString(), ref, main: report.main, items: report.items }, null, 2),
+    );
+    for (const file of move) {
+      try {
+        const target = path.join(dir, 'stray', file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.renameSync(path.join(root, file), target);
+      } catch (e) {
+        fail(file, `перенос в архив не удался: ${e.message}`);
+      }
+    }
+    if (restore.length) {
+      const done = git(root, ['restore', '--source', ref, '--staged', '--worktree', '--', ...restore]);
+      if (!done.ok) for (const file of restore) fail(file, `восстановление не удалось: ${done.err || done.out}`);
+    }
+    for (const file of update) {
+      git(root, ['reset', '-q', 'HEAD', '--', file]);
+      const done = git(root, ['submodule', 'update', '--init', '--', file]);
+      if (!done.ok) fail(file, `submodule update не удался: ${done.err || done.out}`);
+    }
+  }
+
+  for (const item of report.items) {
+    if (item.verdict === 'kept' || item.verdict === 'skip')
+      report.unresolved.push({ path: item.path, detail: `${item.kind}: ${item.detail}` });
+    else report.resolved += 1;
+  }
+  if (args.apply) {
+    for (const entry of statusEntries(root)) {
+      if (!report.unresolved.some((u) => u.path === entry.path))
+        report.unresolved.push({ path: entry.path, detail: 'в клоне после лечения' });
+    }
+  }
+  return report;
+}
+
+/** Причины не трогать основной клон: не main, незавершённая операция Git, чужой index.lock. */
+function mainCloneBlockers(root) {
+  const blockers = [];
+  const branch = git(root, ['branch', '--show-current']).out;
+  if (branch !== 'main')
+    blockers.push({ path: '.', detail: `основной клон на ${branch || 'detached HEAD'}, а нужен main` });
+  const gitDir = git(root, ['rev-parse', '--path-format=absolute', '--git-dir']);
+  const markers = {
+    MERGE_HEAD: 'незавершённый merge',
+    CHERRY_PICK_HEAD: 'незавершённый cherry-pick',
+    REVERT_HEAD: 'незавершённый revert',
+    'rebase-merge': 'незавершённый rebase',
+    'rebase-apply': 'незавершённый rebase/am',
+    BISECT_LOG: 'незавершённый bisect',
+    'index.lock': 'git-процесс держит индекс',
+  };
+  if (gitDir.ok) {
+    for (const [name, detail] of Object.entries(markers))
+      if (fs.existsSync(path.join(gitDir.out, name))) blockers.push({ path: name, detail });
+  }
+  return blockers;
+}
+
+/** git без обрезки: у porcelain первый символ статуса — значимый пробел. */
+function gitRaw(cwd, argv) {
+  try {
+    return execFileSync('git', argv, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    return (e.stdout ?? '').toString();
+  }
+}
+
+/** Записи git status: {xy, path}. Пробелы в именах и кириллица — обычное дело, поэтому без trim. */
+function statusEntries(root) {
+  const r = gitRaw(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  const chunks = r.split('\0').filter(Boolean);
+  const entries = [];
+  for (let i = 0; i < chunks.length; i++) {
+    const record = chunks[i];
+    entries.push({ xy: record.slice(0, 2), path: record.slice(3) });
+    if (record[0] === 'R' || record[0] === 'C') i += 1; // источник переименования — следующий блок
+  }
+  return entries;
+}
+
+/** Путь — указатель подмодуля (gitlink), а не обычный файл. */
+function isGitlink(root, file) {
+  const r = git(root, ['ls-files', '-s', '-z', '--', file]);
+  return r.ok && r.out.startsWith('160000 ');
+}
+
+/** Правка свежее --min-age-hours: человек или сессия могут ещё работать, не трогаем. */
+function tooFresh(root, file) {
+  if (args.minAgeHours <= 0) return false;
+  try {
+    return fs.statSync(path.join(root, file)).mtimeMs > Date.now() - args.minAgeHours * 3_600_000;
+  } catch {
+    return false;
+  }
+}
+
+/** Подмодуль: указатель в индексе и checkout возвращаются к указателю HEAD, если это безопасно. */
+function submodulePointerItem(root, file) {
+  const target = git(root, ['rev-parse', `HEAD:${file}`]);
+  if (!target.ok)
+    return { path: file, kind: 'submodule', verdict: 'kept', detail: `указатель HEAD: ${target.err || target.out}` };
+  const index = git(root, ['ls-files', '-s', '-z', '--', file]).out;
+  const indexSha = /^160000 ([a-f0-9]+)/.exec(index)?.[1] ?? null;
+  const dir = path.join(root, file);
+  if (!fs.existsSync(path.join(dir, '.git')))
+    return {
+      path: file,
+      kind: 'submodule',
+      verdict: 'updated',
+      detail: 'подмодуль не инициализирован — update по указателю HEAD',
+    };
+  const dirty = git(dir, ['status', '--porcelain']);
+  if (!dirty.ok || dirty.out)
+    return {
+      path: file,
+      kind: 'submodule',
+      verdict: 'kept',
+      detail: `в подмодуле есть незакоммиченное: ${dirty.out || dirty.err}`,
+    };
+  const checkout = git(dir, ['rev-parse', 'HEAD']).out;
+  if (checkout !== target.out) {
+    if (!git(dir, ['cat-file', '-e', `${target.out}^{commit}`]).ok)
+      return {
+        path: file,
+        kind: 'submodule',
+        verdict: 'kept',
+        detail: `коммита ${target.out.slice(0, 8)} нет в подмодуле — нужен fetch`,
+      };
+    return {
+      path: file,
+      kind: 'submodule',
+      verdict: 'updated',
+      detail: `checkout ${checkout.slice(0, 8)} → указатель HEAD ${target.out.slice(0, 8)}`,
+    };
+  }
+  if (indexSha && indexSha !== target.out)
+    return {
+      path: file,
+      kind: 'submodule',
+      verdict: 'updated',
+      detail: `индекс ${indexSha.slice(0, 8)} → указатель HEAD ${target.out.slice(0, 8)}`,
+    };
+  return { path: file, kind: 'submodule', verdict: 'kept', detail: 'checkout и индекс совпадают с HEAD' };
+}
+
+function renderRepair(report) {
+  const lines = [
+    `Основной клон: ${report.repo}`,
+    `Ветка: ${report.main.branch || '—'}; HEAD: ${report.main.head}; origin/main: ${report.main.originMain || '—'}`,
+    `Режим: ${report.mode === 'apply' ? 'лечение' : 'только отчёт (--apply — вылечить безопасное)'}`,
+    '',
+  ];
+  const titles = {
+    restored: 'Восстановлено из origin/main (старый снимок)',
+    moved: 'Перенесено в архив (незакоммиченное)',
+    updated: 'Подмодуль приведён к указателю HEAD',
+    kept: 'Не трогаю — нужен человек',
+    skip: 'Пропущено — правка свежая',
+  };
+  for (const verdict of ['restored', 'moved', 'updated', 'kept', 'skip']) {
+    const items = report.items.filter((x) => x.verdict === verdict);
+    if (!items.length) continue;
+    lines.push(`${titles[verdict]} (${items.length}):`);
+    for (const x of items) lines.push(`  - ${x.path} — ${x.detail}`);
+    lines.push('');
+  }
+  if (report.archive) lines.push(`Архив: ${report.archive}`, '');
+  if (!report.items.length) lines.push('Клон чист: очередь может работать.');
+  else if (!report.unresolved.length)
+    lines.push(
+      report.mode === 'apply'
+        ? 'Клон вылечен: очередь может работать.'
+        : 'Безопасное лечится этим же вызовом с --apply; чужого в клоне нет.',
+    );
+  else {
+    lines.push(
+      `Нужен человек (${report.unresolved.length}):`,
+      ...report.unresolved.map((x) => `  - ${x.path} — ${x.detail}`),
+    );
+    lines.push('', 'Чужое не трогаем: верните эти правки в работу или уберите вручную, затем повторите.');
+  }
+  return lines.join('\n');
+}
+
 function usage() {
   return [
     'Аудит рабочего пространства: worktree и ветки против dev-задач.',
@@ -197,6 +500,7 @@ function usage() {
     '  --remote               смотреть и чистить ветки origin (push --delete)',
     '  --allow-unmerged       удалять невлитые ветки закрытых задач (архив обязателен)',
     '  --all-paths            не ограничиваться .claude/worktrees для внешних worktree',
+    '  --repair-main          служба гигиены: вылечить основной клон (код возврата 0 — чисто, 2 — нужен человек)',
     '  --min-age-hours <N>    не трогать изменения моложе N часов (по умолчанию 1)',
     '  --archive <dir>        каталог архива (по умолчанию ~/.cache/tfc-plans/workspace-archive)',
     '  --tasks <file>         JSON задач трекера вместо сервера сборки (офлайн, проверка)',
@@ -213,6 +517,7 @@ function parseArgs(argv) {
     remote: false,
     allowUnmerged: false,
     allPaths: false,
+    repairMain: false,
     json: false,
     help: false,
     repo: '',
@@ -226,6 +531,7 @@ function parseArgs(argv) {
     else if (a === '--remote') out.remote = true;
     else if (a === '--allow-unmerged') out.allowUnmerged = true;
     else if (a === '--all-paths') out.allPaths = true;
+    else if (a === '--repair-main') out.repairMain = true;
     else if (a === '--json') out.json = true;
     else if (a === '--help' || a === '-h') out.help = true;
     else if (a === '--repo') out.repo = argv[++i] ?? '';

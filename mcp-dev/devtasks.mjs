@@ -276,7 +276,9 @@ export const DEV_TOOLS = [
     name: 'dev_update',
     description:
       'Write: change passed fields. baseRev from dev_get is required with title or body, optional otherwise; refuses if changed since. A status change logs itself. For routine steps use dev_start, dev_check, dev_finish.',
-    hint: 'Пункты чек-листа — dev_check.',
+    hint:
+      'Пункты чек-листа — dev_check. status=done проверяется как dev_finish: неотмеченные пункты, незакрытый ' +
+      'предшественник и остаток в отчёте — 409, пока не force=true с причиной в note.',
     inputSchema: {
       type: 'object',
       properties: {

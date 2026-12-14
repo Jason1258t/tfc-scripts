@@ -121,7 +121,7 @@ export function checkTools({ api, line }) {
     {
       name: 'dev_finish',
       description:
-        'Write: close a task (no baseRev) with a final Russian report: what changed for players, what was checked, what not. Refuses done while checklist items or a blocking predecessor are unfinished: finish them, move the rest into a follow-up task (dev_create) and remove those items — or close explicitly with force and note — the reason.',
+        'Write: close a task (no baseRev) with a final Russian report: what changed for players, what was checked, what not. Refuses done while checklist items or a blocking predecessor are unfinished, or while the report itself declares a remainder («заблокировано», «не выполнено», «не удалось», «осталось») — finish it, move the rest into a follow-up task (dev_create) and remove those items, or close explicitly with force and note — the reason. «Не проверено» is not a remainder.',
       inputSchema: {
         type: 'object',
         properties: {

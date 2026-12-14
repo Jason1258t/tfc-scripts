@@ -108,6 +108,13 @@ const STEPS = [
     run: (step) => run(step.title, path.join(ROOT, 'scripts/stand-smoke.mjs')),
   },
   {
+    key: 'workspaces',
+    title: 'Служба гигиены основного клона',
+    kind: 'infra',
+    paths: ['scripts/workspaces.mjs', 'scripts/workspaces-smoke.mjs'],
+    run: (step) => run(step.title, path.join(ROOT, 'scripts/workspaces-smoke.mjs')),
+  },
+  {
     key: 'media',
     title: 'Файловый API',
     kind: 'infra',

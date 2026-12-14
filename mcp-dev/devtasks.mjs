@@ -93,7 +93,19 @@ function full({ task: t, notes, noteCount, docs, links }, reports = []) {
 /** Поля задачи из аргументов: checklist — только при создании, потом пункты правит dev_check */
 function fields(a) {
   const f = {};
-  for (const k of ['title', 'body', 'kind', 'area', 'status', 'priority', 'assignee', 'branch', 'checklist', 'note'])
+  for (const k of [
+    'title',
+    'body',
+    'kind',
+    'area',
+    'status',
+    'priority',
+    'assignee',
+    'branch',
+    'checklist',
+    'note',
+    'force',
+  ])
     if (a[k] !== undefined) f[k] = a[k];
   // «me» — сам агент: так он не подпишет задачу чужим ником по привычке
   if (f.assignee === 'me') f.assignee = NICK;
@@ -179,6 +191,10 @@ const TASK_PROPS = {
   assignee: str(`agent/person nick; "me" = you (${NICK}); "-" clears`),
   branch: str('git branch, e.g. feat/dev-tracker; "-" clears'),
   note: str('work-log entry added with this change'),
+  force: {
+    type: 'boolean',
+    description: 'close as done although items/predecessor are unfinished; needs note — the reason (logged)',
+  },
 };
 
 export const DEV_TOOLS = [

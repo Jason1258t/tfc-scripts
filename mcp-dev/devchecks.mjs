@@ -65,7 +65,7 @@ export function checkTools({ api, line }) {
 
   async function devFinish(a) {
     const body = { report: a.report };
-    for (const k of ['status', 'takeover']) if (a[k] !== undefined) body[k] = a[k];
+    for (const k of ['status', 'takeover', 'force', 'note']) if (a[k] !== undefined) body[k] = a[k];
     const r = await api('POST', `tasks/${a.id}/finish`, body);
     const left = openItems(r.task.checklist);
     return [
@@ -121,14 +121,20 @@ export function checkTools({ api, line }) {
     {
       name: 'dev_finish',
       description:
-        'Write: close a task (no baseRev) with a final Russian report: what changed for players, what was checked, what not. Lists items still not done.',
+        'Write: close a task (no baseRev) with a final Russian report: what changed for players, what was checked, what not. Refuses done while checklist items or a blocking predecessor are unfinished: finish them, move the rest into a follow-up task (dev_create) and remove those items — or close explicitly with force and note — the reason.',
       inputSchema: {
         type: 'object',
         properties: {
           id: int('task number'),
           report: str('final report'),
-          status: { type: 'string', enum: ['done', 'dropped'], description: 'default done' },
+          status: {
+            type: 'string',
+            enum: ['done', 'dropped'],
+            description: 'default done; dropped is not held by unfinished items',
+          },
           takeover: flag("close another agent's task; only after the user said so"),
+          force: flag('done with unfinished items/predecessor; needs note — the reason (logged)'),
+          note: str('why closing with a waiver — written to the work log'),
         },
         required: ['id', 'report'],
       },

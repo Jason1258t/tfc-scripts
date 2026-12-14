@@ -58,14 +58,37 @@ import { zipEntries, zipRead } from './mcp/jars.mjs';
 import { parseClassFull, codeRefs } from './mcp/bytecode.mjs';
 import { submit, waitJob } from './stand-queue-remote.mjs';
 
-export const FREEZE_DIR = path.join(os.homedir(), '.cache', 'tfc-plans', 'addon-stand');
+/** Кэш заморозок; переменная окружения TFC_ADDON_STAND_CACHE переопределяет домашний каталог (проверки — свой). */
+let freezeDirPath = null;
+export function freezeDir() {
+  if (!freezeDirPath)
+    freezeDirPath = process.env.TFC_ADDON_STAND_CACHE
+      ? path.resolve(process.env.TFC_ADDON_STAND_CACHE)
+      : path.join(os.homedir(), '.cache', 'tfc-plans', 'addon-stand');
+  return freezeDirPath;
+}
 const SCENE_CLASS = 'tfc/stand/scene/Scene.class';
 /** Строки отказа проверок: сцена, старые маркеры клиентских тестов (EECLIENT FAIL, BTCLIENT FAIL …), ASSERTFAIL */
 const FAIL_LINE = /\b(?:SCENE FAIL|[A-Z]{2,}CLIENT(?: [^\s:]+)? FAIL|ASSERTFAIL)\b.*$/gm;
 const SCENE_NAME = /^[\w.-]+$/;
 
 const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const readJson = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null);
+const readJson = (file) => {
+  if (!fs.existsSync(file)) return null;
+  const text = fs.readFileSync(file, 'utf8');
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    // Голый SyntaxError уводил в сторону: ошибка называет файл и размер (нулевой файл — остаток заморозки).
+    throw new Error(`${file}: не читается как JSON (${Buffer.byteLength(text)} байт) — ${error.message}`);
+  }
+};
+/** Атомарная запись JSON: читатель не должен увидеть недописанный файл (нулевой candidate.json ломал CI, #812). */
+const writeJson = (file, value) => {
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+  fs.renameSync(tmp, file);
+};
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
 /** Папка аддона: путь к моду (можно в ворктри) или имя в toolsDir (с -mod или без) */
@@ -480,7 +503,7 @@ export function preflight(dir, { main, devtest }, { scene = null, spec = {}, car
 /** Заморозка: копии jar с SHA в имени + candidate.json; дальше работаем только с ними */
 export function freeze(dir, jars, meta) {
   const id = `${meta.scene ?? meta.chain ?? path.basename(dir)}-${stamp()}-${createHash('sha256').update(String(process.hrtime.bigint())).digest('hex').slice(0, 8)}`;
-  const out = path.join(FREEZE_DIR, id);
+  const out = path.join(freezeDir(), id);
   fs.mkdirSync(out, { recursive: true });
   const one = (src) => {
     const sha = sha256(src);
@@ -504,18 +527,34 @@ export function freeze(dir, jars, meta) {
     runtimeChecked: false,
     job: null,
   };
-  fs.writeFileSync(path.join(out, 'candidate.json'), JSON.stringify(candidate, null, 2) + '\n');
+  writeJson(path.join(out, 'candidate.json'), candidate);
   return { dir: out, candidate };
 }
 
 /** Найти заморозку по id задания стенда */
 export function candidateByJob(job) {
-  if (!fs.existsSync(FREEZE_DIR)) return null;
-  for (const d of fs.readdirSync(FREEZE_DIR)) {
-    const c = readJson(path.join(FREEZE_DIR, d, 'candidate.json'));
+  const dir = freezeDir();
+  if (!fs.existsSync(dir)) return null;
+  const broken = [];
+  for (const d of fs.readdirSync(dir)) {
+    const file = path.join(dir, d, 'candidate.json');
+    let c;
+    try {
+      c = readJson(file);
+    } catch {
+      // Битый каталог кэша (остаток прерванной заморозки) не должен валить поиск чужого задания.
+      broken.push(d);
+      continue;
+    }
     if (c?.job === job || c?.jobs?.some((j) => j.job === job || j.attempts?.some((x) => x.job === job)))
-      return { dir: path.join(FREEZE_DIR, d), candidate: c };
+      return { dir: path.join(dir, d), candidate: c };
   }
+  if (broken.length)
+    console.warn(
+      `addon-stand: пропущено битых заморозок ${broken.length}: ${broken.slice(0, 5).join(', ')}${
+        broken.length > 5 ? ` и ещё ${broken.length - 5}` : ''
+      } — удалите ${dir}/<id>`,
+    );
   return null;
 }
 
@@ -582,8 +621,7 @@ export async function addonStandRun(a) {
   text.push(`Заморожено: ${fz.dir}`, `  ${fz.candidate.main.file} sha256 ${fz.candidate.main.sha256}`);
   text.push(`  ${fz.candidate.devtest.file} sha256 ${fz.candidate.devtest.sha256}`);
   if (fz.candidate.git.dirty) text.push(`  внимание: в папке аддона ${fz.candidate.git.dirty} незакоммиченных файлов`);
-  const save = () =>
-    fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(fz.candidate, null, 2) + '\n');
+  const save = () => writeJson(path.join(fz.dir, 'candidate.json'), fz.candidate);
   fz.candidate.task = a.task ?? null;
   const baseArgv = [
     '--mod',
@@ -622,7 +660,7 @@ export async function addonStandRun(a) {
   const note = a.note || spec.note || `приёмка ${scene} (${fz.candidate.main.file})`;
   const r = await submit('client', argv, { note, by: a.by, env: baseEnv });
   fz.candidate.job = r.id;
-  fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(fz.candidate, null, 2) + '\n');
+  writeJson(path.join(fz.dir, 'candidate.json'), fz.candidate);
   text.push(`Задание стенда ${r.id}: место в очереди ${r.position}.`);
   return { text: text.join('\n'), ok: true, job: r.id, dir: fz.dir, candidate: fz.candidate };
 }
@@ -749,8 +787,7 @@ async function chainRun(dir, a) {
   const label = `${path.basename(dir)}/${name}`;
   fz.candidate.jobs = [];
   fz.candidate.task = a.task ?? null;
-  const save = () =>
-    fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(fz.candidate, null, 2) + '\n');
+  const save = () => writeJson(path.join(fz.dir, 'candidate.json'), fz.candidate);
   for (const [i, st] of chain.steps.entries()) {
     const argv = stepArgs(st, fz, prefix, frozenOptions);
     if (st.world) argv.push('--world-job', ids[st.world]);
@@ -991,7 +1028,7 @@ export async function chainResult(fz, { timeout, wait = waitJob }) {
   };
   fs.writeFileSync(path.join(fz.dir, 'verdict.json'), JSON.stringify(verdict, null, 2) + '\n');
   c.runtimeChecked = ok;
-  fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(c, null, 2) + '\n');
+  writeJson(path.join(fz.dir, 'candidate.json'), c);
   const head = `Приёмка ${c.addon}, цепочка ${c.chain}: ${ok ? 'ПРИНЯТО' : 'НЕ ПРИНЯТО'} (задания ${c.jobs.map((j) => j.job).join(' → ')})`;
   const text = [
     head,
@@ -1083,7 +1120,7 @@ export async function addonStandRetry(jobId, stepName, { by, transport = { waitJ
     js.job = r.id;
     c.runtimeChecked = false;
     c.job = r.id;
-    fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(c, null, 2) + '\n');
+    writeJson(path.join(fz.dir, 'candidate.json'), c);
     return {
       ok: true,
       job: r.id,
@@ -1247,7 +1284,7 @@ function bundle(fz, local, verdict, jobId) {
   };
   fs.writeFileSync(path.join(fz.dir, 'verdict.json'), JSON.stringify(out, null, 2) + '\n');
   fz.candidate.runtimeChecked = verdict.ok;
-  fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(fz.candidate, null, 2) + '\n');
+  writeJson(path.join(fz.dir, 'candidate.json'), fz.candidate);
   return ev;
 }
 
@@ -1302,7 +1339,7 @@ async function profileResult(fz, { timeout, wait = waitJob }) {
   };
   fs.writeFileSync(path.join(fz.dir, 'verdict.json'), JSON.stringify(verdict, null, 2) + '\n');
   c.runtimeChecked = ok;
-  fs.writeFileSync(path.join(fz.dir, 'candidate.json'), JSON.stringify(c, null, 2) + '\n');
+  writeJson(path.join(fz.dir, 'candidate.json'), c);
   const head = `Приёмка ${c.addon}, сцена ${c.scene} по профилям: ${ok ? 'ПРИНЯТО' : 'НЕ ПРИНЯТО'} (задания ${c.jobs.map((j) => j.job).join(' → ')})`;
   const text = [
     head,
@@ -1338,7 +1375,7 @@ async function profileResult(fz, { timeout, wait = waitJob }) {
  */
 export async function addonStandResult(jobId, { timeout = 1800 } = {}) {
   const fz = candidateByJob(jobId);
-  if (!fz) throw new Error(`задание ${jobId} не из addon-stand: нет заморозки с ним в ${FREEZE_DIR}`);
+  if (!fz) throw new Error(`задание ${jobId} не из addon-stand: нет заморозки с ним в ${freezeDir()}`);
   if (fz.candidate.chain) return chainResult(fz, { timeout });
   if (fz.candidate.jobs && fz.candidate.jobs.length) return profileResult(fz, { timeout });
   const r = await waitJob(jobId, { timeout });

@@ -21,7 +21,9 @@ scripts/mcp/
   server-write.mjs  MCP-сервер только на действия и записи (stdio); handler'ы — код-mode-write.mjs
   code-mode-read.mjs  Code Mode версии read-инструментов: 77 именованных async-функций
                       (item_get, class_find, jar_find и др.) над теми же handler-ами из tools.mjs;
-                      ответы идентичны server.mjs, не зависят от транспорта
+                      ответы идентичны server.mjs, не зависят от транспорта; плюс инструмент `code` (CODE_TOOL)
+  code-sandbox.mjs  песочница `code` (node:vm): выполняет JS агента, функции чтения — глобальные
+                    async-функции; это не граница безопасности, а способ не платить за десятки описаний
   code-mode-write.mjs Code Mode версии write-инструментов: 18 именованных async-функций
                       (guide_put, config_propose, task_create и др.) над теми же handler-ами из tools.mjs;
                       ответы идентичны server-write.mjs, не зависят от транспорта
@@ -58,7 +60,9 @@ inputSchema, handler }]` and an import + a line in the `TOOLS` list at the end o
    line drops the tool from the server). A tool in an existing section — into its file. The tool must also land on the
    right side of the split — `READ_NAMES` in `tools-read.mjs` or `WRITE_NAMES` in `tools-write.mjs` (a fact tool left
    out of both is unreachable: agents get the split servers, not the combined one) and as a `code-mode-*.mjs` export;
-   `npm run mcp:boundaries` checks the boundary and Code Mode coverage.
+   `npm run mcp:boundaries` checks the boundary and Code Mode coverage. A tool that belongs to one split server only
+   (the combined list must not have it — like `code`) goes into `SERVER_LOCAL` in `scripts/mcp-boundaries.mjs`;
+   otherwise the guard fails it as lost.
 2. `handler(args)` returns text (may be `async`) or `{ text, images: [PNG Buffer] }` — images go out as MCP
    `image` content. Lists — via `page(list, args, fmt)`, item ids — via `named(id)`. Input error —
    `throw new Error('…')`: the server returns it as `isError`.

@@ -7,8 +7,38 @@
  * можно вызывать напрямую: import { item_get } from './code-mode-read.mjs'.
  */
 import { TOOLS } from './tools.mjs';
+import { TOOLS_READ } from './tools-read.mjs';
+import { runSandbox } from './code-sandbox.mjs';
 
 const byName = new Map(TOOLS.map((t) => [t.name, t.handler]));
+
+// ----- Code Mode: один инструмент вместо десятков описаний. Модель присылает JS, функции read-сервера —
+// глобальные async-функции (и в объекте tools); промежуточные ответы остаются кодом, наружу — только итог.
+const readFns = TOOLS_READ.map((t) => [t.name, byName.get(t.name)]);
+const firstLine = (d) => String(d ?? '').split(/(?<=\.)\s/)[0];
+const codeHelp = () =>
+  `Инструменты чтения как async-функции (${readFns.length}), вызов: \`return await item_get({ id: 'tfc:metal/ingot/copper' })\`:\n` +
+  TOOLS_READ.map((t) => `${t.name} — ${firstLine(t.description)}`).join('\n');
+
+export async function code(a) {
+  const source = String(a?.code ?? '').trim();
+  if (!source) return codeHelp();
+  const seconds = Math.min(600, Math.max(5, Number(a?.timeout ?? 60) || 60));
+  return runSandbox(source, readFns, { timeoutMs: seconds * 1000 });
+}
+
+export const CODE_TOOL = {
+  name: 'code',
+  description:
+    'Run JavaScript in a sandbox where every tfc-pack-read tool is a global async function (items_search, item_get, recipes_for, jar_read, class_info, log_analyze, …), also collected in `tools`. Chain calls and aggregate in code so intermediate answers stay out of the response: `const r = await recipes_for({ output: "tfc:metal/ingot/copper" }); return r.slice(0, 500)`. Return a string or { text, images }; console.log is collected into the answer; tools returning PNG add their images to the answer. Empty code lists the available functions. A script error comes back as text, not as a failed call. No imports — functions are already in scope.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      code: { type: 'string', description: 'JavaScript body; return the answer (top-level await allowed)' },
+      timeout: { type: 'integer', description: 'overall seconds (default 60, up to 600)' },
+    },
+  },
+};
 
 // ----- предметы -----
 export async function items_search(a) {

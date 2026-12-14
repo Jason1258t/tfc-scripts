@@ -13,7 +13,12 @@ import { INSTRUCTIONS_READ, TOOLS_READ } from './tools-read.mjs';
 import * as cm from './code-mode-read.mjs';
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const byName = new Map(TOOLS_READ.map((t) => [t.name, { ...t, handler: cm[t.name] }]));
+
+/** Инструменты read-сервера: чтение фактов + локальный `code` (песочница над теми же функциями).
+ *  TFC_CODE_ONLY=1 — отдать только `code`: модель не платит за описания, а список функций берёт пустым вызовом. */
+const CODE_ONLY = process.env.TFC_CODE_ONLY === '1';
+const LIST = CODE_ONLY ? [cm.CODE_TOOL] : [...TOOLS_READ, cm.CODE_TOOL];
+const byName = new Map(LIST.map((t) => [t.name, { ...t, handler: cm[t.name] }]));
 
 const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
 
@@ -25,13 +30,15 @@ async function handle(req) {
         protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'tfc-pack-read', version: '1.0.0' },
-        instructions: INSTRUCTIONS_READ,
+        instructions: CODE_ONLY
+          ? `${INSTRUCTIONS_READ} This session serves only the \`code\` tool: an empty code lists the available read functions, then pass a JavaScript body.`
+          : INSTRUCTIONS_READ,
       };
     }
     case 'ping':
       return {};
     case 'tools/list':
-      return { tools: TOOLS_READ.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
+      return { tools: LIST.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
     case 'tools/call': {
       const tool = byName.get(req.params?.name);
       if (!tool) throw Object.assign(new Error(`нет инструмента ${req.params?.name}`), { code: -32602 });

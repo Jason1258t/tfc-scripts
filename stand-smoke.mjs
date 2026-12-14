@@ -16,7 +16,7 @@ import { transferArgs } from './client-stand-remote.mjs';
 import { freezeCode, installCode, verifyCode } from './stand-code.mjs';
 import { runtimeStatus, indexLockStatus, recoverIndexLock } from './stand-runtime.mjs';
 import { selectMods } from './pack-stand.mjs';
-import { addonChains, judge, judgeStep, freeze, addonStandRetry, chainResult } from './addon-stand.mjs';
+import { addonChains, judge, judgeStep, freeze, freezeDir, addonStandRetry, chainResult } from './addon-stand.mjs';
 import { buildProfile, badShotPrefixes, menuFrameReady } from './client-stand.mjs';
 import * as remote from './stand-queue-remote.mjs';
 import * as queue from './stand-queue.mjs';
@@ -44,6 +44,11 @@ const socket = (dir) => path.join(dir, 'tfc-stand-smoke-XXXXXX', 'bridge-stack',
 const tempRoots = [os.tmpdir(), '/tmp'];
 const tempRoot = tempRoots.find((dir) => Buffer.byteLength(socket(fs.realpathSync(dir))) <= 100) ?? tempRoots[0];
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(tempRoot, 'tfc-stand-smoke-')));
+/**
+ * Заморозки — только во временном каталоге: смоук не должен ни читать, ни засорять домашний кэш. Нулевой
+ * candidate.json в чужом кэше валил проверку и блокировал любой ship на машине (#812).
+ */
+process.env.TFC_ADDON_STAND_CACHE = path.join(temp, 'addon-stand');
 let child;
 let frozen;
 try {
@@ -209,6 +214,12 @@ try {
       return { id: replacementJob };
     },
   };
+  // #812: нулевой candidate.json в кэше заморозок не валит поиск задания — путь повтора отвечает своим отказом,
+  // а сам смоук работает в своём временном каталоге, не в домашнем кэше чужой машины.
+  assert.equal(freezeDir(), path.join(temp, 'addon-stand'), 'смоук должен работать в своём кэше заморозок');
+  const brokenFreeze = path.join(freezeDir(), 'broken-00000000-00000000');
+  fs.mkdirSync(brokenFreeze, { recursive: true });
+  fs.writeFileSync(path.join(brokenFreeze, 'candidate.json'), '');
   await assert.rejects(addonStandRetry(failedJob, 'restart', { transport }), /живо|неизвестно/);
   assert.equal(submits, 0);
   state = 'error';

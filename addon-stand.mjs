@@ -594,7 +594,7 @@ export async function addonStandRun(a) {
     jars = findJars(dir);
     text.push('сборка: пропущена (--no-build), берутся jar из build/libs');
   } else {
-    const b = buildJars(dir, { env, libs: Boolean(a.libs) });
+    const b = buildJars(dir, { env: baseEnv, libs: Boolean(a.libs) });
     jars = b;
     text.push(`сборка: ${b.steps.join('; ')}`);
   }

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Разовый вызов инструмента локального MCP-сервера из командной строки: для агентов, у которых сервер не подключён
- * или тайм-аут вызова короче стенда. Серверы — из .mcp.json; протокол — тот же JSON-RPC построчно (scripts/mcp/server.mjs).
+ * или тайм-аут вызова короче стенда. Серверы — из .mcp.json (снятый с регистрации `tfc-pack` — из встроенной
+ * записи); протокол — тот же JSON-RPC построчно (scripts/mcp/server.mjs).
  *
  *   node scripts/mcp-call.mjs                                  серверы
  *   node scripts/mcp-call.mjs tfc-pack                         инструменты сервера
@@ -13,8 +14,9 @@
  * картинок (иначе временная), --json (ответ сервера как есть), --verbose (журнал сервера в stderr).
  * Выход: 0 — успех, 1 — ошибка инструмента или сервера, 2 — неверный вызов, 124 — истёк тайм-аут.
  *
- * Окружение сервера — из .mcp.json; `${VAR}` / `${VAR:-default}` и `~` в нём раскрываются здесь (не каждый агент
- * раскрывает шаблон в конфиге), своя переменная окружения важнее записи из .mcp.json.
+ * Окружение сервера — из .mcp.json (для снятого с регистрации `tfc-pack` — из встроенной записи); `${VAR}` /
+ * `${VAR:-default}` и `~` в нём раскрываются здесь (не каждый агент раскрывает шаблон в конфиге), своя переменная
+ * окружения важнее записи из .mcp.json.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -26,6 +28,19 @@ import { expandHome, interpolateEnv } from './env-value.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_TIMEOUT = 300;
+
+/**
+ * Серверы, которых может не быть в .mcp.json: объединённый `tfc-pack` снят с регистрации у агентов — он отдаёт те же
+ * имена, что `tfc-pack-read` + `tfc-pack-write`, и дублирует их в каждой сессии. Для shell-вызовов и старых конфигов
+ * он остаётся здесь; запись из .mcp.json важнее этой.
+ */
+const BUILTIN_SERVERS = {
+  'tfc-pack': {
+    command: 'node',
+    args: ['scripts/mcp/server.mjs'],
+    env: { TFC_FIRESTORE_KEY: '${TFC_FIRESTORE_KEY:-~/.config/tfc/mcp-firestore.json}' },
+  },
+};
 
 class UsageError extends Error {}
 
@@ -170,14 +185,15 @@ function printResult(result, tool, opts) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const { mcpServers } = JSON.parse(fs.readFileSync(path.join(ROOT, '.mcp.json'), 'utf8'));
+  const { mcpServers = {} } = JSON.parse(fs.readFileSync(path.join(ROOT, '.mcp.json'), 'utf8'));
+  const servers = { ...BUILTIN_SERVERS, ...mcpServers };
   const [serverName, tool, rawArgs] = opts.positional;
   if (!serverName) {
-    console.log(`Серверы: ${Object.keys(mcpServers).join(', ')}`);
+    console.log(`Серверы: ${Object.keys(servers).join(', ')}`);
     return;
   }
-  const server = mcpServers[serverName];
-  if (!server) throw new UsageError(`нет сервера ${serverName}. Есть: ${Object.keys(mcpServers).join(', ')}`);
+  const server = servers[serverName];
+  if (!server) throw new UsageError(`нет сервера ${serverName}. Есть: ${Object.keys(servers).join(', ')}`);
   const args = tool && !opts.schema ? readToolArgs(rawArgs) : {};
 
   const conn = connect(server, opts);

@@ -205,8 +205,14 @@ export async function groups_list(a) {
 export async function users_list(a) {
   return byName.get('users_list')(a);
 }
+export async function artifacts_list(a) {
+  return byName.get('artifacts_list')(a);
+}
 export async function artifact_get(a) {
   return byName.get('artifact_get')(a);
+}
+export async function datapacks_list(a) {
+  return byName.get('datapacks_list')(a);
 }
 export async function datapack_get(a) {
   return byName.get('datapack_get')(a);

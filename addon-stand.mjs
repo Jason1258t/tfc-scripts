@@ -185,11 +185,13 @@ export function buildJars(dir, { env = {}, libs = false } = {}) {
   const jh = javaHome();
   const gradlew = path.join(dir, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
   const t0 = Date.now();
-  run(gradlew, ['--no-daemon', '-q', 'jar', 'devtestJar'], {
+  // Всегда чистим build/ перед упаковкой: иначе Gradle считает задачи jar/devtestJar
+  // актуальными и оставляет закешированный старый jar вместо пересобранных классов.
+  run(gradlew, ['--no-daemon', '-q', 'clean', 'jar', 'devtestJar'], {
     cwd: dir,
     env: { ...env, ...(jh ? { JAVA_HOME: jh } : {}) },
   });
-  steps.push(`gradlew jar devtestJar за ${Math.round((Date.now() - t0) / 1000)} с${jh ? ` (JDK ${jh})` : ''}`);
+  steps.push(`gradlew clean jar devtestJar за ${Math.round((Date.now() - t0) / 1000)} с${jh ? ` (JDK ${jh})` : ''}`);
   return { steps, ...findJars(dir, names, true) };
 }
 

@@ -190,6 +190,7 @@ const TASK_PROPS = {
   priority: int('0 low … 3 urgent (default 1)'),
   assignee: str(`agent/person nick; "me" = you (${NICK}); "-" clears`),
   branch: str('git branch, e.g. feat/dev-tracker; "-" clears'),
+  project: str(`к какому репозиторию относится задача, например "opencode-worker"`),
   note: str('work-log entry added with this change'),
   force: {
     type: 'boolean',

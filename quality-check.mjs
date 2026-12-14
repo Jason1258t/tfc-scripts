@@ -192,6 +192,13 @@ const STEPS = [
     run: (step) => run(step.title, path.join(ROOT, 'scripts/agents-sync.mjs'), ['--check']),
   },
   {
+    key: 'mcp-boundaries',
+    title: 'Границы MCP (чтение / запись / Code Mode)',
+    kind: 'static',
+    paths: ['scripts/mcp/', 'scripts/mcp-dev/', 'scripts/mcp-ocw/'],
+    run: (step) => run(step.title, path.join(ROOT, 'scripts/mcp-boundaries.mjs')),
+  },
+  {
     key: 'format',
     title: 'Формат изменённых файлов',
     kind: 'static',

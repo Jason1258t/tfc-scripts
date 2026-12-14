@@ -19,7 +19,7 @@ single tools — [docs/mcp-tool-details.md](https://github.com/Jason1258t/tfc-pl
 scripts/mcp/
   server.mjs        MCP protocol over stdio; answers to stdout, log to stderr
   server-write.mjs  MCP-сервер только на действия и записи (stdio); handler'ы — код-mode-write.mjs
-  code-mode-read.mjs  Code Mode версии read-инструментов: 75 именованных async-функций
+  code-mode-read.mjs  Code Mode версии read-инструментов: 77 именованных async-функций
                       (item_get, class_find, jar_find и др.) над теми же handler-ами из tools.mjs;
                       ответы идентичны server.mjs, не зависят от транспорта
   code-mode-write.mjs Code Mode версии write-инструментов: 18 именованных async-функций
@@ -55,7 +55,10 @@ Those site modules pull React and `fetch`; the import-free ones are imported fro
 
 1. New section — file `scripts/mcp/tools/<section>.mjs` with `export const TOOLS = [{ name, description,
 inputSchema, handler }]` and an import + a line in the `TOOLS` list at the end of `tools.mjs` (a commented-out
-   line drops the tool from the server). A tool in an existing section — into its file.
+   line drops the tool from the server). A tool in an existing section — into its file. The tool must also land on the
+   right side of the split — `READ_NAMES` in `tools-read.mjs` or `WRITE_NAMES` in `tools-write.mjs` (a fact tool left
+   out of both is unreachable: agents get the split servers, not the combined one) and as a `code-mode-*.mjs` export;
+   `npm run mcp:boundaries` checks the boundary and Code Mode coverage.
 2. `handler(args)` returns text (may be `async`) or `{ text, images: [PNG Buffer] }` — images go out as MCP
    `image` content. Lists — via `page(list, args, fmt)`, item ids — via `named(id)`. Input error —
    `throw new Error('…')`: the server returns it as `isError`.

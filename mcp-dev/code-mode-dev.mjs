@@ -116,6 +116,9 @@ export async function dev_doc_append(a) {
 export async function dev_doc_list(a) {
   return byName.get('dev_doc_list')(a);
 }
+export async function dev_queue_reorder(a) {
+  return byName.get('dev_queue_reorder')(a);
+}
 export async function dev_open(a) {
   return byName.get('dev_open')(a);
 }

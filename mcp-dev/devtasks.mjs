@@ -175,6 +175,136 @@ async function devDocPut(a) {
   return `План ${doc.id} «${doc.title}» сохранён (rev ${doc.rev}).`;
 }
 
+/**
+ * Полная пересортировка очереди воркера.
+ * preview=true — только отчёт, queued_at не меняется.
+ * preview=false — применяет через POST /dev/queue (тот же API, что панель сайта).
+ * checkDeps — транзитивный поиск внешних блокеров через links kind=blocks.
+ */
+async function queueReorder(a) {
+  const { ids, preview = true, checkDeps = true } = a;
+
+  // b. Валидация ids: массив, не пустой, все целые, без повторов
+  if (!Array.isArray(ids) || !ids.length) throw new Error('ids — обязательный непустой массив номеров задач');
+  if (!ids.every(Number.isInteger)) throw new Error('ids — только целые номера задач');
+  if (new Set(ids).size !== ids.length) throw new Error('ids — без повторов');
+
+  // a. Текущий порядок очереди
+  const { tasks: current } = await api('GET', 'tasks?status=queued&order=queue');
+  const currentIds = current.map((t) => t.id);
+  const currentSet = new Set(currentIds);
+  const idSet = new Set(ids);
+
+  // c. Валидация состава: точное совпадение множеств
+  const missing = currentIds.filter((id) => !idSet.has(id));
+  const extra = ids.filter((id) => !currentSet.has(id));
+  if (missing.length || extra.length) {
+    const parts = [];
+    if (missing.length) parts.push(`отсутствуют в запросе: #${missing.join(', #')}`);
+    if (extra.length) parts.push(`лишние, не в очереди: #${extra.join(', #')}`);
+    throw new Error(`Состав не совпадает с очередью (${currentIds.length} задач): ${parts.join('; ')}`);
+  }
+
+  const byId = new Map(current.map((t) => [t.id, t]));
+  const queuedSet = new Set(ids);
+
+  // d. Транзитивный поиск внешних блокеров через links kind=blocks
+  let blockers = [];
+  if (checkDeps) {
+    const visited = new Set(); // task id уже обработан как потенциальный блокер
+    const blockerMap = new Map(); // id -> { id, title, status, path: string[] }
+    const fullCache = new Map(); // task id -> links
+
+    async function getLinks(taskId) {
+      if (fullCache.has(taskId)) return fullCache.get(taskId);
+      const full = await api('GET', `tasks/${taskId}?notes=0`);
+      const links = (full.links || []).filter((l) => l.kind === 'blocks' && l.target.task === taskId);
+      fullCache.set(taskId, links);
+      return links;
+    }
+
+    // path — цепочка от queued-задачи к текущему блоку: ["#Q", "#P1", ...]
+    async function collect(taskId, path) {
+      const links = await getLinks(taskId);
+      for (const link of links) {
+        const predId = link.source.task;
+        const predStatus = link.source.status;
+        if (predId === undefined || visited.has(predId)) continue;
+        visited.add(predId);
+
+        // Внутри очереди — не внешний блокер (порядок сам его расставит)
+        if (queuedSet.has(predId)) continue;
+        // Завершён — не блокер
+        if (predStatus === 'done') continue;
+
+        // Внешний блокер: не в очереди и не done
+        const blockerPath = [...path, `#${predId}`];
+        blockerMap.set(predId, {
+          id: predId,
+          title: link.source.label ?? `#${predId}`,
+          status: predStatus,
+          path: blockerPath,
+        });
+        // Идём транзитивно дальше через этого блокера (ещё не done)
+        await collect(predId, blockerPath);
+      }
+    }
+
+    for (const taskId of ids) {
+      await collect(taskId, [`#${taskId}`]);
+    }
+
+    blockers = Array.from(blockerMap.values());
+  }
+
+  // e. Preview — только отчёт, queued_at не трогаем
+  if (preview) {
+    const currentPos = new Map(current.map((t, i) => [t.id, i]));
+    const moved = ids.filter((id, i) => currentPos.get(id) !== i);
+
+    const lines = [];
+    lines.push('Пересортировка очереди воркера (preview — изменения не применяются, queued_at не меняется)');
+    lines.push('');
+    lines.push(`Текущий порядок (${current.length}):`);
+    lines.push(...current.map((t, i) => `  ${i + 1}. #${t.id} ${t.title} (${t.status})`));
+    lines.push('');
+    lines.push(`Запрошенный порядок (${ids.length}):`);
+    lines.push(
+      ...ids.map((id) => {
+        const t = byId.get(id);
+        return `  ${ids.indexOf(id) + 1}. #${id} ${t?.title ?? '?'} (${t?.status ?? '?'})`;
+      }),
+    );
+    lines.push('');
+    if (moved.length) {
+      lines.push(`Перемещаются (${moved.length}):`);
+      lines.push(...moved.map((id) => `  #${id} «${byId.get(id).title}»`));
+    } else {
+      lines.push('Изменений порядка нет.');
+    }
+    lines.push('');
+    lines.push(`Внешние блокеры (${blockers.length}):`);
+    if (blockers.length) {
+      for (const b of blockers) {
+        lines.push(`  #${b.id} «${b.title}» (${b.status}) — зависимость: ${b.path.join(' ← ')}`);
+      }
+    } else {
+      lines.push('  нет');
+    }
+    lines.push('');
+    const verdict = blockers.length
+      ? 'Вердикт: есть внешние блокеры — отмена (не применять без снятия блокеров).'
+      : 'Вердикт: можно применять.';
+    lines.push(verdict);
+
+    return lines.join('\n');
+  }
+
+  // f. Применяем через тот же POST /dev/queue, что использует панель сайта
+  const r = await api('POST', 'queue', { ids });
+  return `Очередь пересортирована (${r.tasks?.length ?? ids.length} задач). queued_at обновлён по новому порядку. running/doing задачи и связи не трогаются.`;
+}
+
 const str = (description) => ({ type: 'string', description });
 const int = (description) => ({ type: 'integer', description });
 const TASK_PROPS = {
@@ -323,6 +453,31 @@ export const DEV_TOOLS = [
       },
     },
     handler: devDocPut,
+  },
+  {
+    name: 'dev_queue_reorder',
+    description:
+      'Full reorder of the worker queue (pack server, not Firestore). ids — complete order of all queued task numbers. preview=true (default) only reports without changes; preview=false applies via the same POST /dev/queue the site panel uses. checkDeps=true (default) also scans transitive external blockers via links kind=blocks. Output in Russian.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ids: {
+          type: 'array',
+          items: { type: 'integer' },
+          description: 'full queue order: every queued task id, exactly once',
+        },
+        preview: {
+          type: 'boolean',
+          description: 'true — report only, no changes (default); false — apply the order',
+        },
+        checkDeps: {
+          type: 'boolean',
+          description: 'true — scan transitive external blockers via links kind=blocks (default)',
+        },
+      },
+      required: ['ids'],
+    },
+    handler: queueReorder,
   },
   ...checkTools({ api, line }),
   ...logTools(api),

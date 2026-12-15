@@ -68,6 +68,7 @@ import { TOOLS as schematicsTools } from './tools/schematics.mjs';
 import { TOOLS as printcheckTools } from './tools/printcheck.mjs';
 import { TOOLS as questsTools } from './tools/quests.mjs';
 import { TOOLS as eeTools } from './tools/ee.mjs';
+import { TOOLS as standCmdTools } from './tools/stand-cmd.mjs';
 
 // ---------------------------------------------------------------- предметы
 
@@ -832,6 +833,7 @@ export const TOOLS = [
   ...printcheckTools,
   ...eeTools,
   ...mapTools,
+  ...standCmdTools,
 ];
 
 // Любой ответ (текст ответа с картинками тоже) — не длиннее MAX: списки и так режутся страницами, это страховка от длинных строк

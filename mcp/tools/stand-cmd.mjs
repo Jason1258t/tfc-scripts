@@ -77,10 +77,11 @@ function sudoCommand(a) {
 }
 
 /** Проверить статус стенда: можно ли принимать задания, есть ли проблемы. Вызывает stand_jobs. */
-async function standStatus(a) {
-  const byName = await import('../code-mode-read.mjs').then((m) => m.byNameStandJobs);
-  if (!byName) throw new Error('stand_jobs недоступен в этом окружении');
-  return byName({});
+export async function standStatus(_a) {
+  const { default: mod } = await import('../code-mode-read.mjs');
+  const fn = mod.stand_jobs;
+  if (!fn) throw new Error('stand_jobs недоступен в code-mode-read');
+  return fn({});
 }
 
 const TOOLS = [

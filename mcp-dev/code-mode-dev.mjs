@@ -196,3 +196,7 @@ export async function autodiagnoseOnError(fn, opts = {}) {
     throw e;
   }
 }
+
+export async function dev_queue_prepare(a) {
+  return byName.get('dev_queue_prepare')(a);
+}

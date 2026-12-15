@@ -65,6 +65,7 @@ function full({ task: t, notes, noteCount, docs, links }, reports = []) {
     `статус: ${STATUS_RU[t.status]} (${t.status}) · вид: ${t.kind} · область: ${t.area ?? '—'} · важность P${t.priority}`,
     `исполнитель: ${t.assignee ?? '—'} · ветка: ${t.branch ?? '—'} · автор: ${t.author} · создана ${day(t.createdAt)}` +
       (t.doneAt ? ` · закрыта ${day(t.doneAt)}` : ''),
+    `воркеру разрешено брать: ${t.workerMayTake === false ? 'нет' : 'да'}`,
     `rev: ${t.rev} · ${SITE}?task=${t.id}`,
   ];
   if (t.body) out.push('', t.body);
@@ -105,6 +106,8 @@ function fields(a) {
     'checklist',
     'note',
     'force',
+    'workerMayTake',
+    'project',
   ])
     if (a[k] !== undefined) f[k] = a[k];
   // «me» — сам агент: так он не подпишет задачу чужим ником по привычке
@@ -175,6 +178,11 @@ async function devDocPut(a) {
   return `План ${doc.id} «${doc.title}» сохранён (rev ${doc.rev}).`;
 }
 
+async function devPrepare(a) {
+  const r = await api('POST', `tasks/${a.id}/prepare`, { baseRev: a.baseRev });
+  return `${r.changed ? 'Подготовлена' : 'Уже готова'} цепочка: ${r.ids.map((id) => '#' + id).join(' → ')}. Запуск — обычным dev_start.`;
+}
+
 /**
  * Полная пересортировка очереди воркера.
  * preview=true — только отчёт, queued_at не меняется.
@@ -183,7 +191,6 @@ async function devDocPut(a) {
  */
 async function queueReorder(a) {
   const { ids, preview = true, checkDeps = true } = a;
-
   // b. Валидация ids: массив, не пустой, все целые, без повторов
   if (!Array.isArray(ids) || !ids.length) throw new Error('ids — обязательный непустой массив номеров задач');
   if (!ids.every(Number.isInteger)) throw new Error('ids — только целые номера задач');
@@ -321,6 +328,10 @@ const TASK_PROPS = {
   assignee: str(`agent/person nick; "me" = you (${NICK}); "-" clears`),
   branch: str('git branch, e.g. feat/dev-tracker; "-" clears'),
   project: str(`к какому репозиторию относится задача, например "opencode-worker"`),
+  workerMayTake: {
+    type: 'boolean',
+    description: 'Worker may execute this task (default true); false requires removing it from queue first.',
+  },
   note: str('work-log entry added with this change'),
   force: {
     type: 'boolean',
@@ -478,6 +489,17 @@ export const DEV_TOOLS = [
       required: ['ids'],
     },
     handler: queueReorder,
+  },
+  {
+    name: 'dev_queue_prepare',
+    description:
+      'Atomically prepend unfinished blocks predecessors and target to the worker queue, roots first, preserving the tail. Requires queued target and admin/worker key. Refuses forbidden, busy, dropped, missing or cyclic dependencies without changes. Does not start tasks.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: int('queued target task number'), baseRev: int('target revision from dev_get') },
+      required: ['id', 'baseRev'],
+    },
+    handler: devPrepare,
   },
   ...checkTools({ api, line }),
   ...logTools(api),

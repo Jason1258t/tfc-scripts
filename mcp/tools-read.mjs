@@ -105,6 +105,11 @@ const READ_NAMES = new Set([
   // --- стенд (только чтение логов/очереди) ---
   'stand_log',
   'stand_jobs',
+  // --- стенд (построение команд и проверка статуса) ---
+  'stand_command',
+  'ssh_command',
+  'sudo_command',
+  'stand_status',
 ]);
 
 export const TOOLS_READ = TOOLS.filter((t) => READ_NAMES.has(t.name));

@@ -318,3 +318,17 @@ export async function stand_log(a) {
 export async function stand_jobs(a) {
   return byName.get('stand_jobs')(a);
 }
+
+// ----- стенд (построение команд и проверка статуса) -----
+export async function stand_command(a) {
+  return byName.get('stand_command')(a);
+}
+export async function ssh_command(a) {
+  return byName.get('ssh_command')(a);
+}
+export async function sudo_command(a) {
+  return byName.get('sudo_command')(a);
+}
+export async function stand_status(a) {
+  return byName.get('stand_status')(a);
+}

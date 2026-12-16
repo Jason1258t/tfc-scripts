@@ -318,7 +318,9 @@ const TASK_PROPS = {
   title: str('title'),
   body: str('description, markdown'),
   kind: { type: 'string', enum: Object.keys(KIND_RU), description: 'kind (default feature)' },
-  area: { type: 'string', enum: ['site', 'mcp', 'addon', 'server', 'pack', 'app', 'agents', '-'], description: 'area' },
+  area: str(
+    'area — короткий ярлык: site, mcp, addon, server, pack, app, agents или своя область (например "контент"); "-" clears',
+  ),
   status: {
     type: 'string',
     enum: Object.keys(STATUS_RU),

@@ -631,7 +631,7 @@ const CORE = [
   {
     name: 'recipes_for',
     description:
-      'How to obtain an item: recipes with it as output. Includes KubeJS (removals, replaceOutput, script recipes), kubejs/data and site datapacks installed into the world (non-installed ones on a separate line); each with in-game status and source.',
+      'Recipes producing an item, with source and in-game status. Includes KubeJS removals/replaceOutput/scripts, kubejs/data and installed site datapacks; uninstalled ones listed separately.',
     inputSchema: {
       type: 'object',
       properties: { output: str('item/fluid id or tag «#c:…»'), ...recipeOpts },
@@ -690,7 +690,7 @@ const CORE = [
   {
     name: 'reference_get',
     description:
-      'Pack reference with KubeJS corrections. No section: list sections; section + filter/id: records. Covers ores, smelt, chains, metals, fuels, liquid, foods, botany, greenhouse, meals, skillet, multiblocks, power. Section details: docs/mcp-tool-details.md#reference_get.',
+      'KubeJS-corrected pack reference: no section lists sections; section + filter/id returns records. Sections: docs/mcp-tool-details.md#reference_get.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -714,7 +714,7 @@ const CORE = [
   {
     name: 'guide_get',
     description:
-      'Whole guide in npm run guides file format (YAML header + Markdown) and its revision for guide_put. Long ones come in pages (offset/limit, never clipped) — to edit a long guide use file: the whole text goes to that file, then guide_put file=.',
+      'Guide YAML header + Markdown and revision for guide_put. offset/limit pages without clipping; file saves the complete guide for editing via guide_put file=.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -740,7 +740,7 @@ const CORE = [
   {
     name: 'guide_put',
     description:
-      'Save a guide (write to the shared site database, signed with the agent nick, version goes to history). markdown — as from guide_get (YAML header + text) or text only (other fields unchanged); or file — path from guide_get file=. Refused if the article changed after reading: baseRevision — revision from guide_get, "new" for a new article. Also refused if the text holds a clipped-output marker or got >30% shorter (allowShrink=true for an intended cut).',
+      'Save signed site guide with history. YAML+Markdown or text only (keeps metadata), or file from guide_get. Requires current baseRevision, "new" to create. Rejects clipped markers and >30% shrink unless allowShrink=true.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -757,7 +757,7 @@ const CORE = [
   {
     name: 'jar_find',
     description:
-      'Find files and classes in pack jars (snapshot cache, npm run pack:fetch). Pattern: path part, dotted class name (net.dries007.tfc.config) or glob (data/tfc/**/*.json, *Config.class). For classes prefer class_find, for text in files — jar_grep.',
+      'Find pack jar files/classes (pack:fetch cache): path part, dotted name or glob. Prefer class_find for classes, jar_grep for file text.',
     inputSchema: {
       type: 'object',
       properties: {

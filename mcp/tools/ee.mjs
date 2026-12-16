@@ -103,7 +103,7 @@ export const TOOLS = [
   {
     name: 'ee_circuit',
     description:
-      'Simulate EE circuits on real mod classes/solver outside game. Per-probe stats, L+C energy, optional time series. Elements: [name:] TYPE a b value [key=val], lines or semicolons; R/L/C/D/V/E/I, SI suffixes, gnd default ground. REQUIRED element/source semantics: docs/mcp-tool-details.md#ee_circuit.',
+      'EE circuit simulation on mod classes/solver: probe stats, L+C energy, time series. Elements: [name:] TYPE a b value [key=val], newline/semicolon, R/L/C/D/V/E/I, SI suffixes, ground gnd. REQUIRED semantics: docs/mcp-tool-details.md#ee_circuit.',
     inputSchema: {
       type: 'object',
       properties: {

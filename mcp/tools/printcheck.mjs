@@ -398,7 +398,7 @@ export const TOOLS = [
   {
     name: 'schematic_print_check',
     description:
-      'Print library schematics with schematicannon on full-pack stand; compare world, material spend and restart/reset. Groups: 1 ok, 2 not_in_pack, 3 hidden editor breakage, 4 unclear; includes cells/causes. json/save for machine output. Slow, call directly; needs pack:fetch. Details: docs/mcp-tool-details.md#schematic_print_check.',
+      'Full-pack schematicannon check: world/material spend/restart/reset, causes/cells. Groups: 1 ok, 2 not_in_pack, 3 hidden breakage, 4 unclear. json/save machine output. Slow, call directly; pack:fetch required. Details: docs/mcp-tool-details.md#schematic_print_check.',
     inputSchema: {
       type: 'object',
       properties: {

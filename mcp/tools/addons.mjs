@@ -439,7 +439,7 @@ export const TOOLS = [
   {
     name: 'addon_check',
     description:
-      'Release check of one addon: addon.json fields vs gradle.properties / build.sh and the jar (modId, version, items, sha256), the version record (addonVersions: changelog, status, jar uploaded), block ids, recipes (own items vs jar, others vs item library), icons in icons/, the site page (guide addon-<mod>: section, ::addon-block widgets, version mentioned, jar items not described), deployed version on the site. Edit the page with guide_get / guide_put.',
+      'Addon release audit: addon.json vs build metadata/jar (ids/version/items/hash), uploaded version/changelog/status, blocks/recipes/icons, site guide addon-<mod> (section/widgets/version/item coverage), deployed version. Edit guide with guide_get/put.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -482,7 +482,7 @@ export const TOOLS = [
   {
     name: 'addon_version_put',
     description:
-      'Write addon version with agent signature; create baseRevision="new", edit with current revision. Russian player changelog, status, checked/checkedNote, date, jar metadata. Upload jar separately with tfc admin addon upload. Beta/status rules: docs/mcp-tool-details.md#addon_version_put.',
+      'Signed addon version write: create baseRevision="new", edit current revision. Russian changelog; upload jar separately via tfc admin addon upload. Fields/status rules: docs/mcp-tool-details.md#addon_version_put.',
     inputSchema: {
       type: 'object',
       properties: {

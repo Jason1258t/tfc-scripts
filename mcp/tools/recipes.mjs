@@ -197,7 +197,7 @@ export const TOOLS = [
   {
     name: 'recipe_conflicts',
     description:
-      'Would a new recipe be intercepted by (or intercept) an existing recipe of the same type: shapeless — same input set (tags considered), shaped — same grid (mirror considered). Item vs tag overlap = item is a tag member; a tag absent from the tag index matches nothing. A recipe with the same id (would be replaced) is listed separately. Sources: mods, kubejs/data, KubeJS scripts, site datapacks (KubeJS removals applied). Give type + recipe JSON (or inputs/outputs) or an existing recipe id.',
+      'Recipe overlaps after KubeJS removals across mods/KubeJS/site: shapeless input sets or shaped grids with mirrors, including item/tag overlap (unknown tag matches nothing). Same-id replacement listed separately. Input: type+JSON or inputs/outputs, or existing id.',
     inputSchema: {
       type: 'object',
       properties: {

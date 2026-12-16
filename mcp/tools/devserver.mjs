@@ -518,7 +518,7 @@ export const TOOLS = [
   {
     name: 'addon_devserver',
     description:
-      'Run an addon test server (tools/<mod>/test-server.sh) — gradlew runServer with the mods its cp lines select under env (other script steps are reported, not run), wait for it, send RCON commands and return their replies plus error lines from run/check.log. A failed gradle build returns at once with the cause. Long (1–2 min), call directly only. Cross-platform (gradlew.bat on Windows), no python.',
+      'Addon gradlew runServer using test-server.sh env/cp selection (other steps only reported). RCON replies and run/check.log errors; build failure returns early. 1–2 min, call directly. Cross-platform, no Python.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -526,11 +526,9 @@ export const TOOLS = [
         commands: {
           type: 'array',
           items: { type: 'string' },
-          description: 'RCON commands to run once the server is up ("sleep N" — pause, seconds)',
+          description: 'RCON after startup; "sleep N" pauses N seconds',
         },
-        env: str(
-          'extra env KEY=VALUE per line, selects cp lines of test-server.sh (IE=1, CC=1, DESTROY=1, NO_EE=1, OLD_JAR=…, MODS=…); KEEP=1 keeps the world',
-        ),
+        env: str('KEY=VALUE lines selecting test-server.sh cp branches; KEEP=1 preserves world'),
         timeout: num('max seconds to wait for the server (240)'),
       },
       required: ['addon'],
@@ -540,22 +538,21 @@ export const TOOLS = [
   {
     name: 'pack_devserver',
     description:
-      'Run the whole pack on a production NeoForge dedicated server (scripts/pack-stand.mjs, stand in ~/.cache/tfc-plans/stand): current snapshot mods minus client-only ones, config, full KubeJS, flat world; RCON commands, then a summary — KubeJS script counts and errors, deduplicated latest.log errors, crash report. For checking KubeJS/datapack/addon changes against the full pack without the game. Slow (3–6 min, first run also installs NeoForge) — call directly only. Needs npm run pack:fetch.',
+      'Full-pack NeoForge server from cached snapshot, minus client-only mods; full config/KubeJS, flat world and RCON. Returns script counts, deduplicated errors/crash. Needs pack:fetch; 3–6 min plus first install, call directly.',
     inputSchema: {
       type: 'object',
       properties: {
         commands: {
           type: 'array',
           items: { type: 'string' },
-          description:
-            'RCON commands once the server is up ("sleep N" — pause, seconds), e.g. "reload", "kubejs reload server_scripts"',
+          description: 'RCON after startup; "sleep N" pauses N seconds',
         },
         mods: {
           type: 'array',
           items: { type: 'string' },
           description: 'own jar paths; replace pack jars with the same modId',
         },
-        overlay: str('folder copied over the run dir (kubejs/…, config/… — like a tfc admin propose overlay)'),
+        overlay: str('Game-dir overlay (kubejs/, config/, …)'),
         exclude: {
           type: 'array',
           items: { type: 'string' },
@@ -566,9 +563,9 @@ export const TOOLS = [
         failFast: {
           type: 'boolean',
           description:
-            'stop sending commands after the first failure (ASSERTFAIL, exception/syntax error, failOn, failed expect or negative check); untilLog is skipped. Commands also take "!cmd" — negative check, must fail — and "expect A=4.95±0.002 A+B-C=0±1e-7 B=5±1% C<=1e-11" — numbers (Name:1.5d / Name=1.5) from the last reply. Any of these turns on the scenario: summary line «Сценарий: ПРОЙДЕН|ПРОВАЛ», scenario.json (measured/expected/tolerance), failure — non-zero result; without them runs are unchanged',
+            'Stop on first scenario failure, skip untilLog. Commands accept !cmd and expect expressions; syntax/output: docs/mcp-tool-details.md#stand_submit',
         },
-        failOn: { type: 'array', items: { type: 'string' }, description: 'extra reply regexes that count as failure' },
+        failOn: { type: 'array', items: { type: 'string' }, description: 'Failure regexes on replies' },
         memory: str('-Xmx (6G)'),
         timeout: num('max seconds to boot (900)'),
       },
@@ -578,7 +575,7 @@ export const TOOLS = [
   {
     name: 'pack_client',
     description:
-      'Full-pack client on home-server via queue: title screen or world, PNGs, KubeJS/errors/crash summary and local logs. Combines stand_submit kind=client + stand_wait; slow (4–8 min + queue), call directly or submit asynchronously. direct bypasses queue for stand development only. Details: docs/mcp-tool-details.md#pack_client.',
+      'Queued full-pack client: menu/world PNGs, KubeJS/errors/crash summary, local logs. stand_submit client + stand_wait; 4–8 min + queue, call directly or submit async. direct only for stand development. Details: docs/mcp-tool-details.md#pack_client.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -591,10 +588,10 @@ export const TOOLS = [
           description: 'own jar paths added to mods/ (drop the pack version with exclude)',
         },
         exclude: { type: 'array', items: { type: 'string' }, description: 'drop snapshot jars by file name part' },
-        overlay: str('local folder copied over the game dir (config/…, kubejs/…, resourcepacks/…)'),
+        overlay: str('Game-dir overlay (config/, kubejs/, resourcepacks/, …)'),
         shots: num('screenshots (1)'),
         interval: num('seconds between screenshots (10)'),
-        settle: num('seconds after menu/world ready before first shot (20)'),
+        settle: num('Ready-to-shot delay, seconds (20)'),
         load: num('world loading-screen timeout seconds (300; software GL)'),
         timeout: num('max seconds to reach the menu/world (900)'),
         ready: str('regex on client.log that means ready (default: title screen, or player login with world)'),
@@ -603,7 +600,7 @@ export const TOOLS = [
         gameShots: {
           type: 'array',
           items: { type: 'string' },
-          description: 'plain filename prefixes of game/screenshots PNGs to copy to local results',
+          description: 'game/screenshots PNG prefixes to retrieve',
         },
         scene: str(
           'devtest scene (supply jar in mods): own TFC world, or inside world; ends on SCENE END, returns scene shots/logs',
@@ -613,8 +610,8 @@ export const TOOLS = [
           type: 'boolean',
           description: 'bypass the queue: run working-tree stand code over SSH (stand development)',
         },
-        note: str('what the run checks (shown in the queue)'),
-        images: num('how many last PNGs to return as images (2, max 4)'),
+        note: str('Check purpose shown in queue'),
+        images: num('Last PNG count (default 2, max 4)'),
       },
     },
     handler: packClient,
@@ -622,34 +619,30 @@ export const TOOLS = [
   {
     name: 'stand_submit',
     description:
-      'Queue frozen whole-pack server/client job; returns id, then stand_wait once until result (no log polling). Snapshot pinned at submission/inherited by chains. declaration submits standalone JSON graph; requestKey deduplicates, retry repeats frozen inputs. Details/scenario syntax: docs/mcp-tool-details.md#stand_submit.',
+      'Queue frozen server/client job, then stand_wait once; no polling. Snapshot pinned/inherited. declaration: standalone graph; requestKey deduplicates, retry preserves inputs. Details/scenarios: docs/mcp-tool-details.md#stand_submit.',
     inputSchema: {
       type: 'object',
       properties: {
-        declaration: str('local standalone graph JSON; freezes inputs for installed TFC_STAND_TARGET worker'),
-        requestKey: str('Idempotency key for declaration submission (default job SHA256); required for retry'),
-        retry: str(
-          'Terminal failed/cancelled standalone job id to retry with exactly the same inputs; requires requestKey',
-        ),
+        declaration: str('Standalone graph JSON path; freezes inputs for TFC_STAND_TARGET worker'),
+        requestKey: str('Declaration dedup key (default job SHA256); required for retry'),
+        retry: str('Failed/cancelled standalone id: retry frozen inputs; requires requestKey'),
         runtime: {
           type: 'string',
           enum: ['main', 'worktree'],
           description: 'main (default); worktree freezes/uploads local stand frontend sources',
         },
-        snapshot: str(
-          'optional exact pack snapshot id; default pins current at submission, inherits after/world/retry',
-        ),
+        snapshot: str('Exact snapshot id; default current at submit, inherited by chains/retries'),
         kind: { type: 'string', enum: ['server', 'client'], description: 'server or client stand' },
-        note: str('what the run checks (shown in the queue)'),
+        note: str('Check purpose shown in queue'),
         after: str('dependency job id; must pass or this job is cancelled'),
         saveWorld: {
           type: 'boolean',
-          description: 'keep the world after the run as a job artifact (world/ in the results)',
+          description: 'Save world/ as job artifact',
         },
         worldJob: str('copy saved world of successful terminal job; usually with after'),
-        wait: num('seconds to wait for the result in this call (0 — return the id at once)'),
-        until: str('with wait: also return early when a progress line matches this regex'),
-        images: num('client: how many last PNGs to return as images (2, max 4)'),
+        wait: num('Wait seconds (0: return id immediately)'),
+        until: str('with wait: also Return on progress regex match'),
+        images: num('client: Last PNG count (default 2, max 4)'),
         commands: {
           type: 'array',
           items: { type: 'string' },
@@ -659,15 +652,15 @@ export const TOOLS = [
         overlay: str('local folder copied over the run/game dir (kubejs/…, config/…)'),
         exclude: { type: 'array', items: { type: 'string' }, description: 'mods to drop: modId or file name part' },
         include: { type: 'array', items: { type: 'string' }, description: 'server: keep even if client-only' },
-        keep: { type: 'boolean', description: 'server: keep world/ (only within one staged run — usually useless)' },
+        keep: { type: 'boolean', description: 'Server: keep world/ within staged run' },
         levelType: str('server: level type (minecraft:flat; tfc:overworld — real TFC generation)'),
         failFast: {
           type: 'boolean',
           description:
             'server: stop scenario on first failure; commands support !cmd and expect expressions. Syntax: docs/mcp-tool-details.md#stand_submit',
         },
-        failOn: { type: 'array', items: { type: 'string' }, description: 'extra reply regexes that count as failure' },
-        untilLog: str('server: after commands wait for this regex in untilFile (logs/kubejs/server.log)'),
+        failOn: { type: 'array', items: { type: 'string' }, description: 'Failure regexes on replies' },
+        untilLog: str('Server: after RCON wait for regex in untilFile (logs/kubejs/server.log)'),
         untilFile: str('server: file for untilLog, relative to the run dir'),
         untilTimeout: num('server: max seconds for untilLog (1800)'),
         world: str(
@@ -675,14 +668,14 @@ export const TOOLS = [
         ),
         shots: num('screenshots (1)'),
         interval: num('seconds between screenshots (10)'),
-        settle: num('seconds after ready before the first screenshot (20)'),
-        load: num('with world: max seconds after login to wait for the loading screen to go (300)'),
+        settle: num('Ready-to-shot delay, seconds (20)'),
+        load: num('World load timeout after login, seconds (300)'),
         ready: str('regex on client.log that means ready'),
         ram: { type: 'boolean', description: 'run from /dev/shm' },
         gameShots: {
           type: 'array',
           items: { type: 'string' },
-          description: 'file name prefixes of in-game PNGs in game/screenshots to bring back',
+          description: 'game/screenshots PNG prefixes to retrieve',
         },
         scene: str(
           'client devtest scene (jar in mods): own world or world/worldJob; SCENE END finishes; returns scene shots/logs',
@@ -716,7 +709,7 @@ export const TOOLS = [
           'run: max seconds from launch to SCENE END (1500; chain steps use their own); job: seconds to wait (1800)',
         ),
         wait: num('run: also wait and judge right here up to N seconds (0 — return the job id)'),
-        note: str('what the run checks (shown in the queue)'),
+        note: str('Check purpose shown in queue'),
       },
     },
     handler: addonStand,
@@ -724,15 +717,15 @@ export const TOOLS = [
   {
     name: 'stand_wait',
     description:
-      'Wait for a stand queue job on home-server (long-poll on the host) until it finishes, or until a progress line matches until, or timeout. Returns state, queue place, new progress lines (stand stages, not the raw game log) and, when finished, the summary + PNGs; logs are copied to ~/.cache/tfc-plans/stand-queue/<id> on the Mac. One call per wait — do not poll. From a shell in the background: node scripts/mcp-call.mjs tfc-pack stand_wait \'{"id":"…"}\' --timeout 1800.',
+      'Long-poll stand job until completion, until progress regex or timeout. Returns queue/state/new stage lines; completion adds summary/PNGs and local logs in ~/.cache/tfc-plans/stand-queue/<id>. One call, no polling; shell timeout 1800.',
     inputSchema: {
       type: 'object',
       properties: {
         id: str('job id from stand_submit'),
         timeout: num('max seconds to wait (600, max 3600)'),
         since: num('progress seq already seen (from the previous answer)'),
-        until: str('return early when a progress line matches this regex'),
-        images: num('how many last PNGs to return as images (2, max 4)'),
+        until: str('Return on progress regex match'),
+        images: num('Last PNG count (default 2, max 4)'),
       },
       required: ['id'],
     },

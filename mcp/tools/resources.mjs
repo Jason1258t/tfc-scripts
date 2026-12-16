@@ -1019,7 +1019,7 @@ export const TOOLS = [
   {
     name: 'model_render',
     description:
-      'Render block/item/model/GeckoLib as PNG without a client; text shows model/texture sources and warnings. addon selects worktree resources. EE Extras caps/panelInsets support compare/beforeAddon; task attaches evidence (write). Geometry and options: docs/mcp-tool-details.md#model_render.',
+      'Block/item/model/GeckoLib PNG plus sources/warnings; addon selects worktree. EE caps/panelInsets compare via beforeAddon; task attaches evidence (write). Options: docs/mcp-tool-details.md#model_render.',
     inputSchema: {
       type: 'object',
       properties: {

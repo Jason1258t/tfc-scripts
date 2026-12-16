@@ -603,7 +603,7 @@ export const TOOLS = [
   {
     name: 'map_point',
     description:
-      'TFC Real World world point: block X/Z ↔ latitude/longitude (same projection as the site), nearest cities and region (by geo.json cities), land/sea, average TFC climate (temperature, rainfall, variation, Köppen class — mod code koppen_from_map, from bytecode), altitude correction for y, distance and direction from spawn. Scale, profile and spawn — from the server config.',
+      'RealWorld block X/Z ↔ lat/lon using site projection: cities/region, land/sea, bytecode-derived TFC climate/Köppen, Y correction, spawn distance/direction. Scale/profile/spawn from server config.',
     inputSchema: {
       type: 'object',
       properties: { ...pointProps, y: numIn('block height — temperature at this altitude') },
@@ -613,14 +613,14 @@ export const TOOLS = [
   {
     name: 'map_rocks',
     description:
-      'Which rocks and ore veins are possible at a point: area type from mod maps (sea/land, hotspots, elevation) → TFC preset rock layers by depth with shares → veins (reference ores) in those rocks. The world seed picks the exact rock — the tool gives options, not an answer.',
+      'Possible rock layers/shares and ore veins from mod maps/TFC preset at a point. Seed determines exact rock; returns options only.',
     inputSchema: { type: 'object', properties: { ...pointProps, ...paging } },
     handler: mapRocks,
   },
   {
     name: 'map_find',
     description:
-      "Find a place: city, country, region or continent (Russian/English name from the mod's geo.json) → latitude/longitude and block X/Z in our world, region path, distance and direction from spawn. For a country/region — its cities.",
+      'Russian/English geo.json city/country/region/continent → lat/lon, block X/Z, region path and spawn distance/direction. Regions/countries include cities.',
     inputSchema: {
       type: 'object',
       properties: { query: str('city, country or region name'), ...paging },
@@ -631,7 +631,7 @@ export const TOOLS = [
   {
     name: 'map_regions',
     description:
-      'Block rectangle → save region files r.X.Z.mca (region — blocks, entities — entities, poi — portals/beds) with the dimension folder (DIM-1, DIM1, dimensions/…) and ready PowerShell commands: list, copy, delete (delete commented out). For resetting an area or moving a piece of the world.',
+      'Block rectangle → region/entity/poi .mca paths with dimension folder and PowerShell list/copy/commented-delete commands for reset or transfer.',
     inputSchema: {
       type: 'object',
       properties: {

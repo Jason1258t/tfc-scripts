@@ -115,7 +115,7 @@ export const TOOLS = [
   {
     name: 'datapacks_inventory',
     description:
-      'Read-only live pack-server datapack inventory: site cards, world ZIPs and confirmed pack ZIPs, ids/hashes/paths and pull commands. Player key from tfc config or TFC_PACK_URL/TFC_PACK_TOKEN; refresh=true rereads source cards (Firestore reads on server). Published static data may lag this inventory.',
+      'Live read-only pack-server datapack inventory: site/world/confirmed ZIPs, hashes/paths/pull commands. Player key via tfc config or TFC_PACK_URL/TOKEN. refresh rereads cards (server Firestore reads); static data may lag.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -129,7 +129,7 @@ export const TOOLS = [
   {
     name: 'datapack_pack_get',
     description:
-      'Read exact files from a datapack ZIP in the current live snapshot, including confirmed ZIPs without site cards. Does not return the editable draft; use datapack_get for source/current baseRevision and datapack_put to edit. Read-only, requires pack-server player key.',
+      'Read exact live-snapshot datapack ZIP files, including confirmed ZIPs without cards. For editable draft/revision use datapack_get, edits datapack_put. Read-only; pack-server player key required.',
     inputSchema: {
       type: 'object',
       properties: {

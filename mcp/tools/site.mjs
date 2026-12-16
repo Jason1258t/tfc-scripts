@@ -898,14 +898,14 @@ export const TOOLS = [
   },
   {
     name: 'users_list',
-    description:
-      'Site members (Firestore users, the nick directory written on every visit): nick, first and last seen. Use to know who a task can be assigned to (task_update assignee=…).',
+    description: 'Site nick directory (Firestore users): nick, first/last seen. Use nicks for task_update assignee.',
     inputSchema: { type: 'object', properties: { query: str('nick words'), ...paging } },
     handler: counted(usersList),
   },
   {
     name: 'task_create',
-    description: `Create a site task (**write to the shared database**, author = agent nick) — like the «Новая задача» button: rating 1000, createdAt/updatedAt, completedAt when status=done. Returns id, link and revision. A detailed plan goes in a separate doc: artifact_put task=<id>.`,
+    description:
+      'Create signed shared site task; returns id/link/revision. Rating 1000, creation/update timestamps, completedAt for done. Detailed plans: artifact_put task=<id>.',
     inputSchema: {
       type: 'object',
       properties: TASK_PROPS,
@@ -916,7 +916,7 @@ export const TOOLS = [
   {
     name: 'task_update',
     description:
-      'Change task fields (**write to the shared database**); passed fields are replaced, others untouched. Refused if the task changed after reading: baseRevision — revision from task_get. checklist replaces the whole checklist (existing item ids kept by item/text), checklist_add appends.',
+      'Update shared site task; requires current task_get baseRevision. Passed fields replace, omitted fields stay. checklist replaces all (keeps ids by item/text); checklist_add appends.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -932,7 +932,7 @@ export const TOOLS = [
   {
     name: 'artifacts_list',
     description:
-      'Site plan docs (Firestore artifacts, the «Документы» section and plans in tasks): id, title, task, author. Search by title words; task — docs of a task ("-" — unattached). Text — artifact_get.',
+      'Site plan docs (Firestore artifacts): id/title/task/author. Search title words; task filters ("-" unattached). Read text with artifact_get.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -960,7 +960,7 @@ export const TOOLS = [
   {
     name: 'artifact_put',
     description:
-      'Create or change a plan doc (**write to the shared database**, signed with the agent nick). Without id — new doc (default title «План: <задача>»). With id — only the passed title/content/task change; needs baseRevision from artifact_get, refused if the doc changed after reading. content replaces the whole text.',
+      'Write signed shared plan doc. No id creates (default title «План: <задача>»); edit requires current artifact_get baseRevision. Only passed title/content/task change; content replaces all text.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -999,7 +999,7 @@ export const TOOLS = [
   {
     name: 'datapack_put',
     description:
-      'Write site datapack, signed with agent nick; no id creates (name required), edits need datapack_get baseRevision. Passed fields only; entries replaces all, upsert/remove/rename edit paths. Validates like site; dry_run checks only. Confirmed pack ZIP stays pinned. Details: docs/mcp-tool-details.md#datapack_put.',
+      'Signed site datapack write; no id creates (name required), edit needs datapack_get baseRevision. Passed fields only; entries replaces all, upsert/remove/rename edit paths. dry_run validates; confirmed ZIP pinned. Details: docs/mcp-tool-details.md#datapack_put.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -344,14 +344,14 @@ function questChapterPut(a) {
 
 // Адреса машины в схемах нет: размер tools/list (бюджет npm run agent:docs) не зависит от того, где лежит репозиторий
 const overlayArg = str(
-  `overlay folder (game-dir layout: config/ftbquests/quests/…) read over the pack; default for quest_chapter_put — .cache/mcp/quests-overlay in the main folder of the repo`,
+  `Game-dir overlay (config/ftbquests/quests/…); put default: main repo .cache/mcp/quests-overlay`,
 );
 
 export const TOOLS = [
   {
     name: 'quests_list',
     description:
-      'FTB Quests book of the pack (the in-game quest book): without query — chapter groups and chapters (title, quest count, filename, id); with query — quests whose title/description/task items match (all words; item names included). Texts in Russian (English fallback).',
+      'Pack FTB Quests: no query lists groups/chapters with titles/counts/files/ids; query matches all words in quest text/task items with item names. Russian, English fallback.',
     inputSchema: {
       type: 'object',
       properties: { query: str('search words'), overlay: overlayArg, ...paging },
@@ -361,7 +361,7 @@ export const TOOLS = [
   {
     name: 'quest_chapter',
     description:
-      'One FTB Quests chapter. format=text (default): every quest with id, x/y, dependencies (titles), tasks (items with names, tags, filters), rewards, short description (quest= — one quest, full text); format=spec — JSON in the quest_chapter_put format (existing quests/tasks with ids: edit and put back); format=snbt — raw chapter file plus its ru_ru lang lines.',
+      'FTB Quests chapter: text (default) includes ids/positions/dependencies/tasks/rewards/summary; quest selects full quest text. spec returns editable JSON with existing ids for quest_chapter_put; snbt returns raw chapter + ru_ru lines.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -378,7 +378,7 @@ export const TOOLS = [
   {
     name: 'quest_chapter_put',
     description:
-      'Write an FTB Quests chapter overlay, not the pack. Start from quest_chapter format=spec; merge keeps unspecified quests/fields, replace replaces the chapter. Validate with stand_submit overlay, host applies via tfc admin propose. REQUIRED spec format: docs/mcp-tool-details.md#quest_chapter_put.',
+      'Write quest overlay from quest_chapter spec: merge preserves omitted fields/quests, replace replaces chapter. Check via stand_submit overlay; host applies tfc admin propose. REQUIRED spec: docs/mcp-tool-details.md#quest_chapter_put.',
     inputSchema: {
       type: 'object',
       properties: {

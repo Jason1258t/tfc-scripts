@@ -704,7 +704,7 @@ export const TOOLS = [
   {
     name: 'bytecode',
     description:
-      'Read bytecode without JDK: method outline or method regex → source-line op stream; diff → compare versions. jar accepts pack mod/jar, minecraft, candidate:<file>, local jar/classes folder/.class. For source use decompile. Details: docs/mcp-tool-details.md#bytecode.',
+      'Bytecode without JDK: method outline or source-line ops; diff compares versions. Accepts pack/candidate/local jars or classes. Source: decompile. Details: docs/mcp-tool-details.md#bytecode.',
     inputSchema: {
       type: 'object',
       properties: {

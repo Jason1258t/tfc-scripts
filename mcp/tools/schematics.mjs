@@ -1113,7 +1113,7 @@ export const TOOLS = [
   {
     name: 'schematics_list',
     description:
-      'Create schematics in the site library (via the pack server, 0 Firestore reads): name, file, size, blocks, replacements, description, site link, background print-check status (0 queued with position / 1 prints fully / 2 not in pack / 3 broken / 4 unclear, date, pack snapshot). Search by words in id/name/file name/author/description/replacements; words not found there are searched in the blocks of each schematic (ids and Russian names; sources are downloaded once and cached).',
+      'Site Create schematic library via pack server (0 Firestore reads): metadata/replacements/link and print status (0 queued, 1 ok, 2 absent from pack, 3 broken, 4 unclear), date/snapshot. Search metadata then block ids/Russian names; sources cached.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1132,7 +1132,7 @@ export const TOOLS = [
   {
     name: 'schematic_get',
     description:
-      'Read library .nbt: summary/revision/print status; sections palette, blocks, nbt, print; y layer, pos block NBT. edited applies replacements/shape; save writes edited file by default. fresh=true reads current revision from Firestore before edits. Details: docs/mcp-tool-details.md#schematic_get.',
+      'Library .nbt/revision/print status; palette/blocks/nbt/print sections, y/pos filters. edited applies replacements/shape; save defaults edited. Before editing use fresh=true. Details: docs/mcp-tool-details.md#schematic_get.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1154,7 +1154,7 @@ export const TOOLS = [
   {
     name: 'schematic_print_recheck',
     description:
-      'Put library schematics back into the background print-check queue (pack server POST /print-checks/recheck, admin key; 0 Firestore reads): id (one or a list) or all=true. The worker on home-server drains the queue every 10 min; answers with the new queue positions. Use after a harness fix or a manual review; edits of the schematic, a new snapshot or addon requeue by themselves.',
+      'Requeue library print checks via admin pack-server API (0 Firestore reads): id(s) or all=true; returns positions. Worker drains every 10 min. For harness fixes/manual review; edits/snapshot/addon changes requeue automatically.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1167,7 +1167,7 @@ export const TOOLS = [
   {
     name: 'schematic_render',
     description:
-      'Schematic as a PNG: view=iso (isometric, default), top (top-down height map), layer (one Y layer, cells). Block colours are averaged from block models; partial block shapes are not drawn (exact 3D view is on the site). Library schematic by id (with replacements by default; shape=true — also crop/platform) or a local .nbt (file=) to check before upload.',
+      'Schematic PNG: iso (default), top height map or Y layer. Averaged model colours omit partial shapes; exact 3D is on site. Library id applies replacements by default, shape adds crop/platform; file accepts local .nbt.',
     inputSchema: {
       type: 'object',
       properties: {

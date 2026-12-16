@@ -1454,7 +1454,7 @@ export const TOOLS = [
   {
     name: 'class_find',
     description:
-      'Find classes in all pack jars (incl. nested jar-in-jar): name part, full name or glob (*Furnace*, net.dries007.tfc.**.Firepit*). Class kind, parent, jar and mod; mixin targets.',
+      'Find pack classes including nested jars by name part, full name or glob. Returns kind, parent, jar/mod and mixin targets.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1472,7 +1472,7 @@ export const TOOLS = [
   {
     name: 'class_info',
     description:
-      'Class from bytecode: jar and mod (and other jars with the same class), ancestor chain, interfaces, annotations, fields (with constants), methods with signatures and source line ranges (for crash stacks), mixins on this class and subclasses.',
+      'Bytecode class details: jars/mods, ancestors/interfaces, annotations, constant fields, method signatures/source lines, mixins and subclasses.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1487,8 +1487,7 @@ export const TOOLS = [
   },
   {
     name: 'class_hierarchy',
-    description:
-      'Class hierarchy: ancestors (with mods) and all interfaces; down — tree of subclasses and implementations across the pack (who extends Block, who implements an interface).',
+    description: 'Pack class ancestors/interfaces with mods; down lists subclasses and implementations.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1506,7 +1505,7 @@ export const TOOLS = [
   {
     name: 'code_refs',
     description:
-      'Who uses it, from bytecode of all jars (method:line): class (extends, new, calls, fields, signatures, annotations and mixin targets), method or field (Owner#name, Owner.name, *#name — any owner; subtypes — also via subclasses) or a string in code ("tfc:metal/ingot", config key). Fields show write/read (access=write — who overwrites), each site shows the side: client (client package, @OnlyIn, client event) or an event that also fires for the client world. ~3–5 s over the pack.',
+      'Pack bytecode references with method:line and client/event side: class, method/field (Owner#name, Owner.name, *#name) or string. Includes inheritance, signatures, annotations, mixin targets; subtypes follows subclasses, access filters field read/write.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1527,7 +1526,7 @@ export const TOOLS = [
   {
     name: 'event_listeners',
     description:
-      'Who listens to a NeoForge event across the pack: @SubscribeEvent methods with this event (and its ancestors/subclasses), addListener(…) with lambdas and method refs, code side; plus KubeJS scripts — NativeEvents.onEvent/Java.loadClass with this class and KubeJS events (PlayerEvents.loggedIn etc.) that KubeJS dispatches from its own handler. ~3–6 s.',
+      'Pack NeoForge event listeners: @SubscribeEvent (event ancestors/subclasses), addListener lambdas/method refs and code side; KubeJS NativeEvents/Java.loadClass and dispatched script events.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1546,7 +1545,7 @@ export const TOOLS = [
   {
     name: 'mixins',
     description:
-      "Pack mixins. target — all mixins on a class by method (@Inject/@Redirect/@Overwrite/MixinExtras: where, at, priority, config) and possible conflicts; class — one mixin in full; mod/jar — a mod's mixins, configs, targets missing from the pack; no params — overview: targets without class, undeclared configs, classes mixed by several mods.",
+      'Pack mixins: target shows injections by method, at/priority/config and conflicts; class shows one mixin; mod/jar lists configs, mixins and missing targets. No args: missing targets, undeclared configs and shared targets.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1564,7 +1563,7 @@ export const TOOLS = [
   {
     name: 'decompile',
     description:
-      "Class source: mods — Vineflower decompilation (cache .cache/mcp/decompile), Minecraft+NeoForge — dev environment sources. method — only this method (regex), grep — lines. The header lists the mod's source lines per method (to match a crash stack).",
+      'Class source: Vineflower for mods (cached), dev sources for Minecraft/NeoForge. method regex or grep filters lines; header maps method source lines for crash stacks.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1581,8 +1580,7 @@ export const TOOLS = [
   },
   {
     name: 'jar_grep',
-    description:
-      'Search text in files of all jars (json, toml, mcmeta, lang, js, mixins.json, data/ and assets/), no classes: where an id, key or path is mentioned. path — glob on the file path (data/**/recipe/*.json), context — lines around.',
+    description: 'Search text across jar resources (not classes) by regex; path glob and context lines supported.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1601,7 +1599,7 @@ export const TOOLS = [
   {
     name: 'mods_check',
     description:
-      'Check pack dependencies from neoforge.mods.toml of all jars (incl. nested): missing required mod, wrong version, incompatible together, mod in two jars, same classes in two jars, minimum NeoForge version; dependencyOverrides from config/fml.toml applied. mod — its dependencies, who depends on it, what it bundles.',
+      'Pack dependency check from neoforge.mods.toml, including nested jars and fml.toml overrides: required/mismatched/incompatible/duplicate mods, duplicate classes, minimum NeoForge. mod scopes dependencies, dependents and bundled jars.',
     inputSchema: {
       type: 'object',
       properties: {

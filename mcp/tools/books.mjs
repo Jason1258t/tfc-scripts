@@ -205,7 +205,7 @@ export const TOOLS = [
   {
     name: 'books_list',
     description:
-      'In-game pack books: TFC field guide (Patchouli, with addon and pack KubeJS entries) and the Immersive Engineering manual (with addon sections). Without book — list of books (categories, entries, languages, entry sources); with book — table of contents: categories and entry ids.',
+      'Pack TFC/Patchouli and IE manuals, including addons/KubeJS. No book: books/languages/sources/counts; book: categories and entry ids.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -220,7 +220,7 @@ export const TOOLS = [
   {
     name: 'book_search',
     description:
-      'Full-text search in in-game book entries (all query words; Russian matched by stem; text in Russian, English where untranslated; recipes and items on pages with names). Answer: entry, category and matching lines.',
+      'Search in-game books by all words (Russian stems, English fallback), including named items/recipes. Returns entry/category and matching lines.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -237,7 +237,7 @@ export const TOOLS = [
   {
     name: 'book_entry',
     description:
-      'Whole in-game book entry as readable text: pages in order, links as [→ entry], keys and settings substituted, recipes/multiblocks/items — id with name and pack recipe status (removed by KubeJS etc.). Pages — offset/limit.',
+      'Readable in-game book entry: ordered pages, entry links, substituted keys/settings; recipe/multiblock/item ids, names and pack recipe status. offset/limit pages.',
     inputSchema: {
       type: 'object',
       properties: {

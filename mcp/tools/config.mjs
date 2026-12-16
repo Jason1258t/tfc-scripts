@@ -265,7 +265,7 @@ export const TOOLS = [
   {
     name: 'config_get',
     description:
-      'Mod settings with layers: world save > server serverconfig/ > pack config/ > default value from mod code. No params — list of files; file — keys of a file; key — key search (all files or within file). Unapplied edits (config_propose) are marked ⏳.',
+      'Mod config layers: world save > server serverconfig > pack config > code defaults. No args lists files; file lists keys; key searches within file/all. Marks unapplied config_propose edits.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -280,7 +280,7 @@ export const TOOLS = [
   {
     name: 'config_propose',
     description:
-      "Propose a pack config edit (TOML): writes Firestore configChanges, the host's files are not touched. The host reviews and applies with tfc admin changes pull (edits files in the game and server folders with a backup, tfc undo reverts). Key — full name from config_get (blocks.crops.cropGrowthModifier); type and range are checked against mod code. One record = one meaningful change (several keys together); note — why, in Russian. This is a write to the shared database.",
+      'Propose TOML edits in shared Firestore configChanges; host files unchanged until host applies with tfc admin changes pull (backup, tfc undo). Full keys from config_get; code validates types/ranges. One meaningful change per record, Russian note.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -386,7 +386,7 @@ export const TOOLS = [
   {
     name: 'kubejs_files',
     description:
-      'Pack KubeJS files (instance/kubejs/<layer>/…): line count and what public/kubejs.json parsed from each file (remove/replace rules, recipes, tags, items); warns if files are newer than the parse. Default — scripts; data/assets via folder or path.',
+      'Pack KubeJS files with line counts and parsed rules/recipes/tags/items; warns on stale parse. Default scripts; folder/path selects data/assets.',
     inputSchema: {
       type: 'object',
       properties: { ...where, limit: { type: 'integer' }, offset: paging.offset },
@@ -413,7 +413,7 @@ export const TOOLS = [
   {
     name: 'kubejs_read',
     description:
-      'Pack KubeJS file by lines (offset — start line, limit, grep) with marks on lines that public/kubejs.json parsed as a remove/replaceInput/replaceOutput rule, recipe, tag or own item, plus a list of those records.',
+      'Pack KubeJS file lines (offset/limit/grep), annotated with parsed removal/replacement rules, recipes, tags and items; includes matching records.',
     inputSchema: {
       type: 'object',
       properties: {

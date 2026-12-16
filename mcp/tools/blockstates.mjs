@@ -277,7 +277,7 @@ export const TOOLS = [
   {
     name: 'blockstate_check',
     description:
-      'Check block states against the site block models (block-models/<ns>.json: blockstate variants and multipart): block exists, each property/value is known, the variant for the combination exists (multipart — each property may come from its own part, counts matched parts). Local public/block-models of the main checkout, else the live site. For code that builds block states itself (building generator, schematics).',
+      'Validate block ids/property values and variant/multipart matches against local main public/block-models, else live site. Counts matched multipart parts; properties may come from separate parts.',
     inputSchema: {
       type: 'object',
       properties: {

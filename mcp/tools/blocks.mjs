@@ -630,7 +630,7 @@ export const TOOLS = [
   {
     name: 'lang_search',
     description:
-      'Search translations (ru_ru/en_us) of all jars, vanilla, pack KubeJS and resource packs: by key, id or text. Returns entry kind (block, item, entity, fluid/fluid_type, effect, biome, enchantment, …), id and mod; blocks get a «без предмета» mark. Finds blocks without items, entities, fluids, effects that items_search lacks.',
+      'Translations by key/id/text across jars, vanilla, KubeJS and resource packs (ru_ru/en_us). Returns kind/id/mod; marks blocks without items. Also finds entities/fluids/effects absent from items_search.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -657,7 +657,7 @@ export const TOOLS = [
   {
     name: 'loot_for',
     description:
-      'What drops: loot table by id (tfc:blocks/…, tfc:entities/deer) or by block/entity/chest id. Source with overrides resolved (later jar, kubejs/data), pools with counts and conditions in brief, nested tables, NeoForge global modifiers. raw — also the JSON.',
+      'Resolved loot table by table/block/entity/chest id: source (jar/kubejs overrides), pools/counts/conditions, nested tables and NeoForge modifiers. raw adds JSON.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -673,7 +673,7 @@ export const TOOLS = [
   {
     name: 'loot_sources',
     description:
-      'Where an item drops from: all loot tables (blocks, entities, chests, gameplay etc.) containing it directly, via a tag, via a nested table or a global modifier. Tag «#…» — tables with this tag or any of its items.',
+      'Loot tables yielding an item directly, by tag, nesting or global modifier. #tag matches the tag or any member; covers blocks/entities/chests/gameplay.',
     inputSchema: {
       type: 'object',
       properties: {

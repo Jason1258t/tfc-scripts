@@ -516,7 +516,7 @@ export const TOOLS = [
   {
     name: 'candidate_get',
     description:
-      'Inspect/register a candidate mod outside the pack index; no args lists candidates. Local path, Modrinth or URL. Download requires download=true and user approval (file/source/size); otherwise preview. Other jar tools accept candidate:<file>. Details: docs/mcp-tool-details.md#candidate_get.',
+      'Inspect/register local, Modrinth or URL candidate; no args lists. Download needs download=true + user approval of file/source/size. Jar tools accept candidate:<file>. Details: docs/mcp-tool-details.md#candidate_get.',
     inputSchema: {
       type: 'object',
       properties: {

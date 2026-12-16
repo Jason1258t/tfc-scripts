@@ -518,7 +518,7 @@ export const TOOLS = [
   {
     name: 'pack_updates',
     description:
-      'Pack update history (Firestore packUpdates, written on deploy): without id — feed with dates and summary; with id — the record: mods added/removed/updated, items, recipes, new recipe types; section — full list (items/recipes with kind, mods), mod changelog from Modrinth (changelog + mod), patch notes (notes). 10 min cache.',
+      'Firestore pack update history (10 min cache): no id lists summaries; id returns mod/item/recipe/type changes. section expands lists; changelog+mod fetches Modrinth notes, notes shows patch notes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -539,7 +539,7 @@ export const TOOLS = [
   {
     name: 'mods_freshness',
     description:
-      'How far behind each pack mod is: newest version for MC 1.21.1 NeoForge from Modrinth (by jar sha1) and CurseForge (by jar fingerprint), lag colour by the first differing number of x.y.z (red — x, orange — y, yellow — z/pre-release), newer betas, new required dependencies. Sorted red → orange → yellow → unknown → missing → ok. With mod — one mod plus changelogs of the releases newer than ours, oldest first (offset/limit page by version; beta=true adds betas), deps=true — dependency check of the new jar. Live, 10 min cache. Input for planning a full or partial pack update.',
+      'MC 1.21.1 NeoForge updates via Modrinth SHA1/CurseForge fingerprint (10 min cache). Lag: red major, orange minor, yellow patch/prerelease; then unknown/missing/ok. mod adds newer changelogs oldest first (offset/limit, beta); deps checks newest jar dependencies.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -552,7 +552,7 @@ export const TOOLS = [
         deps: {
           type: 'boolean',
           description:
-            'with mod: download the newest release jar (cached), check its neoforge.mods.toml (+ jar-in-jar) against the pack like mods_check, and who in the pack depends on the mod with ranges it would break',
+            'With mod: download/cache newest jar; mods_check-style nested dependencies and dependents with broken version ranges',
         },
         neoforge: str('with deps: server NeoForge version to check neoforge ranges against (e.g. 21.1.248)'),
         beta: {

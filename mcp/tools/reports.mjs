@@ -191,7 +191,7 @@ export const TOOLS = [
   {
     name: 'reports_list',
     description:
-      'Reports uploaded to the site: player logs and crash reports (`tfc report`, site «Разработка» → «Краш-репорты»/«Логи») and stand reports (dev #454, «Отчёты стенда»): id, type, files, author, note, stand verdict and decision. Newest first; cached 1 min.',
+      'Uploaded player logs/crashes and stand reports: id/type/files/author/note, verdict/decision. Newest first; 1 min cache.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -210,7 +210,7 @@ export const TOOLS = [
   {
     name: 'report_get',
     description:
-      'Fetch an uploaded report (id, «tfc-report:<id>» or …/dev?report=<id> link) into a local cache, unzip, list files with local paths and analyse the main file (crash report / hs_err, else the newest log) like log_analyze. file= — another file of the archive; mode=text — raw lines (offset/limit, query = regex filter); mode=none — only the list.',
+      'Download report by id, tfc-report:<id> or dev?report= link; unzip/cache and analyse crash/hs_err or newest log. file selects another entry; mode=text pages raw lines with regex query, none lists paths only.',
     inputSchema: {
       type: 'object',
       properties: {

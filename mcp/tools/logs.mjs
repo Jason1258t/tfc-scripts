@@ -752,18 +752,16 @@ export const TOOLS = [
   {
     name: 'log_analyze',
     description:
-      'Analyse a log or crash report (latest.log, debug.log, standalone KubeJS startup/server/client.log, crash-*.txt, .gz, game/server folder — takes the newest; or text — a pasted stack): deduplicated errors, stack → jar and mod, mixin handlers → mod, decoding NoSuchMethodError/missing class/mixin not applied/missing dependency/broken data and KubeJS scripts. Player IPs hidden.',
+      'Analyse logs/crashes (.gz, file, newest in game/server folder, or pasted text): deduplicated errors, stack/mixin to jar/mod, linkage/dependency/data/KubeJS diagnosis. Includes standalone KubeJS logs; hides player IPs.',
     inputSchema: {
       type: 'object',
       properties: {
         path: str('log/crash report file or game/server folder'),
         text: str('or the text itself (stack, log excerpt)'),
         level: str(
-          'error (default: ERROR/FATAL and important WARN), warn, all or timeline — game chronology: joins/leaves with coordinates, dimension changes, commands and replies, chat, deaths, saves, lag, errors after joining; LOD/recipe/JEI noise removed',
+          'error (default: ERROR/FATAL + important WARN), warn, all, timeline (joins/coords/dimensions/commands/chat/deaths/saves/lag/errors; removes LOD/recipe/JEI noise)',
         ),
-        query: str(
-          'regex, case-insensitive ((?i) allowed, not needed); in error/warn/all — only such messages, in timeline — extra lines added to events',
-        ),
+        query: str('Case-insensitive regex ((?i) optional): filters messages; timeline adds matching lines to events'),
         ...paging,
       },
     },

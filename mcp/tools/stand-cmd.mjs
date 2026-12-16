@@ -88,12 +88,12 @@ const TOOLS = [
   {
     name: 'stand_command',
     description:
-      'Build a stand-queue submit command line (npm run stand-queue -- submit server|client …) from run parameters. Read-only: returns the string only, does not submit anything. Use stand_submit/stand_wait to actually queue.',
+      'Build stand-queue submit server|client command only; read-only, no execution. To queue use stand_submit/stand_wait.',
     inputSchema: {
       type: 'object',
       properties: {
         kind: { type: 'string', enum: ['server', 'client'], description: 'server or client stand (default server)' },
-        note: str('what the run checks (shown in the queue)'),
+        note: str('Check purpose shown in queue'),
         commands: {
           type: 'array',
           items: { type: 'string' },
@@ -107,7 +107,7 @@ const TOOLS = [
         memory: str('-Xmx (server 6G, client 8G)'),
         levelType: str('server: level type (minecraft:flat; tfc:overworld)'),
         failFast: { type: 'boolean', description: 'stop on first failure' },
-        failOn: { type: 'array', items: { type: 'string' }, description: 'extra reply regexes that count as failure' },
+        failOn: { type: 'array', items: { type: 'string' }, description: 'Failure regexes on replies' },
         world: str('client: new[:preset], flat, or local save path with level.dat'),
         shots: num('screenshots'),
         interval: num('seconds between screenshots'),
@@ -117,7 +117,7 @@ const TOOLS = [
         ram: { type: 'boolean', description: 'run from /dev/shm' },
         gameShots: { type: 'array', items: { type: 'string' }, description: 'in-game screenshot prefixes' },
         scene: str('devtest scene name'),
-        wait: num('seconds to wait for the result in this call (0 — return the id at once)'),
+        wait: num('Wait seconds (0: return id immediately)'),
       },
     },
     handler: standCommand,
@@ -125,7 +125,7 @@ const TOOLS = [
   {
     name: 'ssh_command',
     description:
-      'Build an ssh command line to the worker host (home-server). Read-only: returns the string only, does not connect. Live ssh to master is not available from this environment — copy the string and run where you have access.',
+      'Build SSH command to home-server only; read-only, no connection. Run it where SSH access is available.',
     inputSchema: {
       type: 'object',
       properties: {

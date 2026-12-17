@@ -43,6 +43,8 @@ scripts/mcp/
   render.mjs        model rasteriser to PNG (model_render, texture_get) and CLI icon generator
   entityModels.mjs  entity model tools (ModelPart, pose); geoModels.mjs — GeckoLib models (.geo.json)
   renderer-runtime.mjs  TFC providers for mc-item-icons (renderer, drawn-by-code registry, fluids)
+  tools/logs.mjs       log_analyze: TFC index adapter over @jason1258t/mc-log-analyzer (parser/diagnostics in the
+                       library; jar/mod by stack, mixins, mod list — from the build index)
   ee/EeCircuit.java ee_circuit solver, run as `java <file>.java` (tools/ee.mjs wraps it)
   tools/<section>.mjs  section tools: code, disasm, logs, reports, pack, candidates, config, kubejs, books,
                       quests, blocks, blockstates, resources, site (tasks, groups, plan docs, datapacks with

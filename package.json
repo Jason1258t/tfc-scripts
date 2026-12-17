@@ -8,21 +8,22 @@
     "./*": "./*.mjs"
   },
   "dependencies": {
+    "@jason1258t/mc-block-models": "0.1.0",
+    "@jason1258t/mc-item-icons": "0.1.0",
+    "@jason1258t/mc-log-analyzer": "0.1.1",
     "@jason1258t/mc-resources": "0.1.0",
     "@tfc/cli": "1.1.0",
     "@tfc/core": "0.1.0",
+    "@tfc/minecraft-stand": "https://github.com/Jason1258t/minecraft-stand/releases/download/0.13.0/minecraft-stand-0.13.0.tar.gz",
     "@tfc/pack-server": "1.1.2",
     "adm-zip": "^0.6.1",
+    "css-module-audit": "0.1.0",
     "esbuild": "^0.28.2",
     "fflate": "^0.8.3",
+    "jvm-class-inspector": "0.1.0",
     "postject": "^1.0.0-alpha.6",
     "smol-toml": "^1.9.0",
     "typescript": "~6.0.2",
-    "yaml": "^2.9.1",
-    "@tfc/minecraft-stand": "https://github.com/Jason1258t/minecraft-stand/releases/download/0.13.0/minecraft-stand-0.13.0.tar.gz",
-    "css-module-audit": "0.1.0",
-    "jvm-class-inspector": "0.1.0",
-    "@jason1258t/mc-item-icons": "0.1.0",
-    "@jason1258t/mc-block-models": "0.1.0"
+    "yaml": "^2.9.1"
   }
 }

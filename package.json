@@ -21,6 +21,8 @@
     "yaml": "^2.9.1",
     "@tfc/minecraft-stand": "https://github.com/Jason1258t/minecraft-stand/releases/download/0.13.0/minecraft-stand-0.13.0.tar.gz",
     "css-module-audit": "0.1.0",
-    "jvm-class-inspector": "0.1.0"
+    "jvm-class-inspector": "0.1.0",
+    "@jason1258t/mc-item-icons": "0.1.0",
+    "@jason1258t/mc-block-models": "0.1.0"
   }
 }

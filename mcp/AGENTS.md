@@ -42,7 +42,7 @@ scripts/mcp/
   resources.mjs     client resource layers (resource packs, KubeJS, addons, jars, Minecraft), model with parent
   render.mjs        model rasteriser to PNG (model_render, texture_get) and CLI icon generator
   entityModels.mjs  entity model tools (ModelPart, pose); geoModels.mjs — GeckoLib models (.geo.json)
-  models/           drawn-by-code registry, one module per mod (index.mjs — GROUPS)
+  renderer-runtime.mjs  TFC providers for mc-item-icons (renderer, drawn-by-code registry, fluids)
   ee/EeCircuit.java ee_circuit solver, run as `java <file>.java` (tools/ee.mjs wraps it)
   tools/<section>.mjs  section tools: code, disasm, logs, reports, pack, candidates, config, kubejs, books,
                       quests, blocks, blockstates, resources, site (tasks, groups, plan docs, datapacks with

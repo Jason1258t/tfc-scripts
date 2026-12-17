@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { attachmentParts } from '../models/ee-extras-attachments.mjs';
+import { attachmentParts } from '../render.mjs';
 import { clinitValues, enumConstants, instructions, parseClass } from '../../mods/classfile.mjs';
 import { codeRefs, parseClassFull } from '../bytecode.mjs';
 import { classRecord, parseToml } from '../code-index.mjs';

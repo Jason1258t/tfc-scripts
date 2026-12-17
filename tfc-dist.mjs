@@ -215,7 +215,7 @@ async function bundle(work, version, { npm = false } = {}) {
   // Из ядра @tfc/core — только общие модули без импортов (tfc pull) и fflate
   const foreign = Object.keys(res.metafile.inputs).filter(
     (f) =>
-      !/^(cli|server\/pack-server\/lib)\/|^packages\/core\/src\/(datapackFiles|schematicFile|schematicBlockFixes|copycatPairs|nbt|addonVersions)\.ts$|(^|\/)node_modules\/fflate\/|^<define:/.test(
+      !/^(cli|server\/pack-server\/lib)\/|^packages\/core\/src\/(datapackFiles|schematicFile|schematicBlockFixes|copycatPairs|nbt|addonVersions)\.ts$|(^|\/)node_modules\/fflate\/|(^|\/)node_modules\/@jason1258t\/mc-structure-tools\/dist\/[^/]+\.js$|^<define:/.test(
         f,
       ),
   );

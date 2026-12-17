@@ -8,78 +8,46 @@
  *   5. ресурсы Minecraft (neoforge-<версия>-client-extra-aka-minecraft-resources.jar рядом с platform, см. jars.mjs)
  *      и самого NeoForge (assets/neoforge в jar platform).
  * Слой можно сузить до одного (addon / jar) — так resources_check смотрит, что даёт сам мод.
+ *
+ * Общие слои (dirLayer/zipLayer), имена ресурсов, поиск/JSON, модели, блокстейты и атласы берутся из
+ * @jason1258t/mc-resources; здесь остаются TFC-пути, общий индекс jar-модов и TFC-адаптер jarLayer.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  atlasSprites as libAtlasSprites,
+  dirLayer,
+  loadModel as libLoadModel,
+  zipLayer,
+} from '@jason1258t/mc-resources';
 import { WORK } from './data.mjs';
-import { jarList, jarToc, platform, platformAssets, readEntry, zipEntries, zipRead } from './jars.mjs';
+import { jarList, jarToc, platform, platformAssets, readEntry } from './jars.mjs';
 import { KUBEJS } from './tools/kubejs.mjs';
+
+// Имена ресурсов, поиск по слоям, JSON, модели, текстуры и блокстейты — ре-экспорт из пакета.
+// loadModel и atlasSprites ниже обёрнуты, чтобы сохранить прежний контракт и обход всех jar.
+export {
+  blockstatePath,
+  findResource,
+  modelPath,
+  parseState,
+  pickVariant,
+  readJsonRes,
+  resLoc,
+  resolveFaceTexture,
+  resolveTexture,
+  statePropsOf,
+  stateText,
+  texturePath,
+  whenMatches,
+} from '@jason1258t/mc-resources';
 
 const BASE = WORK;
 export const TOOLS_DIR = path.join(process.env.TFC_PACK_ROOT ?? BASE, 'tools');
 
-// ---------------------------------------------------------------- виды слоёв
+// ---------------------------------------------------------------- TFC-слой jar мода
 
-/** Папка с assets/: файлы перечисляются один раз (подпись — время изменения файлов не отслеживаем: читаем с диска) */
-function dirLayer(label, root, kind) {
-  return {
-    label,
-    kind,
-    root,
-    has: (p) => fs.existsSync(path.join(root, p)),
-    read: (p) => {
-      try {
-        return fs.readFileSync(path.join(root, p));
-      } catch {
-        return null;
-      }
-    },
-    list(prefix) {
-      const out = [];
-      const walk = (rel) => {
-        const abs = path.join(root, rel);
-        let names;
-        try {
-          names = fs.readdirSync(abs, { withFileTypes: true });
-        } catch {
-          return;
-        }
-        for (const d of names) {
-          const r = rel ? `${rel}/${d.name}` : d.name;
-          if (d.isDirectory()) walk(r);
-          else out.push(r);
-        }
-      };
-      walk(prefix.replace(/\/$/, ''));
-      return out;
-    },
-  };
-}
-
-const zipCache = new Map(); // файл → { mtime, byName }
-function zipLayer(label, file, kind) {
-  const toc = () => {
-    const mtime = fs.statSync(file).mtimeMs;
-    let c = zipCache.get(file);
-    if (!c || c.mtime !== mtime) {
-      c = { mtime, byName: new Map(zipEntries(file).map((e) => [e.name, e])) };
-      zipCache.set(file, c);
-    }
-    return c.byName;
-  };
-  return {
-    label,
-    kind,
-    has: (p) => toc().has(p),
-    read: (p) => {
-      const e = toc().get(p);
-      return e ? zipRead(file, e) : null;
-    },
-    list: (prefix) => [...toc().keys()].filter((n) => n.startsWith(prefix) && !n.endsWith('/')),
-  };
-}
-
-/** Jar мода из mods/ — через оглавление jars.mjs (кеш по времени файла) */
+/** Jar мода из mods/ — адаптер TFC поверх оглавления jars.mjs (кеш по времени файла) */
 function jarLayer(jar) {
   return {
     label: `jar ${jar}`,
@@ -234,223 +202,24 @@ export function platformLayers() {
  * Текстуры, которые атлас собирает при загрузке игры из палитры (источник paletted_permutations:
  * tfc:item/wood/boat + «_» + acacia → tfc:item/wood/boat_acacia) — файла нет, а в игре текстура есть.
  * Атласы всех паков и модов складываются, поэтому файлы atlases/ читаются из каждого jar, а не из первого.
+ * Общий слой kind='jars' раскладывается в отдельные TFC jar-слои: библиотечная atlasSprites читает атлас
+ * с одинаковым путём из каждого jar, а не только из первого по общему индексу.
  * Множество «ns:path».
  */
 export function atlasSprites(layers) {
-  const out = new Set();
-  const add = (buf) => {
-    let j;
-    try {
-      j = JSON.parse(buf.toString('utf8').replace(/^﻿/, ''));
-    } catch {
-      return;
-    }
-    for (const s of j?.sources ?? []) {
-      if (String(s.type ?? '').replace(/^minecraft:/, '') !== 'paletted_permutations') continue;
-      const sep = s.separator ?? '_';
-      for (const t of s.textures ?? [])
-        for (const k of Object.keys(s.permutations ?? {})) {
-          const { ns, path: p } = resLoc(t);
-          out.add(`${ns}:${p}${sep}${k}`);
-        }
-    }
-  };
-  const isAtlas = (p) => /^assets\/[^/]+\/atlases\/[^/]+\.json$/.test(p);
-  for (const l of layers) {
-    if (l.kind === 'jars') {
-      jarFor('');
-      for (const [p, jars] of jarIndex.byPath)
-        if (isAtlas(p)) for (const j of jars) add(readEntry(j, p)?.data ?? Buffer.alloc(0));
-    } else for (const p of l.list('assets/')) if (isAtlas(p)) add(l.read(p) ?? Buffer.alloc(0));
-  }
-  return out;
+  const expanded = layers.flatMap((l) => (l.kind === 'jars' ? jarList().map((jar) => jarLayer(jar)) : [l]));
+  return libAtlasSprites(expanded);
 }
-
-/** Файл из первого слоя, где он есть: { data, layer, from } или null */
-export function findResource(layers, p) {
-  for (const l of layers) {
-    const data = l.read(p);
-    if (data) return { data, layer: l, from: l.which ? `jar ${l.which(p)}` : l.label };
-  }
-  return null;
-}
-
-// ---------------------------------------------------------------- имена ресурсов
-
-/** «ns:path» → { ns, path }; без namespace — minecraft */
-export function resLoc(id, def = 'minecraft') {
-  const s = String(id ?? '').trim();
-  const i = s.indexOf(':');
-  return i < 0 ? { ns: def, path: s } : { ns: s.slice(0, i), path: s.slice(i + 1) };
-}
-
-export const modelPath = (id) => {
-  const { ns, path: p } = resLoc(id);
-  return `assets/${ns}/models/${p}.json`;
-};
-export const texturePath = (id) => {
-  const { ns, path: p } = resLoc(id);
-  return `assets/${ns}/textures/${p}.png`;
-};
-export const blockstatePath = (id) => {
-  const { ns, path: p } = resLoc(id);
-  return `assets/${ns}/blockstates/${p}.json`;
-};
-
-export function readJsonRes(layers, p) {
-  const r = findResource(layers, p);
-  if (!r) return null;
-  try {
-    // Модели и блокстейты бывают с комментариями и BOM — как у GSON в lenient-режиме, снимаем
-    const text = r.data.toString('utf8').replace(/^﻿/, '');
-    return { ...r, json: JSON.parse(text) };
-  } catch (e) {
-    return { ...r, json: null, error: e.message };
-  }
-}
-
-// ---------------------------------------------------------------- модели: parent и текстуры
-
-const BUILTIN = new Set(['builtin/generated', 'builtin/entity', 'builtin/missing']);
 
 /**
  * Модель с цепочкой parent: { id, chain: [{ id, from }], textures (слитые), elements (ближайшие), display (слитые
  * по ключу), generated (предмет из слоёв текстур), entity (рисуется кодом), missing: [id], loader, children }.
+ * Библиотечная loadModel всегда содержит nullable-поля loaderJson и overrides; убираем их при null,
+ * чтобы результат совпадал с прежним контрактом TFC (полей нет, если модель их не задала).
  */
 export function loadModel(layers, id) {
-  const out = {
-    id,
-    chain: [],
-    textures: {},
-    elements: null,
-    display: {},
-    generated: false,
-    entity: false,
-    missing: [],
-    errors: [],
-    loader: null,
-    children: null,
-  };
-  let cur = id;
-  const seen = new Set();
-  while (cur) {
-    const { ns, path: p } = resLoc(cur);
-    const key = `${ns}:${p}`;
-    if (seen.has(key)) {
-      out.errors.push(`цикл parent на ${key}`);
-      break;
-    }
-    seen.add(key);
-    if (BUILTIN.has(p) && ns === 'minecraft') {
-      out.chain.push({ id: key, from: 'встроенная' });
-      if (p === 'builtin/generated') out.generated = true;
-      if (p === 'builtin/entity') out.entity = true;
-      break;
-    }
-    const r = readJsonRes(layers, modelPath(key));
-    if (!r) {
-      out.missing.push(key);
-      break;
-    }
-    out.chain.push({ id: key, from: r.from });
-    if (!r.json) {
-      out.errors.push(`${key}: JSON не разобрался (${r.error})`);
-      break;
-    }
-    const m = r.json;
-    for (const [k, v] of Object.entries(m.textures ?? {})) if (!(k in out.textures)) out.textures[k] = v;
-    if (!out.elements && Array.isArray(m.elements)) out.elements = m.elements;
-    for (const [k, v] of Object.entries(m.display ?? {})) if (!(k in out.display)) out.display[k] = v;
-    // overrides — у ближайшей модели (предметы с состояниями: заряд, наполнение)
-    if (!out.overrides && Array.isArray(m.overrides)) out.overrides = m.overrides;
-    if (!out.loader && m.loader) {
-      out.loader = m.loader;
-      out.loaderJson = m; // поля загрузчика: model (obj), base/perspectives, children, base_name…
-      if (m.children) out.children = m.children;
-    }
-    cur = typeof m.parent === 'string' ? m.parent : null;
-  }
+  const out = libLoadModel(layers, id);
+  if (out.loaderJson === null) delete out.loaderJson;
+  if (out.overrides === null) delete out.overrides;
   return out;
-}
-
-/** Текстура по ссылке: «#side» → textures.side; готовый ResourceLocation остаётся как есть. */
-export function resolveTexture(textures, ref) {
-  let r = ref;
-  for (let i = 0; i < 16 && typeof r === 'string' && r.startsWith('#'); i++) r = textures[r.slice(1)];
-  if (r && typeof r === 'object') r = r.sprite;
-  return typeof r === 'string' && !r.startsWith('#') ? r : null;
-}
-
-/** faces.texture — ключ textures с «#» или без него, по правилам BlockModel.getMaterial. */
-export function resolveFaceTexture(textures, ref) {
-  if (typeof ref !== 'string') return null;
-  return resolveTexture(textures, ref.startsWith('#') ? ref : `#${ref}`);
-}
-
-// ---------------------------------------------------------------- блокстейты
-
-/** «facing=north,roll=false» → { facing: 'north', roll: 'false' } */
-export function parseState(s) {
-  const out = {};
-  for (const part of String(s ?? '').split(',')) {
-    const [k, v] = part.split('=').map((x) => x?.trim());
-    if (k && v != null) out[k] = v;
-  }
-  return out;
-}
-export const stateText = (st) =>
-  Object.entries(st)
-    .map(([k, v]) => `${k}=${v}`)
-    .join(',');
-
-/** Подходит ли условие multipart «when» к состоянию */
-export function whenMatches(when, st) {
-  if (!when) return true;
-  if (Array.isArray(when.OR)) return when.OR.some((w) => whenMatches(w, st));
-  if (Array.isArray(when.AND)) return when.AND.every((w) => whenMatches(w, st));
-  return Object.entries(when).every(([k, v]) => {
-    const neg = String(v).startsWith('!');
-    const vals = String(v).replace(/^!/, '').split('|');
-    return neg ? !vals.includes(st[k]) : vals.includes(st[k]);
-  });
-}
-
-/** Свойства и значения, упомянутые в блокстейте: Map(свойство → Set(значения)) */
-export function statePropsOf(bs) {
-  const props = new Map();
-  const add = (k, v) => (props.get(k) ?? props.set(k, new Set()).get(k)).add(String(v));
-  for (const key of Object.keys(bs.variants ?? {})) for (const [k, v] of Object.entries(parseState(key))) add(k, v);
-  const walk = (w) => {
-    if (!w) return;
-    if (Array.isArray(w.OR)) return w.OR.forEach(walk);
-    if (Array.isArray(w.AND)) return w.AND.forEach(walk);
-    for (const [k, v] of Object.entries(w)) for (const x of String(v).replace(/^!/, '').split('|')) add(k, x);
-  };
-  for (const p of bs.multipart ?? []) walk(p.when);
-  return props;
-}
-
-const firstModel = (v) => (Array.isArray(v) ? v[0] : v);
-
-/** Модели блокстейта для состояния: [{ model, x, y, uvlock }], ключ варианта */
-export function pickVariant(bs, want) {
-  if (bs.variants) {
-    const keys = Object.keys(bs.variants);
-    const key =
-      keys.find(
-        (k) =>
-          Object.entries(parseState(k)).every(([p, v]) => want[p] == null || want[p] === v) &&
-          Object.keys(want).every((p) => p in parseState(k) || !k),
-      ) ??
-      keys.find((k) => Object.entries(want).every(([p, v]) => parseState(k)[p] === v)) ??
-      keys[0];
-    const v = firstModel(bs.variants[key]);
-    return { key, parts: v ? [v] : [] };
-  }
-  // multipart: свойства без значения — первое упомянутое значение
-  const st = { ...want };
-  for (const [k, vals] of statePropsOf(bs)) if (st[k] == null) st[k] = [...vals][0];
-  const parts = [];
-  for (const p of bs.multipart ?? []) if (whenMatches(p.when, st)) parts.push(...[p.apply].flat().slice(0, 1));
-  return { key: stateText(st), parts };
 }

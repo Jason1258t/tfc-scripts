@@ -8,6 +8,7 @@
     "./*": "./*.mjs"
   },
   "dependencies": {
+    "@jason1258t/mc-resources": "0.1.0",
     "@tfc/cli": "1.1.0",
     "@tfc/core": "0.1.0",
     "@tfc/pack-server": "1.1.2",

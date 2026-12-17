@@ -13,100 +13,11 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
+import { zipEntries, zipRead } from '@jason1258t/mc-resources';
 import { MODS, WORK, mods } from './data.mjs';
 
-/** Источник байтов zip: файл на диске или буфер (вложенный jar) */
-function source(src) {
-  if (Buffer.isBuffer(src))
-    return { size: src.length, read: (buf, pos) => src.copy(buf, 0, pos, pos + buf.length), close() {} };
-  const fd = fs.openSync(src, 'r');
-  return {
-    size: fs.fstatSync(fd).size,
-    read: (buf, pos) => fs.readSync(fd, buf, 0, buf.length, pos),
-    close: () => fs.closeSync(fd),
-  };
-}
-
-/** Записи zip: { name, method, csize, size, off }; file — путь или Buffer */
-export function zipEntries(file) {
-  const src = source(file);
-  const fd = { read: (buf, pos) => src.read(buf, pos) };
-  try {
-    const size = src.size;
-    const tailLen = Math.min(size, 65557);
-    const tail = Buffer.alloc(tailLen);
-    fd.read(tail, size - tailLen);
-    let eocd = -1;
-    for (let i = tailLen - 22; i >= 0; i--)
-      if (tail.readUInt32LE(i) === 0x06054b50) {
-        eocd = i;
-        break;
-      }
-    if (eocd < 0) throw new Error(`${Buffer.isBuffer(file) ? 'вложенный jar' : path.basename(file)}: не zip`);
-    let count = tail.readUInt16LE(eocd + 10);
-    let cdSize = tail.readUInt32LE(eocd + 12);
-    let cdOff = tail.readUInt32LE(eocd + 16);
-    if ((cdOff === 0xffffffff || count === 0xffff) && eocd >= 20 && tail.readUInt32LE(eocd - 20) === 0x07064b50) {
-      const z = Buffer.alloc(56);
-      fd.read(z, Number(tail.readBigUInt64LE(eocd - 20 + 8)));
-      count = Number(z.readBigUInt64LE(32));
-      cdSize = Number(z.readBigUInt64LE(40));
-      cdOff = Number(z.readBigUInt64LE(48));
-    }
-    const cd = Buffer.alloc(cdSize);
-    fd.read(cd, cdOff);
-    const out = [];
-    for (let p = 0; p + 46 <= cd.length && cd.readUInt32LE(p) === 0x02014b50;) {
-      const nameLen = cd.readUInt16LE(p + 28);
-      const extraLen = cd.readUInt16LE(p + 30);
-      const commentLen = cd.readUInt16LE(p + 32);
-      const e = {
-        name: cd.toString('utf8', p + 46, p + 46 + nameLen),
-        method: cd.readUInt16LE(p + 10),
-        csize: cd.readUInt32LE(p + 20),
-        size: cd.readUInt32LE(p + 24),
-        off: cd.readUInt32LE(p + 42),
-      };
-      // ZIP64: настоящие размеры и смещение — в доп. поле 0x0001, по порядку, только у полей с 0xffffffff
-      for (let x = p + 46 + nameLen; x + 4 <= p + 46 + nameLen + extraLen;) {
-        const id = cd.readUInt16LE(x);
-        const len = cd.readUInt16LE(x + 2);
-        if (id === 1) {
-          let q = x + 4;
-          for (const k of ['size', 'csize', 'off'])
-            if (e[k] === 0xffffffff) {
-              e[k] = Number(cd.readBigUInt64LE(q));
-              q += 8;
-            }
-        }
-        x += 4 + len;
-      }
-      if (!e.name.endsWith('/')) out.push(e);
-      p += 46 + nameLen + extraLen + commentLen;
-    }
-    return out;
-  } finally {
-    src.close();
-  }
-}
-
-/** Содержимое записи zip; file — путь или Buffer */
-export function zipRead(file, e) {
-  const src = source(file);
-  try {
-    const h = Buffer.alloc(30);
-    src.read(h, e.off);
-    const start = e.off + 30 + h.readUInt16LE(26) + h.readUInt16LE(28);
-    const data = Buffer.alloc(e.csize);
-    src.read(data, start);
-    if (e.method === 0) return data;
-    if (e.method === 8) return zlib.inflateRawSync(data);
-    throw new Error(`сжатие ${e.method} не поддерживается`);
-  } finally {
-    src.close();
-  }
-}
+// ZIP IO (zipEntries, zipRead) делегирован пакету @jason1258t/mc-resources; публичные экспорты сохранены.
+export { zipEntries, zipRead };
 
 // ---------------------------------------------------------------- оглавление всех jar
 

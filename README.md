@@ -24,3 +24,11 @@ CI этого репозитория подставляет проверяему
 
 Правила агентов — [AGENTS.md](AGENTS.md) и
 [общие инструкции](https://github.com/Jason1258t/tfc-plans/blob/main/AGENTS.md).
+
+## Гигиена Git
+
+`node scripts/workspaces.mjs --repair-main --apply --json` обновляет refs origin, проверяет историю основного
+клона и подтягивает чистое отставание только через fast-forward. При локальных коммитах на main, divergence
+или ошибке fetch возвращает код 2 и `ready: false`, сохраняя историю. Без `--apply` HEAD и файлы не меняются.
+Коммиты вне refs и активных worktree, в том числе оставшиеся только в reflog, попадают в отчёт без удаления.
+Параметры и режим аудита веток — `node scripts/workspaces.mjs --help`.

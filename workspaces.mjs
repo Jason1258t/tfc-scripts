@@ -54,11 +54,19 @@ async function main() {
   const root = repoRoot(args.repo);
   if (args.repairMain) {
     const repaired = repairMain(root);
+    repaired.ready =
+      !repaired.unresolved.length &&
+      repaired.main.fetched &&
+      repaired.main.state === 'synced' &&
+      !statusEntries(root).length &&
+      !mainCloneBlockers(root).length &&
+      git(root, ['rev-parse', 'HEAD']).out === repaired.main.head;
     console.log(args.json ? JSON.stringify(repaired, null, 2) : renderRepair(repaired));
-    process.exitCode = repaired.unresolved.length ? 2 : 0;
+    process.exitCode = repaired.ready ? 0 : 2;
     return;
   }
   const main = root;
+  const history = inspectMain(root, args.remote);
   const tasks = await loadTasks();
   const branchTasks = indexTasks(tasks);
   const now = Date.now();
@@ -73,7 +81,26 @@ async function main() {
     kept: [],
     review: [],
     failures: [],
+    main: history,
   };
+  for (const detail of history.problems) report.review.push({ kind: 'main', branch: 'main', reason: detail });
+  if (history.state === 'behind')
+    report.review.push({
+      kind: 'main',
+      branch: 'main',
+      reason: `отставание ${history.behind}; --repair-main --apply обновит через fast-forward`,
+    });
+  for (const commit of history.unreferenced.commits)
+    report.review.push({
+      kind: 'commit',
+      branch: commit,
+      reason: 'коммит без refs; сохранён, автоматически не удаляется',
+    });
+  if (args.apply && history.problems.length) {
+    console.log(args.json ? JSON.stringify(report, null, 2) : render(report));
+    process.exitCode = 2;
+    return;
+  }
 
   const worktrees = listWorktrees(root);
   const mainPath = realpath(main);
@@ -154,12 +181,6 @@ async function main() {
 
   // 3. Ветки origin: только с --remote; закрытые, но невлитые — с --allow-unmerged.
   if (args.remote) {
-    const fetched = fetchOrigin(root);
-    if (!fetched.ok) {
-      console.warn(
-        `Предупреждение: git fetch --prune origin не удался (${fetched.err || fetched.out}) — работаю по текущим локальным refs origin.`,
-      );
-    }
     for (const remote of listRemoteBranches(root)) {
       const item = describeBranch(root, remote.branch, branchTasks, now, remote.ref);
       item.remote = true;
@@ -197,6 +218,105 @@ async function main() {
   report.archive = writeManifest(root, report);
   if (args.json) console.log(JSON.stringify(report, null, 2));
   else console.log(render(report));
+  if (history.problems.length || history.state !== 'synced') process.exitCode = 2;
+}
+
+/** История main и коммиты вне refs. Reflog не защищает объекты от будущей сборки мусора. */
+function inspectMain(root, refresh) {
+  const result = {
+    branch: git(root, ['branch', '--show-current']).out,
+    head: git(root, ['rev-parse', 'HEAD']).out,
+    originMain: null,
+    fetched: false,
+    ahead: null,
+    behind: null,
+    state: 'unknown',
+    unreferenced: { count: 0, commits: [], truncated: false },
+    problems: [],
+  };
+  if (refresh) {
+    const fetched = fetchOrigin(root);
+    result.fetched = fetched.ok;
+    if (!fetched.ok) result.problems.push(`origin не обновлён: ${fetched.err || fetched.out}`);
+  }
+  const origin = git(root, ['rev-parse', '--verify', 'refs/remotes/origin/main^{commit}']);
+  if (!origin.ok) result.problems.push('нет origin/main — синхронизация не проверена');
+  else {
+    result.originMain = origin.out;
+    const counts = git(root, ['rev-list', '--left-right', '--count', 'refs/heads/main...refs/remotes/origin/main']);
+    if (!counts.ok) result.problems.push(`история main не проверена: ${counts.err || counts.out}`);
+    else {
+      [result.ahead, result.behind] = counts.out.split(/\s+/).map(Number);
+      result.state = result.ahead ? (result.behind ? 'diverged' : 'ahead') : result.behind ? 'behind' : 'synced';
+      if (result.ahead)
+        result.problems.push(
+          `main: локальных коммитов ${result.ahead}, отставание ${result.behind}; нужен разбор истории, автоматического merge/rebase/reset нет`,
+        );
+    }
+  }
+  const objects = git(root, ['fsck', '--connectivity-only', '--no-reflogs', '--unreachable'], {
+    timeout: 60_000,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (!objects.ok) result.problems.push(`коммиты без refs не проверены: ${objects.err || objects.out}`);
+  else {
+    const commits = [...objects.out.matchAll(/^unreachable commit ([a-f0-9]+)$/gm)].map((m) => m[1]);
+    result.unreferenced = { count: commits.length, commits: commits.slice(0, 50), truncated: commits.length > 50 };
+  }
+  return result;
+}
+
+/** Только fast-forward чистого main к проверенному SHA; локальные коммиты никогда не переписываются. */
+function advanceMain(root, report) {
+  if (report.main.state !== 'behind') return;
+  if (!args.apply) {
+    report.unresolved.push({
+      path: 'main',
+      detail: `отставание ${report.main.behind}; fast-forward доступен с --apply`,
+    });
+    return;
+  }
+  if (report.unresolved.length || statusEntries(root).length) return;
+  if (mainCloneBlockers(root).length || git(root, ['rev-parse', 'HEAD']).out !== report.main.head) {
+    report.unresolved.push({ path: 'main', detail: 'состояние Git изменилось во время проверки — повторите' });
+    return;
+  }
+  const done = git(
+    root,
+    [
+      '-c',
+      'gc.auto=0',
+      '-c',
+      'maintenance.auto=false',
+      '-c',
+      'submodule.recurse=false',
+      'merge',
+      '--ff-only',
+      report.main.originMain,
+    ],
+    {
+      timeout: 60_000,
+    },
+  );
+  if (!done.ok) {
+    report.unresolved.push({ path: 'main', detail: `fast-forward не выполнен: ${done.err || done.out}` });
+    return;
+  }
+  report.main.previousHead = report.main.head;
+  report.main.head = git(root, ['rev-parse', 'HEAD']).out;
+  report.main.behind = 0;
+  report.main.state = 'synced';
+  report.main.fastForwarded = true;
+  if (fs.existsSync(path.join(root, '.gitmodules'))) {
+    const submodules = git(root, ['submodule', 'update', '--init', '--recursive'], { timeout: 60_000 });
+    if (!submodules.ok)
+      report.unresolved.push({
+        path: 'подмодули',
+        detail: `обновление не завершено: ${submodules.err || submodules.out}`,
+      });
+  }
+  for (const entry of statusEntries(root))
+    report.unresolved.push({ path: entry.path, detail: 'изменение осталось после fast-forward' });
 }
 
 /**
@@ -208,24 +328,27 @@ function repairMain(root) {
   const report = {
     repo: root,
     mode: args.apply ? 'apply' : 'dry-run',
-    main: {
-      branch: git(root, ['branch', '--show-current']).out,
-      head: git(root, ['rev-parse', '--short', 'HEAD']).out,
-      originMain: git(root, ['rev-parse', '--short', 'origin/main']).out || null,
-    },
+    main: null,
     items: [],
     resolved: 0,
     unresolved: [],
     archive: null,
   };
-  const ref = report.main.originMain ? 'origin/main' : 'HEAD';
   const blockers = mainCloneBlockers(root);
+  report.main = inspectMain(root, !blockers.length);
+  report.unresolved.push(...report.main.problems.map((detail) => ({ path: 'main', detail })));
   if (blockers.length) {
     report.unresolved.push(...blockers);
     return report;
   }
+  if (report.unresolved.length) return report;
+  // Остатки восстанавливаются к текущему HEAD; новый снимок приходит целиком через fast-forward.
+  const ref = report.main.head;
   const entries = statusEntries(root);
-  if (!entries.length) return report;
+  if (!entries.length) {
+    advanceMain(root, report);
+    return report;
+  }
 
   const restore = [];
   const move = [];
@@ -332,6 +455,7 @@ function repairMain(root) {
       report.unresolved.push({ path: item.path, detail: `${item.kind}: ${item.detail}` });
     else report.resolved += 1;
   }
+  advanceMain(root, report);
   if (args.apply) {
     for (const entry of statusEntries(root)) {
       if (!report.unresolved.some((u) => u.path === entry.path))
@@ -366,11 +490,7 @@ function mainCloneBlockers(root) {
 
 /** git без обрезки: у porcelain первый символ статуса — значимый пробел. */
 function gitRaw(cwd, argv) {
-  try {
-    return execFileSync('git', argv, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (e) {
-    return (e.stdout ?? '').toString();
-  }
+  return execFileSync('git', argv, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 /** Записи git status: {xy, path}. Пробелы в именах и кириллица — обычное дело, поэтому без trim. */
@@ -456,10 +576,11 @@ function renderRepair(report) {
     `Основной клон: ${report.repo}`,
     `Ветка: ${report.main.branch || '—'}; HEAD: ${report.main.head}; origin/main: ${report.main.originMain || '—'}`,
     `Режим: ${report.mode === 'apply' ? 'лечение' : 'только отчёт (--apply — вылечить безопасное)'}`,
+    ...renderHistory(report.main),
     '',
   ];
   const titles = {
-    restored: 'Восстановлено из origin/main (старый снимок)',
+    restored: 'Восстановлено из HEAD (старый снимок)',
     moved: 'Перенесено в архив (незакоммиченное)',
     updated: 'Подмодуль приведён к указателю HEAD',
     kept: 'Не трогаю — нужен человек',
@@ -473,13 +594,9 @@ function renderRepair(report) {
     lines.push('');
   }
   if (report.archive) lines.push(`Архив: ${report.archive}`, '');
-  if (!report.items.length) lines.push('Клон чист: очередь может работать.');
+  if (report.ready) lines.push('Клон готов: очередь может работать.');
   else if (!report.unresolved.length)
-    lines.push(
-      report.mode === 'apply'
-        ? 'Клон вылечен: очередь может работать.'
-        : 'Безопасное лечится этим же вызовом с --apply; чужого в клоне нет.',
-    );
+    lines.push('Клон пока не готов: примените безопасное через --apply и повторите проверку.');
   else {
     lines.push(
       `Нужен человек (${report.unresolved.length}):`,
@@ -488,6 +605,30 @@ function renderRepair(report) {
     lines.push('', 'Чужое не трогаем: верните эти правки в работу или уберите вручную, затем повторите.');
   }
   return lines.join('\n');
+}
+
+function renderHistory(history) {
+  const states = {
+    unknown: 'не проверена',
+    ahead: 'есть локальные коммиты',
+    behind: 'отстаёт',
+    diverged: 'разошлась',
+    synced: 'синхронизирована',
+  };
+  const lines = [
+    `История main: ${states[history.state]}; локальных коммитов: ${history.ahead ?? '—'}, отставание: ${history.behind ?? '—'}.`,
+    history.fetched
+      ? 'origin обновлён перед проверкой.'
+      : 'Сверка с сервером не подтверждена; показаны локальные refs.',
+  ];
+  if (history.fastForwarded) lines.push('main обновлён через fast-forward.');
+  if (history.unreferenced.count) {
+    lines.push(`Коммиты без refs (${history.unreferenced.count}): ничего не удалено.`);
+    lines.push(...history.unreferenced.commits.map((sha) => `  - ${sha}`));
+    if (history.unreferenced.truncated)
+      lines.push('  Показаны первые 50; полный список: git fsck --no-reflogs --unreachable.');
+  }
+  return lines;
 }
 
 function usage() {
@@ -500,7 +641,7 @@ function usage() {
     '  --remote               смотреть и чистить ветки origin (push --delete)',
     '  --allow-unmerged       удалять невлитые ветки закрытых задач (архив обязателен)',
     '  --all-paths            не ограничиваться .claude/worktrees для внешних worktree',
-    '  --repair-main          служба гигиены: вылечить основной клон (код возврата 0 — чисто, 2 — нужен человек)',
+    '  --repair-main          fetch origin, проверка истории; с --apply — гигиена и только fast-forward main (код 0/2)',
     '  --min-age-hours <N>    не трогать изменения моложе N часов (по умолчанию 1)',
     '  --archive <dir>        каталог архива (по умолчанию ~/.cache/tfc-plans/workspace-archive)',
     '  --tasks <file>         JSON задач трекера вместо сервера сборки (офлайн, проверка)',
@@ -546,9 +687,9 @@ function parseArgs(argv) {
 
 function repoRoot(given) {
   const cwd = given ? path.resolve(given) : process.cwd();
-  const r = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const r = git(cwd, ['worktree', 'list', '--porcelain']);
   if (!r.ok) throw new Error(`не git-репозиторий: ${cwd}`);
-  return path.resolve(path.dirname(r.out));
+  return path.resolve(r.out.split('\n')[0].slice('worktree '.length));
 }
 
 function git(cwd, argv, opts = {}) {
@@ -662,9 +803,25 @@ function listRemoteBranches(root) {
     .filter(({ branch }) => branch !== 'main');
 }
 
-/** Best-effort обновление refs origin перед аудитом веток. Сеть недоступна — false, работаем по текущим refs. */
+/** Обновление origin перед проверкой; отсутствие main и ошибки сети запрещают считать клон готовым. */
 function fetchOrigin(root) {
-  return git(root, ['fetch', '--prune', 'origin'], { timeout: 15_000 });
+  return git(
+    root,
+    [
+      '-c',
+      'gc.auto=0',
+      '-c',
+      'maintenance.auto=false',
+      'fetch',
+      '--prune',
+      '--no-recurse-submodules',
+      'origin',
+      '+refs/heads/*:refs/remotes/origin/*',
+    ],
+    {
+      timeout: 15_000,
+    },
+  );
 }
 
 /** Описание worktree: вердикт remove|review|keep и причина. */
@@ -878,6 +1035,7 @@ function render(report) {
     `Режим: ${report.mode === 'apply' ? 'удаление' : 'только отчёт (--apply — удалить безопасное)'}${
       report.remote ? ', с ветками origin' : ''
     }`,
+    ...renderHistory(report.main),
     '',
   ];
   if (report.removed.length) {

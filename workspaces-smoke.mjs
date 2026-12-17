@@ -9,7 +9,7 @@
  *
  * Код возврата 1 — хотя бы одна проверка провалилась.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,6 +40,11 @@ function fixture() {
   fs.writeFileSync(path.join(dir, 'docs/a.md'), 'версия 2\n');
   git(dir, ['commit', '-qam', 'второй']);
   git(dir, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-smoke-origin-'));
+  temp.push(remote);
+  git(remote, ['init', '-q', '--bare', '-b', 'main']);
+  git(dir, ['remote', 'add', 'origin', remote]);
+  git(dir, ['push', '-q', 'origin', 'main']);
   return { dir, first };
 }
 
@@ -129,6 +134,7 @@ const check = (name, ok, detail = '') => checks.push({ name, ok, detail });
   git(dir, ['add', 'sub']);
   git(dir, ['commit', '-qm', 'подмодуль на первом коммите']);
   git(dir, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  git(dir, ['push', '-q', 'origin', 'main']);
   git(path.join(dir, 'sub'), ['checkout', '-q', newer]);
   check('подмодуль: изменение видно', /sub/.test(status(dir)));
   const r = service(dir, ['--apply', '--min-age-hours', '0']);
@@ -173,7 +179,117 @@ const check = (name, ok, detail = '') => checks.push({ name, ok, detail });
   check('чистый клон: изменений нет', JSON.parse(r.out).items.length === 0);
 }
 
-for (const dir of temp) fs.rmSync(dir, { recursive: true, force: true });
+// 8. Устаревший origin/main: fetch замечает отставание, dry-run не меняет HEAD, apply делает только FF.
+{
+  const { dir, first } = fixture();
+  const target = git(dir, ['rev-parse', 'HEAD']);
+  git(dir, ['reset', '--hard', first]);
+  git(dir, ['update-ref', 'refs/remotes/origin/main', first]);
+  const preview = service(dir);
+  check('отставание: dry-run код 2', preview.code === 2);
+  check('отставание: dry-run не готов', JSON.parse(preview.out).ready === false);
+  check('отставание: fetch обновил ref', git(dir, ['rev-parse', 'origin/main']) === target);
+  check('отставание: dry-run сохранил HEAD', git(dir, ['rev-parse', 'HEAD']) === first);
+  const applied = service(dir, ['--apply']);
+  check('отставание: apply код 0', applied.code === 0, applied.out);
+  check('отставание: main обновлён', git(dir, ['rev-parse', 'HEAD']) === target);
+  check('отставание: клон готов', JSON.parse(applied.out).ready === true);
+  check('отставание: файлы обновлены', fs.readFileSync(path.join(dir, 'docs/a.md'), 'utf8') === 'версия 2\n');
+}
+
+// 9. Локальные коммиты и divergence не переписываются даже с --apply; текст не обещает готовность.
+for (const diverged of [false, true]) {
+  const { dir, first } = fixture();
+  if (diverged) git(dir, ['reset', '--hard', first]);
+  fs.writeFileSync(path.join(dir, 'local.txt'), 'локальная работа\n');
+  git(dir, ['add', 'local.txt']);
+  git(dir, ['commit', '-qm', 'только локально']);
+  const before = git(dir, ['rev-parse', 'HEAD']);
+  const r = service(dir, ['--apply']);
+  const parsed = JSON.parse(r.out);
+  const name = diverged ? 'divergence' : 'локальные коммиты';
+  check(`${name}: код 2`, r.code === 2, r.out);
+  check(`${name}: состояние`, parsed.main.state === (diverged ? 'diverged' : 'ahead'));
+  check(`${name}: не готов`, parsed.ready === false);
+  check(`${name}: HEAD сохранён`, git(dir, ['rev-parse', 'HEAD']) === before);
+  const human = spawnSync(process.execPath, [SCRIPT, '--repo', dir, '--repair-main'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  check(`${name}: нет ложной готовности`, human.status === 2 && !human.stdout.includes('очередь может работать'));
+}
+
+// 10. Удалённый main недоступен: устаревшие refs не позволяют вернуть успех.
+{
+  const { dir } = fixture();
+  git(dir, ['remote', 'set-url', 'origin', path.join(dir, 'несуществующий-origin')]);
+  const r = service(dir, ['--apply']);
+  check('ошибка fetch: код 2', r.code === 2);
+  check('ошибка fetch: не готов', JSON.parse(r.out).ready === false);
+  check('ошибка fetch: причина видна', r.out.includes('origin не обновлён'));
+}
+
+// 11. Коммит только в reflog замечается, сохраняется; коммит активного detached worktree не теряется.
+{
+  const { dir } = fixture();
+  const base = git(dir, ['rev-parse', 'HEAD']);
+  fs.writeFileSync(path.join(dir, 'orphan.txt'), 'работа без ветки\n');
+  git(dir, ['add', 'orphan.txt']);
+  git(dir, ['commit', '-qm', 'сохранить']);
+  const orphan = git(dir, ['rev-parse', 'HEAD']);
+  git(dir, ['reset', '--hard', base]);
+  const r = service(dir, ['--apply']);
+  check('коммит без refs: найден', JSON.parse(r.out).main.unreferenced.commits.includes(orphan));
+  check('коммит без refs: объект цел', git(dir, ['cat-file', '-t', orphan]) === 'commit');
+  git(dir, ['branch', 'recovery/saved', orphan]);
+  const saved = service(dir);
+  check('коммит с recovery-веткой: защищён', JSON.parse(saved.out).main.unreferenced.count === 0);
+  const detached = path.join(dir, '..', `${path.basename(dir)}-detached`);
+  temp.push(detached);
+  git(dir, ['worktree', 'add', '--detach', detached, orphan]);
+  git(dir, ['branch', '-D', 'recovery/saved']);
+  const active = service(dir);
+  check('detached worktree: коммит защищён', JSON.parse(active.out).main.unreferenced.count === 0);
+  const tasks = path.join(dir, '..', `${path.basename(dir)}-tasks.json`);
+  fs.writeFileSync(tasks, '[]');
+  const audit = spawnSync(process.execPath, [SCRIPT, '--repo', dir, '--tasks', tasks, '--json'], { encoding: 'utf8' });
+  check('аудит: история main присутствует', audit.status === 0 && JSON.parse(audit.stdout).main.state === 'synced');
+  fs.rmSync(tasks);
+}
+
+// 12. Preview безопасного остатка не возвращает готовность; чужая правка не разрешает FF.
+{
+  const { dir, first } = fixture();
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'черновик\n');
+  const preview = service(dir, ['--min-age-hours', '0']);
+  check('preview остатка: код 2 и не готов', preview.code === 2 && !JSON.parse(preview.out).ready);
+  check('preview остатка: файл цел', fs.readFileSync(path.join(dir, 'notes.txt'), 'utf8') === 'черновик\n');
+  fs.rmSync(path.join(dir, 'notes.txt'));
+  git(dir, ['reset', '--hard', first]);
+  fs.writeFileSync(path.join(dir, 'src/b.ts'), 'уникальная правка\n');
+  const dirty = service(dir, ['--apply', '--min-age-hours', '0']);
+  check('грязное отставание: код 2', dirty.code === 2 && !JSON.parse(dirty.out).ready);
+  check('грязное отставание: HEAD сохранён', git(dir, ['rev-parse', 'HEAD']) === first);
+  check(
+    'грязное отставание: правка цела',
+    fs.readFileSync(path.join(dir, 'src/b.ts'), 'utf8') === 'уникальная правка\n',
+  );
+}
+
+// 13. Удалённая ветка main исчезла: оставшийся tracking ref не даёт ложный успех.
+{
+  const { dir } = fixture();
+  const remote = git(dir, ['remote', 'get-url', 'origin']);
+  git(remote, ['update-ref', '-d', 'refs/heads/main']);
+  const missing = service(dir, ['--apply']);
+  check('нет origin/main: код 2', missing.code === 2 && !JSON.parse(missing.out).ready);
+  check('нет origin/main: причина названа', missing.out.includes('нет origin/main'));
+}
+
+for (const dir of temp) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(`${dir}-archive`, { recursive: true, force: true });
+}
 
 const failed = checks.filter((x) => !x.ok);
 for (const x of checks) console.log(`${x.ok ? 'ok  ' : 'FAIL'} ${x.name}${x.detail && !x.ok ? ` — ${x.detail}` : ''}`);

@@ -652,25 +652,23 @@
     {
       "name": "dev.worker",
       "path": "/dev?section=queue",
+      "waitFor": "main",
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
       "actions": [
-        {
-          "eval": "(async () => { const m = await import('/src/shared/api/access.ts'); m.accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
-        },
         { "wait": "main" }
       ],
-      "note": "панель воркера: вход игрока имитируется для скриншотов (без реального ключа tfc_...)"
+      "note": "панель воркера: вход игрока через фикстуру firebaseClaims (без монкипатча accessStore и без реального ключа tfc_...)"
     },
     {
       "name": "dev.worker.dark",
       "path": "/dev?section=queue",
       "theme": "dark",
+      "waitFor": "main",
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
       "actions": [
-        {
-          "eval": "(async () => { const m = await import('/src/shared/api/access.ts'); m.accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
-        },
         { "wait": "main" }
       ],
-      "note": "панель воркера в тёмной теме: вход игрока имитируется для скриншотов (без реального ключа tfc_...)"
+      "note": "панель воркера в тёмной теме: вход игрока через фикстуру firebaseClaims (без монкипатча accessStore и без реального ключа tfc_...)"
     },
     {
       "name": "dev.task-686",
@@ -761,11 +759,9 @@
       "path": "/dev/models/nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
       "waitFor": "main",
       "fullPage": true,
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
       "actions": [
         { "wait": 2000 },
-        {
-          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
-        },
         { "wait": 2000 },
         {
           "eval": "(async () => { const { refreshWorkerSnapshot } = await import('/src/pages/dev/model/useWorkerSnapshot.ts'); refreshWorkerSnapshot(); })()"
@@ -779,11 +775,9 @@
       "waitFor": "main",
       "viewports": ["mobile"],
       "fullPage": true,
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
       "actions": [
         { "wait": 2000 },
-        {
-          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
-        },
         { "wait": 2000 },
         {
           "eval": "(async () => { const { refreshWorkerSnapshot } = await import('/src/pages/dev/model/useWorkerSnapshot.ts'); refreshWorkerSnapshot(); })()"
@@ -796,11 +790,9 @@
       "path": "/dev/models/nvidia/_/nvidia/nemotron-3.5-super-vl-120b-a12b",
       "waitFor": "main",
       "fullPage": true,
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
       "actions": [
         { "wait": 2000 },
-        {
-          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
-        },
         { "wait": 2000 },
         {
           "eval": "(async () => { const { refreshWorkerSnapshot } = await import('/src/pages/dev/model/useWorkerSnapshot.ts'); refreshWorkerSnapshot(); })()"
@@ -814,11 +806,9 @@
       "waitFor": "main",
       "viewports": ["mobile"],
       "fullPage": true,
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
       "actions": [
         { "wait": 2000 },
-        {
-          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
-        },
         { "wait": 2000 },
         {
           "eval": "(async () => { const { refreshWorkerSnapshot } = await import('/src/pages/dev/model/useWorkerSnapshot.ts'); refreshWorkerSnapshot(); })()"
@@ -831,11 +821,9 @@
       "path": "/dev/models/nvidia/nemotron-3.5-super-vl-120b-a12b",
       "waitFor": "main",
       "fullPage": true,
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
       "actions": [
         { "wait": 2000 },
-        {
-          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
-        },
         { "wait": 2000 },
         { "wait": 3000 }
       ]
@@ -846,14 +834,184 @@
       "waitFor": "main",
       "viewports": ["mobile"],
       "fullPage": true,
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
       "actions": [
         { "wait": 2000 },
-        {
-          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
-        },
         { "wait": 2000 },
         { "wait": 3000 }
       ]
+    },
+    {
+      "name": "dev.overview",
+      "path": "/dev",
+      "waitFor": "main",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: общая страница /dev"
+    },
+    {
+      "name": "dev.overview.dark",
+      "path": "/dev",
+      "waitFor": "main",
+      "theme": "dark",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: общая страница /dev, тёмная тема"
+    },
+    {
+      "name": "dev.catalog",
+      "path": "/dev/models",
+      "waitFor": "main",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: каталог моделей /dev/models"
+    },
+    {
+      "name": "dev.catalog.dark",
+      "path": "/dev/models",
+      "waitFor": "main",
+      "theme": "dark",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: каталог моделей /dev/models, тёмная тема"
+    },
+    {
+      "name": "dev.providers",
+      "path": "/dev/providers",
+      "waitFor": "main",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: галерея шлюзов/провайдеров /dev/providers"
+    },
+    {
+      "name": "dev.providers.dark",
+      "path": "/dev/providers",
+      "waitFor": "main",
+      "theme": "dark",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: галерея шлюзов/провайдеров /dev/providers, тёмная тема"
+    },
+    {
+      "name": "dev.model-page",
+      "path": "/dev/models/nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "waitFor": "main",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: страница модели nemotron-3.5-super-vl-120b-a12b"
+    },
+    {
+      "name": "dev.model-page.dark",
+      "path": "/dev/models/nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "waitFor": "main",
+      "theme": "dark",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: страница модели nemotron-3.5-super-vl-120b-a12b, тёмная тема"
+    },
+    {
+      "name": "dev.executors",
+      "path": "/dev/executors",
+      "waitFor": "main",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: исполнители /dev/executors"
+    },
+    {
+      "name": "dev.executors.dark",
+      "path": "/dev/executors",
+      "waitFor": "main",
+      "theme": "dark",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: исполнители /dev/executors, тёмная тема"
+    },
+    {
+      "name": "dev.provider-page",
+      "path": "/dev/providers/nvidia",
+      "waitFor": "main",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: страница шлюза /dev/providers/nvidia"
+    },
+    {
+      "name": "dev.provider-page.dark",
+      "path": "/dev/providers/nvidia",
+      "waitFor": "main",
+      "theme": "dark",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: страница шлюза /dev/providers/nvidia, тёмная тема"
+    },
+    {
+      "name": "dev.freellmapi",
+      "path": "/dev/freellmapi",
+      "waitFor": "main",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: FreeLLMAPI шлюзы /dev/freellmapi"
+    },
+    {
+      "name": "dev.freellmapi.dark",
+      "path": "/dev/freellmapi",
+      "waitFor": "main",
+      "theme": "dark",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "firebaseClaims": { "player": true, "keyName": "shots-dev" },
+      "note": "центр воркера: FreeLLMAPI шлюзы /dev/freellmapi, тёмная тема"
+    },
+    {
+      "name": "stale",
+      "path": "/docs",
+      "waitFor": "main",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "note": "страница с устаревшим/кешированным контентом"
+    },
+    {
+      "name": "stale.dark",
+      "path": "/docs",
+      "waitFor": "main",
+      "theme": "dark",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "note": "страница с устаревшим/кешированным контентом, тёмная тема"
+    },
+    {
+      "name": "search-empty",
+      "path": "/docs",
+      "waitFor": "main",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "actions": [
+        { "type": ["input[aria-label='Поиск по файлам']", "несуществующий-запрос-zzz"] },
+        { "wait": 1000 }
+      ],
+      "note": "поиск без результатов"
+    },
+    {
+      "name": "search-empty.dark",
+      "path": "/docs",
+      "waitFor": "main",
+      "theme": "dark",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "actions": [
+        { "type": ["input[aria-label='Поиск по файлам']", "несуществующий-запрос-zzz"] },
+        { "wait": 1000 }
+      ],
+      "note": "поиск без результатов, тёмная тема"
+    },
+    {
+      "name": "settings",
+      "path": "/reference?tab=map",
+      "waitFor": "main",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "note": "страница настроек (карта / профиль и масштаб мира)"
+    },
+    {
+      "name": "settings.dark",
+      "path": "/reference?tab=map",
+      "waitFor": "main",
+      "theme": "dark",
+      "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
+      "note": "страница настроек (карта / профиль и масштаб мира), тёмная тема"
     }
   ]
 }

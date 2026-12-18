@@ -29,6 +29,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 export const VIEWPORTS = {
   desktop: { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
+  v900: { width: 900, height: 900, deviceScaleFactor: 1, mobile: false },
+  v760: { width: 760, height: 900, deviceScaleFactor: 1, mobile: false },
+  v600: { width: 600, height: 900, deviceScaleFactor: 1, mobile: false },
+  v560: { width: 560, height: 900, deviceScaleFactor: 1, mobile: false },
   mobile: {
     width: 390,
     height: 844,
@@ -253,6 +257,133 @@ const SETTLE = (quietMs, maxMs) => `new Promise((done) => {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ── Explicit fixture loader ──────────────────────────────────────────
+// Устойчивые локальные фикстуры для браузерных скриншотов без записей в production.
+// Правила intercept: { urlPattern (строка|RegExp), status, body (JSON|строка), headers?, delayMs? }.
+// localFixtures: путь к локальному JSON (строка) или { urlPattern, file, status?, headers? }.
+// firebaseClaims: custom claims Firebase, подставляются через addScriptToEvaluateOnNewDocument до навигации.
+
+/** Собрать правила перехвата запросов из setup + scenario (+ localFixtures). */
+export function buildInterceptRules(setup = {}, scenario = {}) {
+  const rules = [];
+  const push = (raw) => {
+    if (!raw) return;
+    if (typeof raw === 'string') {
+      // Путь к локальному JSON — подменяем по совпадению имени файла (без .json) с URL.
+      const file = raw;
+      const name = file.replace(/\\.json$/, '').replace(/[\\/].*$/, '');
+      rules.push({
+        urlPattern: new RegExp(escapeRegExp(name), 'i'),
+        file,
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+      return;
+    }
+    const rule = { ...raw };
+    if (rule.file) {
+      rule.status = rule.status ?? 200;
+      rule.headers = { 'content-type': 'application/json', ...(rule.headers ?? {}) };
+    }
+    rules.push(rule);
+  };
+  for (const r of setup.intercept ?? []) push(r);
+  for (const r of setup.localFixtures ?? []) push(r);
+  for (const r of scenario.intercept ?? []) push(r);
+  for (const r of scenario.localFixtures ?? []) push(r);
+  return rules.map((r) => ({
+    urlPattern: typeof r.urlPattern === 'string' ? new RegExp(r.urlPattern) : r.urlPattern,
+    status: r.status ?? 200,
+    body: r.body !== undefined ? (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) : null,
+    file: r.file,
+    headers: r.headers ?? {},
+    delayMs: r.delayMs,
+  }));
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Тело фикстуры из локального JSON файла (кэшируем чтение). */
+const fixtureCache = new Map();
+async function fixtureBody(file) {
+  if (fixtureCache.has(file)) return fixtureCache.get(file);
+  const abs = file.startsWith('/') ? file : join(HERE, file);
+  const body = readFileSync(abs, 'utf8');
+  fixtureCache.set(file, body);
+  return body;
+}
+
+/** Источник скрипта, выполняемого на каждый новый документ ДО навигации.
+ *  Переопределяет firebase/auth getIdTokenResult, чтобы accessStore не перезаписался
+ *  поздним callback'ом с guest. Не ломает страницу, если firebase/auth не подключён. */
+export function firebaseClaimsScript(claims) {
+  if (!claims || Object.keys(claims).length === 0) return null;
+  const json = JSON.stringify(claims);
+  return `(function(){
+    const CLAIMS = ${json};
+    try { window.__TFC_FIREBASE_CLAIMS__ = CLAIMS; } catch {}
+    function patchAuth(auth){
+      if (!auth || auth.__tfcClaimsPatched) return;
+      auth.__tfcClaimsPatched = true;
+      const base = auth.constructor && auth.constructor.prototype ? auth.constructor.prototype : auth;
+      const g = base.getIdTokenResult;
+      if (g && !g.__tfcClaimsPatched) {
+        base.getIdTokenResult = async function(forceRefresh){
+          const r = await g.call(this, forceRefresh);
+          return { ...r, claims: { ...(r && r.claims ? r.claims : {}), ...CLAIMS } };
+        };
+        base.getIdTokenResult.__tfcClaimsPatched = true;
+      }
+      const l = base.onIdTokenChanged;
+      if (l && !l.__tfcClaimsPatched) {
+        base.onIdTokenChanged = function(cb){
+          return l.call(this, (u) => cb && cb(u));
+        };
+        base.onIdTokenChanged.__tfcClaimsPatched = true;
+      }
+    }
+    try {
+      const fb = window.firebase;
+      if (fb && fb.auth) patchAuth(fb.auth());
+    } catch {}
+  })()`;
+}
+
+/** Включить Fetch перехват и разыгрывать правила ДО навигации. */
+export async function applyIntercept(page, rules) {
+  if (!rules.length) return;
+  await page.send('Fetch.enable');
+  page.on('Fetch.requestPaused', async (event) => {
+    const { requestId, request } = event;
+    const url = request.url;
+    if (LONG_POLL.test(url)) {
+      await page.send('Fetch.continueRequest', { requestId }).catch(() => {});
+      return;
+    }
+    const rule = rules.find((r) => r.urlPattern.test(url));
+    if (!rule) {
+      await page.send('Fetch.continueRequest', { requestId }).catch(() => {});
+      return;
+    }
+    if (rule.delayMs) await sleep(rule.delayMs);
+    let body = rule.body;
+    if (rule.file) body = await fixtureBody(rule.file).catch(() => rule.body);
+    if (body === null || body === undefined) {
+      await page.send('Fetch.continueRequest', { requestId }).catch(() => {});
+      return;
+    }
+    const headers = { 'content-type': 'application/json', ...rule.headers };
+    await page.send('Fetch.fulfillRequest', {
+      requestId,
+      responseCode: rule.status,
+      responseHeaders: Object.entries(headers).map(([k, v]) => ({ name: k, value: String(v) })),
+      body: Buffer.from(String(body)).toString('base64'),
+    }).catch(() => {});
+  });
+}
+
 async function waitFor(page, selector, timeout = 15000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
@@ -347,6 +478,12 @@ export async function capture(chrome, { baseUrl, scenario, viewport, setup }) {
     const url = new URL(scenario.path, baseUrl);
     for (const [name, value] of Object.entries(setup.cookies ?? {}))
       await page.send('Network.setCookie', { name, value, url: url.origin, path: '/' });
+    // CDP interception фикстур — включить ДО навигации, чтобы подменить ответы API ещё до запросов страницы.
+    const interceptRules = buildInterceptRules(setup, scenario);
+    await applyIntercept(page, interceptRules);
+    // Firebase custom claims — скрипт на каждый новый документ, до навигации и до загрузки firebase/auth.
+    const claims = { ...setup.firebaseClaims, ...scenario.firebaseClaims };
+    const claimScript = firebaseClaimsScript(claims);
     // localStorage и стили — до скриптов страницы
     const storage = { ...setup.localStorage, ...scenario.localStorage };
     await page.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -355,6 +492,8 @@ export async function capture(chrome, { baseUrl, scenario, viewport, setup }) {
           const s = document.createElement('style'); s.textContent = ${JSON.stringify(FREEZE_CSS)}; document.head.appendChild(s);
         });`,
     });
+    if (claimScript)
+      await page.send('Page.addScriptToEvaluateOnNewDocument', { source: claimScript });
     // Запросы в полёте: данные (каталоги, Firestore) догружаются после тишины в DOM —
     // без этого «до» и «после» снимаются на разных стадиях загрузки
     const inflight = new Map();
@@ -494,7 +633,10 @@ async function main() {
     }
     const dir = join(outDir, label);
     mkdirSync(dir, { recursive: true });
-    const chrome = await launchChrome();
+    // isolate: true — временный профиль (mkdtemp) вместо постоянного shots-profile,
+    // нет production кук/localStorage/IndexedDB между запусками.
+    const profile = setup.isolate ? mkdtempSync(join(tmpdir(), 'tfc-shots-profile-')) : undefined;
+    const chrome = await launchChrome({ profile });
     let failed = 0;
     try {
       for (const scenario of list)

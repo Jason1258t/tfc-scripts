@@ -29,3 +29,10 @@ Pipeline overview — [docs/architecture.md](https://github.com/Jason1258t/tfc-p
 - Pack jars live outside the repo — the snapshot cache (`scripts/pack-cache.mjs`: `~/.cache/tfc-plans/pack`,
   `TFC_PACK_CACHE`; jars `TFC_MODS_DIR`), filled by `npm run pack:fetch`. There is no `<repo>/mods/`; don't add one.
   Mod data reaches the site only via the pack server (see the `ship` skill).
+
+## Дизайн и css-modules для скриншотов (`scripts/ui/shots.mjs`)
+
+- CSS-классы модулей сайта собираются со сгенерированными хешами и меняются при каждой сборке.
+- Селекторы в `actions` сценариев (`scripts/ui/scenarios.json`) — только `role`/`aria-label`/видимый текст, **не CSS-классы**.
+- Уже закреплено в `scripts/ui/shots.mjs` (комментарий к `clickText`): `within` — тег/роль, не класс: классы модулей станут хэшами.
+- Подробная процедура: `docs/ui-screenshots.md`; навык фикстур: `.claude/skills/shots-fixtures/SKILL.md`.

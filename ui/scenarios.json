@@ -755,6 +755,105 @@
         },
         { "wait": "[data-sonner-toast][data-mounted='true']" }
       ]
+    },
+    {
+      "name": "dev.model",
+      "path": "/dev/models/nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "waitFor": "main",
+      "fullPage": true,
+      "actions": [
+        { "wait": 2000 },
+        {
+          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
+        },
+        { "wait": 2000 },
+        {
+          "eval": "(async () => { const { refreshWorkerSnapshot } = await import('/src/pages/dev/model/useWorkerSnapshot.ts'); refreshWorkerSnapshot(); })()"
+        },
+        { "wait": 3000 }
+      ]
+    },
+    {
+      "name": "dev.model.mobile",
+      "path": "/dev/models/nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "waitFor": "main",
+      "viewports": ["mobile"],
+      "fullPage": true,
+      "actions": [
+        { "wait": 2000 },
+        {
+          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
+        },
+        { "wait": 2000 },
+        {
+          "eval": "(async () => { const { refreshWorkerSnapshot } = await import('/src/pages/dev/model/useWorkerSnapshot.ts'); refreshWorkerSnapshot(); })()"
+        },
+        { "wait": 3000 }
+      ]
+    },
+    {
+      "name": "dev.model.sub",
+      "path": "/dev/models/nvidia/_/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "waitFor": "main",
+      "fullPage": true,
+      "actions": [
+        { "wait": 2000 },
+        {
+          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
+        },
+        { "wait": 2000 },
+        {
+          "eval": "(async () => { const { refreshWorkerSnapshot } = await import('/src/pages/dev/model/useWorkerSnapshot.ts'); refreshWorkerSnapshot(); })()"
+        },
+        { "wait": 3000 }
+      ]
+    },
+    {
+      "name": "dev.model.sub.mobile",
+      "path": "/dev/models/nvidia/_/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "waitFor": "main",
+      "viewports": ["mobile"],
+      "fullPage": true,
+      "actions": [
+        { "wait": 2000 },
+        {
+          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
+        },
+        { "wait": 2000 },
+        {
+          "eval": "(async () => { const { refreshWorkerSnapshot } = await import('/src/pages/dev/model/useWorkerSnapshot.ts'); refreshWorkerSnapshot(); })()"
+        },
+        { "wait": 3000 }
+      ]
+    },
+    {
+      "name": "dev.model.2seg",
+      "path": "/dev/models/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "waitFor": "main",
+      "fullPage": true,
+      "actions": [
+        { "wait": 2000 },
+        {
+          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
+        },
+        { "wait": 2000 },
+        { "wait": 3000 }
+      ]
+    },
+    {
+      "name": "dev.model.2seg.mobile",
+      "path": "/dev/models/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "waitFor": "main",
+      "viewports": ["mobile"],
+      "fullPage": true,
+      "actions": [
+        { "wait": 2000 },
+        {
+          "eval": "(async () => { const { accessStore } = await import('/src/shared/api/access.ts'); accessStore.setState({ status: 'player', keyName: 'shots-dev' }); })()"
+        },
+        { "wait": 2000 },
+        { "wait": 3000 }
+      ]
     }
   ]
 }

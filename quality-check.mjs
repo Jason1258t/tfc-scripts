@@ -71,30 +71,17 @@ const STEPS = [
     run: (step) => run(step.title, path.join(ROOT, 'scripts/ui/classes.mjs'), ['--check']),
   },
   {
-    key: 'tests',
-    title: 'Юнит-тесты @tfc/core (node --test)',
-    kind: 'static',
-    paths: ['packages/core/test/', 'packages/core/src/'],
-    run: (step) => {
-      const result = spawnSync(process.execPath, ['--test', 'packages/core/test/*.test.ts'], {
-        cwd: ROOT,
-        stdio: 'inherit',
-      });
-      if (result.error) throw result.error;
-      if (result.status !== 0) throw new Error(`${step.title}: проверка не прошла (${result.status})`);
-    },
-  },
-  {
     key: 'rules',
     title: 'Правила Firestore из конфига',
     kind: 'static',
-    paths: ['firestore.rules', 'packages/core/src/files.config.ts'],
-    // Сверяет блок firestore-files с files.config.ts: правили конфиг, а файл не пересобрали — ошибка
+    paths: ['firestore.rules', 'package-lock.json'],
+    // Сверяет блок firestore-files с files.config установленного @tfc/core: сменили выпуск ядра,
+    // а файл не пересобрали — ошибка. Тесты самого ядра — в его репозитории (CI tfc-core).
     run: (step) =>
       run(step.title, path.join(path.dirname(require.resolve('firestore-files/rules')), '../bin/cli.mjs'), [
         'rules',
         '--config',
-        'packages/core/src/files.config.ts',
+        'node_modules/@tfc/core/dist/files.config.js',
         '--write',
         'firestore.rules',
         '--check',
@@ -104,7 +91,7 @@ const STEPS = [
     key: 'stand',
     title: 'Стенд без Minecraft и SSH',
     kind: 'infra',
-    paths: ['scripts/', 'server/pack-server/', 'packages/core/', 'package.json', 'package-lock.json'],
+    paths: ['scripts/', 'server/pack-server/', 'package.json', 'package-lock.json'],
     run: (step) => run(step.title, path.join(ROOT, 'scripts/stand-smoke.mjs')),
   },
   {
@@ -118,7 +105,7 @@ const STEPS = [
     key: 'media',
     title: 'Файловый API',
     kind: 'infra',
-    paths: ['server/pack-server/', 'packages/core/', 'scripts/media-smoke.mjs'],
+    paths: ['server/pack-server/', 'scripts/media-smoke.mjs', 'package-lock.json'],
     run: (step) => run(step.title, path.join(ROOT, 'scripts/media-smoke.mjs')),
   },
   {
@@ -133,7 +120,6 @@ const STEPS = [
       'server/',
       'tsconfig.json',
       'tsconfig.app.json',
-      'tsconfig.core.json',
       'tsconfig.node.json',
       'package.json',
       'package-lock.json',
@@ -146,7 +132,6 @@ const STEPS = [
     kind: 'build',
     paths: [
       'src/',
-      'packages/core/',
       'server/pack-server/',
       'index.html',
       'vite.config.ts',

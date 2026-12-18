@@ -45,7 +45,6 @@ const CLASSES = [
       'scripts/mcp/AGENTS.md',
       'cli/AGENTS.md',
       'server/AGENTS.md',
-      'packages/core/AGENTS.md',
     ],
   },
   { name: 'стартовый индекс', budget: 6 * KB, files: ['docs/STATE.md'] },

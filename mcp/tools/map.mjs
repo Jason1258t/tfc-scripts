@@ -1,7 +1,7 @@
 /**
  * Инструменты MCP: раздел «map» — карта мира TFC Real World.
  *
- * Проекция — тот же модуль, что у сайта (packages/core/src/projection.ts, перенос ProjectionManager мода). Разбор координат,
+ * Проекция — тот же модуль, что у сайта (@tfc/core/projection, перенос ProjectionManager мода). Разбор координат,
  * поиск городов, ближайшие города, направление и параметры мира повторяют src/lib/geo.ts (он тянет Firebase и React):
  * parseCoords, searchWaypoints, nearestWaypoints, placePath, bearing, worldFromConfig, worldProjection, pointFromGeo.
  * Настройки мира — из импортированного конфига сервера tfc_real_world/server.toml (Firestore config), без него —

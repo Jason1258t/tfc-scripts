@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Границы пакетов репозитория (dev #138, план 23): сайт (корень: src/, vite.config.ts), @tfc/core, @tfc/scripts,
- * @tfc/cli, @tfc/pack-server. Правила:
+ * Границы пакетов репозитория (dev #138, план 23): сайт (корень: src/, vite.config.ts), @tfc/scripts,
+ * @tfc/cli, @tfc/pack-server. @tfc/core — внешний пакет из архива релиза tfc-core (dev #895). Правила:
  *   - относительный импорт не выходит из папки своего пакета — чужой код только как `@tfc/<пакет>/<модуль>`;
  *   - внешний пакет (и `@tfc/*`) объявлен в package.json своего пакета (у сайта — корневой);
  *   - `@/…` — только сайт.
@@ -17,7 +17,6 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Пакеты: папка → package.json; сайт — корень, его код — src/ и конфиги в корне */
 const PACKAGES = [
   { name: 'сайт', dirs: ['src', 'vite.config.ts'], pkg: '.' },
-  { name: '@tfc/core', dirs: ['packages/core'], pkg: 'packages/core' },
   { name: '@tfc/scripts', dirs: ['scripts'], pkg: 'scripts' },
   { name: '@tfc/cli', dirs: ['cli'], pkg: 'cli' },
   { name: '@tfc/pack-server', dirs: ['server/pack-server'], pkg: 'server/pack-server' },

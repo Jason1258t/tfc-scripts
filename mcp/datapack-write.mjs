@@ -3,7 +3,7 @@
  * проверки перед записью и сама запись с условием ревизии.
  *
  * Проверки — те же, что показывает редактор датапака на сайте (src/lib/datapack.ts: validatePack, staleIssues,
- * kubejsIssues): структурные берём из общего packages/core/src/datapackFiles.ts, сверку со сборкой повторяем на данных MCP
+ * kubejsIssues): структурные берём из общего @tfc/core/datapackFiles, сверку со сборкой повторяем на данных MCP
  * (data.mjs), потому что модули сайта тянут fetch и React. Поменяли проверку на сайте — поменяйте и здесь.
  */
 import { randomUUID } from 'node:crypto';

@@ -6,10 +6,9 @@
  *
  *   node scripts/media-smoke.mjs [--protocol <файл>] [--json] [--keep]
  *
- * Общий клиентский контракт берётся из @tfc/core — того же кода, что у сайта. В ворктри workspace-ссылки
- * @tfc/* создаёт worktree_add (MCP tfc-plans-dev); если их нет — нужен symlink node_modules/@tfc/core →
- * packages/core (или npm install в корне ворктри). Инструмент проверяет, что ядро загружено из этой же
- * копии репозитория.
+ * Общий клиентский контракт берётся из @tfc/core — внешнего пакета (архив релиза tfc-core, dev #895),
+ * того же выпуска, что у сайта. Нужен npm install в корне ворктри; инструмент проверяет, что ядро
+ * загружено именно из установленного пакета этой копии.
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -27,8 +26,7 @@ try {
   ({ createFileAccess } = await import('@tfc/core/fileAccess'));
 } catch (e) {
   console.error(
-    'Не найден @tfc/core/fileAccess. В ворктри workspace-ссылки ведут в основную копию: сделайте ' +
-      'symlink node_modules/@tfc/core → packages/core (или запустите npm install в корне ворктри).',
+    'Не найден @tfc/core/fileAccess — запустите npm install в корне ворктри (ставит выпуск ядра из архива релиза).',
   );
   throw e;
 }
@@ -301,9 +299,9 @@ const startedAt = new Date().toISOString();
 const commit = spawnSync('git', ['-C', root, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
 let keys;
 try {
-  // Проверяем именно тот код ядра, что лежит в этой копии репозитория.
+  // Проверяем именно тот выпуск ядра, что установлен в этой копии репозитория.
   const coreUrl = import.meta.resolve('@tfc/core/fileAccess');
-  const expected = pathToFileURL(path.join(root, 'packages/core/src/fileAccess.ts')).href;
+  const expected = pathToFileURL(path.join(root, 'node_modules/@tfc/core/dist/fileAccess.js')).href;
   assert.equal(coreUrl, expected, `ядро загружено не из этой копии: ${coreUrl}`);
   await startServer();
   keys = {

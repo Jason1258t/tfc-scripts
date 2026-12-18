@@ -654,9 +654,7 @@
       "path": "/dev?section=queue",
       "waitFor": "main",
       "firebaseClaims": { "player": true, "keyName": "shots-dev" },
-      "actions": [
-        { "wait": "main" }
-      ],
+      "actions": [{ "wait": "main" }],
       "note": "панель воркера: вход игрока через фикстуру firebaseClaims (без монкипатча accessStore и без реального ключа tfc_...)"
     },
     {
@@ -665,9 +663,7 @@
       "theme": "dark",
       "waitFor": "main",
       "firebaseClaims": { "player": true, "keyName": "shots-dev" },
-      "actions": [
-        { "wait": "main" }
-      ],
+      "actions": [{ "wait": "main" }],
       "note": "панель воркера в тёмной теме: вход игрока через фикстуру firebaseClaims (без монкипатча accessStore и без реального ключа tfc_...)"
     },
     {
@@ -822,11 +818,7 @@
       "waitFor": "main",
       "fullPage": true,
       "firebaseClaims": { "player": true, "keyName": "shots-dev" },
-      "actions": [
-        { "wait": 2000 },
-        { "wait": 2000 },
-        { "wait": 3000 }
-      ]
+      "actions": [{ "wait": 2000 }, { "wait": 2000 }, { "wait": 3000 }]
     },
     {
       "name": "dev.model.2seg.mobile",
@@ -835,11 +827,7 @@
       "viewports": ["mobile"],
       "fullPage": true,
       "firebaseClaims": { "player": true, "keyName": "shots-dev" },
-      "actions": [
-        { "wait": 2000 },
-        { "wait": 2000 },
-        { "wait": 3000 }
-      ]
+      "actions": [{ "wait": 2000 }, { "wait": 2000 }, { "wait": 3000 }]
     },
     {
       "name": "dev.overview",
@@ -980,10 +968,7 @@
       "path": "/docs",
       "waitFor": "main",
       "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
-      "actions": [
-        { "type": ["input[aria-label='Поиск по файлам']", "несуществующий-запрос-zzz"] },
-        { "wait": 1000 }
-      ],
+      "actions": [{ "type": ["input[aria-label='Поиск по файлам']", "несуществующий-запрос-zzz"] }, { "wait": 1000 }],
       "note": "поиск без результатов"
     },
     {
@@ -992,10 +977,7 @@
       "waitFor": "main",
       "theme": "dark",
       "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
-      "actions": [
-        { "type": ["input[aria-label='Поиск по файлам']", "несуществующий-запрос-zzz"] },
-        { "wait": 1000 }
-      ],
+      "actions": [{ "type": ["input[aria-label='Поиск по файлам']", "несуществующий-запрос-zzz"] }, { "wait": 1000 }],
       "note": "поиск без результатов, тёмная тема"
     },
     {

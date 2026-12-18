@@ -76,31 +76,31 @@ node scripts/ui/shots.mjs capture before --url http://localhost:5176 --out /tmp/
 
 Центр ворка (`/dev`) — все со `firebaseClaims: { player: true, keyName: "shots-dev" }`, темы `light`/`dark`:
 
-| Сценарий | Путь | Viewports | Тема | Назначение |
-|---|---|---|---|---|
-| `dev.worker` | `/dev?section=queue` | дефолт (desktop, mobile) | light/dark | Панель ворка через фикстуру claims |
-| `dev.worker.dark` | `/dev?section=queue` | дефолт | dark | То же, тёмная тема |
-| `dev.model` | `/dev/models/nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b` | desktop, mobile | light | Страница модели, обновление снимка ворка |
-| `dev.model.mobile` | как выше | mobile | light | Мобильная страница модели |
-| `dev.model.sub` | `/dev/models/nvidia/_/nvidia/nemotron-3.5-super-vl-120b-a12b` | desktop, mobile | light | Страница модели с `_` в пути |
-| `dev.model.sub.mobile` | как выше | mobile | light | Мобильная страница модели с `_` |
-| `dev.model.2seg` | `/dev/models/nvidia/nemotron-3.5-super-vl-120b-a12b` | desktop, mobile | light | Страница модели, 2 сегмента |
-| `dev.model.2seg.mobile` | как выше | mobile | light | Мобильная, 2 сегмента |
-| `dev.overview` | `/dev` | 6 (desktop, v900, v760, v600, v560, mobile) | light/dark | Центр ворка, главная |
-| `dev.catalog` | `/dev/models` | 6 | light/dark | Каталог моделей |
-| `dev.providers` | `/dev/providers` | 6 | light/dark | Галерея шлюзов/провайдеров |
-| `dev.model-page` | `/dev/models/nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b` | 6 | light/dark | Страница модели nemotron |
-| `dev.executors` | `/dev/executors` | 6 | light/dark | Исполнители |
-| `dev.provider-page` | `/dev/providers/nvidia` | 6 | light/dark | Страница шлюза nvidia |
-| `dev.freellmapi` | `/dev/freellmapi` | 6 | light/dark | FreeLLMAPI шлюзы |
+| Сценарий                | Путь                                                          | Viewports                                   | Тема       | Назначение                               |
+| ----------------------- | ------------------------------------------------------------- | ------------------------------------------- | ---------- | ---------------------------------------- |
+| `dev.worker`            | `/dev?section=queue`                                          | дефолт (desktop, mobile)                    | light/dark | Панель ворка через фикстуру claims       |
+| `dev.worker.dark`       | `/dev?section=queue`                                          | дефолт                                      | dark       | То же, тёмная тема                       |
+| `dev.model`             | `/dev/models/nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b`   | desktop, mobile                             | light      | Страница модели, обновление снимка ворка |
+| `dev.model.mobile`      | как выше                                                      | mobile                                      | light      | Мобильная страница модели                |
+| `dev.model.sub`         | `/dev/models/nvidia/_/nvidia/nemotron-3.5-super-vl-120b-a12b` | desktop, mobile                             | light      | Страница модели с `_` в пути             |
+| `dev.model.sub.mobile`  | как выше                                                      | mobile                                      | light      | Мобильная страница модели с `_`          |
+| `dev.model.2seg`        | `/dev/models/nvidia/nemotron-3.5-super-vl-120b-a12b`          | desktop, mobile                             | light      | Страница модели, 2 сегмента              |
+| `dev.model.2seg.mobile` | как выше                                                      | mobile                                      | light      | Мобильная, 2 сегмента                    |
+| `dev.overview`          | `/dev`                                                        | 6 (desktop, v900, v760, v600, v560, mobile) | light/dark | Центр ворка, главная                     |
+| `dev.catalog`           | `/dev/models`                                                 | 6                                           | light/dark | Каталог моделей                          |
+| `dev.providers`         | `/dev/providers`                                              | 6                                           | light/dark | Галерея шлюзов/провайдеров               |
+| `dev.model-page`        | `/dev/models/nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b`   | 6                                           | light/dark | Страница модели nemotron                 |
+| `dev.executors`         | `/dev/executors`                                              | 6                                           | light/dark | Исполнители                              |
+| `dev.provider-page`     | `/dev/providers/nvidia`                                       | 6                                           | light/dark | Страница шлюза nvidia                    |
+| `dev.freellmapi`        | `/dev/freellmapi`                                             | 6                                           | light/dark | FreeLLMAPI шлюзы                         |
 
 Дополнительные сценарии проверки (тоже light/dark, 6 вьюпортов там, где указано):
 
-| Сценарий | Путь | Viewports | Назначение |
-|---|---|---|---|
-| `stale` | `/docs` | 6 | Страница с устаревшим/кешированным контентом |
-| `search-empty` | `/docs` | 6 | Поиск без результатов |
-| `settings` | `/reference?tab=map` | 6 | Настройки (карта / профиль и масштаб мира) |
+| Сценарий       | Путь                 | Viewports | Назначение                                   |
+| -------------- | -------------------- | --------- | -------------------------------------------- |
+| `stale`        | `/docs`              | 6         | Страница с устаревшим/кешированным контентом |
+| `search-empty` | `/docs`              | 6         | Поиск без результатов                        |
+| `settings`     | `/reference?tab=map` | 6         | Настройки (карта / профиль и масштаб мира)   |
 
 Viewports (из `scripts/ui/shots.mjs`): `desktop` 1440×900, `v900` 900×900, `v760` 760×900, `v600` 600×900, `v560` 560×900, `mobile` 390×844.
 

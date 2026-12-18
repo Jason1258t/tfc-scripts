@@ -375,12 +375,14 @@ export async function applyIntercept(page, rules) {
       return;
     }
     const headers = { 'content-type': 'application/json', ...rule.headers };
-    await page.send('Fetch.fulfillRequest', {
-      requestId,
-      responseCode: rule.status,
-      responseHeaders: Object.entries(headers).map(([k, v]) => ({ name: k, value: String(v) })),
-      body: Buffer.from(String(body)).toString('base64'),
-    }).catch(() => {});
+    await page
+      .send('Fetch.fulfillRequest', {
+        requestId,
+        responseCode: rule.status,
+        responseHeaders: Object.entries(headers).map(([k, v]) => ({ name: k, value: String(v) })),
+        body: Buffer.from(String(body)).toString('base64'),
+      })
+      .catch(() => {});
   });
 }
 
@@ -492,8 +494,7 @@ export async function capture(chrome, { baseUrl, scenario, viewport, setup }) {
           const s = document.createElement('style'); s.textContent = ${JSON.stringify(FREEZE_CSS)}; document.head.appendChild(s);
         });`,
     });
-    if (claimScript)
-      await page.send('Page.addScriptToEvaluateOnNewDocument', { source: claimScript });
+    if (claimScript) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: claimScript });
     // Запросы в полёте: данные (каталоги, Firestore) догружаются после тишины в DOM —
     // без этого «до» и «после» снимаются на разных стадиях загрузки
     const inflight = new Map();

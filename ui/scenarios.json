@@ -854,6 +854,19 @@
         { "wait": 2000 },
         { "wait": 3000 }
       ]
+    },
+    {
+      "name": "dev.freellmapi",
+      "path": "/dev/freellmapi",
+      "waitFor": "main",
+      "fullPage": true
+    },
+    {
+      "name": "dev.freellmapi.mobile",
+      "path": "/dev/freellmapi",
+      "waitFor": "main",
+      "viewports": ["mobile"],
+      "fullPage": true
     }
   ]
 }

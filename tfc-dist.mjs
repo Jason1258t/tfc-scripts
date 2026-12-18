@@ -212,10 +212,19 @@ async function bundle(work, version, { npm = false } = {}) {
     legalComments: 'none',
   });
   // Разборщики сайта (scripts/) в файл игроков попадать не должны: tfc build — команда только из проекта.
-  // Из ядра @tfc/core — только общие модули без импортов (tfc pull) и fflate
+  // Корневой экспорт mc-resources обходит весь API, но в программу можно вшить только общий ZIP-reader.
+  const emitted = new Set(
+    Object.values(res.metafile.outputs).flatMap(({ inputs }) =>
+      Object.entries(inputs)
+        .filter(([, info]) => info.bytesInOutput > 0)
+        .map(([file]) => file),
+    ),
+  );
+  const zipGraph = /(^|\/)node_modules\/@jason1258t\/mc-resources\/dist\/(atlas|core|index|layers|models|zip)\.mjs$/;
   const foreign = Object.keys(res.metafile.inputs).filter(
     (f) =>
-      !/^(cli|server\/pack-server\/lib)\/|^packages\/core\/src\/(datapackFiles|schematicFile|schematicBlockFixes|copycatPairs|nbt|addonVersions)\.ts$|(^|\/)node_modules\/fflate\/|(^|\/)node_modules\/@jason1258t\/mc-structure-tools\/dist\/[^/]+\.js$|^<define:/.test(
+      !(zipGraph.test(f) && (f.endsWith('/zip.mjs') || !emitted.has(f))) &&
+      !/^(cli|server\/pack-server\/lib)\/|^packages\/core\/src\/(datapackFiles|schematicFile|schematicBlockFixes|copycatPairs|nbt|addonVersions)\.ts$|(^|\/)node_modules\/fflate\/|(^|\/)node_modules\/@jason1258t\/mc-structure-tools\/dist\/[^/]+\.js$|(^|\/)node_modules\/@jason1258t\/mc-instance-inspector\/src\/(detect|jarid)\.mjs$|^<define:/.test(
         f,
       ),
   );

@@ -3,7 +3,7 @@
  * Свежесть сборки → public/pack-freshness.json: для каждого мода из pack-manifest.json — новейшая версия под
  * 1.21.1 NeoForge с Modrinth (по sha1), CurseForge (по отпечатку jar) или из релизов GitHub разработчиков сборки (по
  * имени jar) и цвет отставания. Расчёт —
- * packages/core/src/freshness.ts (тот же у сайта и MCP), план — docs/plans/mod-freshness.md.
+ * @tfc/core/freshness (тот же у сайта и MCP), план — docs/plans/mod-freshness.md.
  *
  *   npm run freshness                      — собрать отчёт и показать сводку
  *   … -- --if-older 6h --soft              — так зовёт prebuild: свежий отчёт не трогает, ошибки не роняют сборку
@@ -83,7 +83,7 @@ function fillFingerprints(mods, modsDirs) {
 
 /**
  * Отчёт по снимку сборки. manifest — объект pack-manifest.json; modsDirs — где взять jar для недостающих отпечатков;
- * ownIds — id наших аддонов. Возвращает FreshReport (packages/core/src/freshness.ts).
+ * ownIds — id наших аддонов. Возвращает FreshReport (@tfc/core/freshness).
  */
 export async function freshnessReport({ manifest, modsDirs = [PACK_MODS], key = curseforgeKey(), ownIds } = {}) {
   const mods = manifest.mods.map((m) => ({ ...m }));

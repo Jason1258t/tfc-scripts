@@ -61,12 +61,8 @@ function buildVersion() {
     'server/pack-server/lib/paths.mjs',
     'server/pack-server/lib/datapacks.mjs',
     'server/pack-server/lib/schematic-nbt.mjs',
-    'packages/core/src/datapackFiles.ts',
-    'packages/core/src/schematicFile.ts',
-    'packages/core/src/schematicBlockFixes.ts',
-    'packages/core/src/copycatPairs.ts',
-    'packages/core/src/nbt.ts',
-    'packages/core/src/addonVersions.ts',
+    // Ядро @tfc/core — внешний пакет (dev #895): его смена для программы — смена package-lock.json
+    'package-lock.json',
   ];
   const modules = readSubmodules(ROOT);
   const groups = new Map();
@@ -224,7 +220,7 @@ async function bundle(work, version, { npm = false } = {}) {
   const foreign = Object.keys(res.metafile.inputs).filter(
     (f) =>
       !(zipGraph.test(f) && (f.endsWith('/zip.mjs') || !emitted.has(f))) &&
-      !/^(cli|server\/pack-server\/lib)\/|^packages\/core\/src\/(datapackFiles|schematicFile|schematicBlockFixes|copycatPairs|nbt|addonVersions)\.ts$|(^|\/)node_modules\/fflate\/|(^|\/)node_modules\/@jason1258t\/mc-structure-tools\/dist\/[^/]+\.js$|(^|\/)node_modules\/@jason1258t\/mc-instance-inspector\/src\/(detect|jarid)\.mjs$|^<define:/.test(
+      !/^(cli|server\/pack-server\/lib)\/|(^|\/)node_modules\/@tfc\/core\/dist\/[^/]+\.js$|(^|\/)node_modules\/fflate\/|(^|\/)node_modules\/@jason1258t\/mc-structure-tools\/dist\/[^/]+\.js$|(^|\/)node_modules\/@jason1258t\/mc-instance-inspector\/src\/(detect|jarid)\.mjs$|^<define:/.test(
         f,
       ),
   );

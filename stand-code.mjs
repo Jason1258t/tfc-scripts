@@ -132,7 +132,6 @@ export function installCode(source, dest, repo) {
     fs.symlinkSync(path.join(dependencies, 'node_modules', name), path.join(modules, name));
   }
   for (const [name, folder] of Object.entries({
-    core: 'packages/core',
     cli: 'cli',
     scripts: 'scripts',
     'pack-server': 'server/pack-server',
@@ -143,9 +142,14 @@ export function installCode(source, dest, repo) {
       : fs.realpathSync(path.join(dependencies, 'node_modules', '@tfc', name));
     fs.symlinkSync(source, path.join(modules, '@tfc', name));
   }
+  // @tfc/core — внешний пакет (dev #895): в рантайм стенда идёт установленный выпуск из node_modules
+  fs.symlinkSync(
+    fs.realpathSync(path.join(dependencies, 'node_modules/@tfc/core')),
+    path.join(modules, '@tfc', 'core'),
+  );
   fs.symlinkSync(
     fs.realpathSync(path.join(dependencies, 'node_modules/@tfc/minecraft-stand')),
-    path.join(modules, '@tfc/minecraft-stand'),
+    path.join(modules, '@tfc', 'minecraft-stand'),
   );
   return { head: manifest.head, sha256: hash(path.join(dest, 'stand-code.json')), source: 'worktree' };
 }

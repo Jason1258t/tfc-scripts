@@ -3,10 +3,11 @@ import path from 'node:path';
 
 /**
  * Workspace-ссылки @tfc/* в ворктри — на код ветки, а не основной копии: иначе скрипты ворктри берут
- * @tfc/core из основной копии и молча проверяют не тот код (нового модуля ядра просто нет).
+ * локальный пакет из основной копии и молча проверяют не тот код. @tfc/core — внешний пакет
+ * (архив релиза tfc-core, dev #895), его npm ставит сам.
  */
 export function linkWorkspaces(wt) {
-  const pkgs = { core: 'packages/core', scripts: 'scripts', cli: 'cli', 'pack-server': 'server/pack-server' };
+  const pkgs = { scripts: 'scripts', cli: 'cli', 'pack-server': 'server/pack-server' };
   const dir = path.join(wt, 'node_modules', '@tfc');
   const made = [];
   fs.mkdirSync(dir, { recursive: true });

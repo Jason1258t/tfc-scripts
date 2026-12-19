@@ -4,6 +4,11 @@
   "version": "0.2.0",
   "description": "Разборщики сборки «TFC Studio» (данные сайта из jar, KubeJS, конфигов, мира), MCP tfc-pack и tfc-plans-dev, деплой и ui-утилиты",
   "type": "module",
+  "scripts": {
+    "guard:install": "node guard-install.mjs",
+    "check": "node guard-install.mjs && for f in $(find . -name '*.mjs' -not -path './node_modules/*'); do node --check \"$f\"; done",
+    "package": "npm pack"
+  },
   "exports": {
     "./*": "./*.mjs"
   },

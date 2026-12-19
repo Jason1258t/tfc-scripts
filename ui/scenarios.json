@@ -994,6 +994,55 @@
       "theme": "dark",
       "viewports": ["desktop", "v900", "v760", "v600", "v560", "mobile"],
       "note": "страница настроек (карта / профиль и масштаб мира), тёмная тема"
+    },
+    {
+      "name": "ui.fixtures.narrow-column",
+      "path": "/ui-fixtures/narrow-column.html",
+      "waitFor": "main",
+      "note": "регрессия: узкая колонка с длинной причиной — переполнение элемента"
+    },
+    {
+      "name": "ui.fixtures.full-bleed-table",
+      "path": "/ui-fixtures/full-bleed-table.html",
+      "waitFor": "main",
+      "fullBleed": true,
+      "note": "исключение: таблица от края до края, горизонтальная прокрутка разрешена"
+    },
+    {
+      "name": "ui.fixtures.duplicate-ids",
+      "path": "/ui-fixtures/duplicate-ids.html",
+      "waitFor": "main",
+      "note": "регрессия: дубли id"
+    },
+    {
+      "name": "ui.fixtures.unnamed-button",
+      "path": "/ui-fixtures/unnamed-button.html",
+      "waitFor": "main",
+      "note": "регрессия: кнопка без доступного имени"
+    },
+    {
+      "name": "ui.fixtures.long-cyrillic",
+      "path": "/ui-fixtures/long-cyrillic.html",
+      "waitFor": "main",
+      "note": "длинная кириллица"
+    },
+    {
+      "name": "ui.fixtures.unbroken-string",
+      "path": "/ui-fixtures/unbroken-string.html",
+      "waitFor": "main",
+      "note": "непрерывная строка"
+    },
+    {
+      "name": "ui.fixtures.empty-state",
+      "path": "/ui-fixtures/empty-state.html",
+      "waitFor": "main",
+      "note": "пустое состояние"
+    },
+    {
+      "name": "ui.fixtures.error-state",
+      "path": "/ui-fixtures/error-state.html",
+      "waitFor": "main",
+      "note": "ошибочное состояние"
     }
   ]
 }

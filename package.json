@@ -25,5 +25,9 @@
     "smol-toml": "^1.9.0",
     "typescript": "~6.0.2",
     "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "axe-core": "^4.14.1",
+    "html-validate": "^11.29.0"
   }
 }

@@ -29,6 +29,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 export const VIEWPORTS = {
   desktop: { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
+  v1280: { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false },
   v900: { width: 900, height: 900, deviceScaleFactor: 1, mobile: false },
   v760: { width: 760, height: 900, deviceScaleFactor: 1, mobile: false },
   v600: { width: 600, height: 900, deviceScaleFactor: 1, mobile: false },
@@ -44,11 +45,12 @@ export const VIEWPORTS = {
 };
 
 // Анимации, мигающий курсор и полосы прокрутки дают шум в разнице — выключаем
-const FREEZE_CSS = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}
+export const FREEZE_CSS = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}
 ::-webkit-scrollbar{display:none}`;
 
 // Запросы, которые не заканчиваются никогда: слушатели Firestore, HMR Vite, iframe reCAPTCHA (App Check)
-const LONG_POLL = /\/Listen\/channel|\/Write\/channel|google\.firestore|__vite_ping|\/@vite\/|^wss?:|\/recaptcha\//;
+export const LONG_POLL =
+  /\/Listen\/channel|\/Write\/channel|google\.firestore|__vite_ping|\/@vite\/|^wss?:|\/recaptcha\//;
 
 // ── Chrome и DevTools Protocol ───────────────────────────────────
 function findChrome() {
@@ -233,14 +235,14 @@ async function connect(url) {
   return client;
 }
 
-async function evaluate(page, expression) {
+export async function evaluate(page, expression) {
   const r = await page.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
   return r.result.value;
 }
 
 // Ждём, пока страница успокоится: шрифты, картинки и ни одной правки DOM за quietMs
-const SETTLE = (quietMs, maxMs) => `new Promise((done) => {
+export const SETTLE = (quietMs, maxMs) => `new Promise((done) => {
   const start = performance.now();
   let last = performance.now();
   const mo = new MutationObserver(() => (last = performance.now()));
@@ -255,7 +257,7 @@ const SETTLE = (quietMs, maxMs) => `new Promise((done) => {
   tick();
 })`;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── Explicit fixture loader ──────────────────────────────────────────
 // Устойчивые локальные фикстуры для браузерных скриншотов без записей в production.
@@ -386,7 +388,7 @@ export async function applyIntercept(page, rules) {
   });
 }
 
-async function waitFor(page, selector, timeout = 15000) {
+export async function waitFor(page, selector, timeout = 15000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     if (await evaluate(page, `!!document.querySelector(${JSON.stringify(selector)})`)) return;
@@ -395,7 +397,7 @@ async function waitFor(page, selector, timeout = 15000) {
   throw new Error(`Не появился элемент ${selector}`);
 }
 
-async function runAction(page, a) {
+export async function runAction(page, a) {
   if (a.wait !== undefined) return typeof a.wait === 'number' ? sleep(a.wait) : waitFor(page, a.wait);
   if (a.click) {
     await waitFor(page, a.click);
@@ -438,6 +440,97 @@ async function runAction(page, a) {
   throw new Error(`Неизвестное действие: ${JSON.stringify(a)}`);
 }
 
+/** Геометрия документа: есть ли горизонтальная прокрутка самого документа (scrollWidth > clientWidth). */
+export async function checkDocumentGeometry(page) {
+  return evaluate(
+    page,
+    `({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+    scrollHeight: document.documentElement.scrollHeight,
+    clientHeight: document.documentElement.clientHeight,
+    horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    verticalOverflow: document.documentElement.scrollHeight > document.documentElement.clientHeight,
+    overflowingElements: (() => {
+      const els = [];
+      for (const el of document.querySelectorAll('*')) {
+        if (el !== document.documentElement && el.scrollWidth > el.clientWidth + 1) {
+          const cs = getComputedStyle(el);
+          if (cs.overflow === 'auto' || cs.overflow === 'scroll' || cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.overflow === 'hidden') {
+            els.push({ tag: el.tagName, id: el.id || '', scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
+          }
+        }
+      }
+      return els;
+    })()
+  })`,
+  );
+}
+
+/** Дубли id в документе. */
+export async function checkDuplicateIds(page) {
+  return evaluate(
+    page,
+    `(() => {
+    const ids = {};
+    const dupes = [];
+    const walk = (node) => {
+      if (node.nodeType === 1 && node.id) {
+        if (Object.prototype.hasOwnProperty.call(ids, node.id)) dupes.push(node.id);
+        ids[node.id] = true;
+      }
+      for (const c of node.childNodes || []) walk(c);
+    };
+    walk(document);
+    return { duplicateIds: dupes, totalIds: Object.keys(ids).length };
+  })()`,
+  );
+}
+
+/** Доступные имена кнопок: кнопки без текста, aria-label, aria-labelledby, title — без доступного имени. */
+export async function checkButtonNames(page) {
+  return evaluate(
+    page,
+    `(() => {
+    const issues = [];
+    const sel = 'button, [role=button], input[type=button], input[type=submit], input[type=reset], a[role=button]';
+    for (const b of document.querySelectorAll(sel)) {
+      const labelledBy = b.getAttribute('aria-labelledby');
+      const labelText = labelledBy ? (document.getElementById(labelledBy)?.textContent ?? '').trim() : '';
+      const ariaLabel = (b.getAttribute('aria-label') ?? '').trim();
+      const text = b.textContent ? b.textContent.trim() : '';
+      const title = (b.getAttribute('title') ?? '').trim();
+      const inputValue = b.type && (b.type === 'button' || b.type === 'submit' || b.type === 'reset') ? (b.value ?? '').trim() : '';
+      const hasName = !!(ariaLabel || labelText || text || title || inputValue);
+      if (!hasName) {
+        issues.push({
+          tag: b.tagName,
+          type: b.getAttribute('type') || '',
+          role: b.getAttribute('role') || '',
+          html: b.outerHTML.slice(0, 200),
+        });
+      }
+    }
+    return { buttonsWithoutAccessibleName: issues };
+  })()`,
+  );
+}
+
+/** HTML документа для внешней валидации (html-validate). */
+export async function getPageHtml(page) {
+  return evaluate(page, 'document.documentElement.outerHTML');
+}
+
+/** Шапка снимка: геометрия + разметка + имена кнопок за один проход. */
+export async function checkPage(page) {
+  const [geometry, ids, buttons] = await Promise.all([
+    checkDocumentGeometry(page),
+    checkDuplicateIds(page),
+    checkButtonNames(page),
+  ]);
+  return { geometry, ids, buttons };
+}
+
 /**
  * Сторожевой таймаут на один снимок: Chrome изредка замирает на первом же кадре (цель жива, Runtime.evaluate не
  * отвечает) — скрипт висит молча, без файлов и без ошибки. Прервать такой запрос нельзя, поэтому неудачный снимок
@@ -458,10 +551,11 @@ function withWatchdog(promise, ms = SHOT_TIMEOUT_MS) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** Один снимок: сценарий × вьюпорт → PNG (Buffer) */
-export async function capture(chrome, { baseUrl, scenario, viewport, setup }) {
+/** Навигация + остановка страницы: возвращает живую Page (не закрывает), чтобы caller мог сделать проверки и/или снимок. */
+export async function navigatePage(chrome, { baseUrl, scenario, viewport, setup, preloadScripts = [] }) {
   const vp = VIEWPORTS[viewport];
   const page = await chrome.newPage();
+  page.__settled = null;
   try {
     await page.send('Page.enable');
     await page.send('Runtime.enable');
@@ -480,13 +574,10 @@ export async function capture(chrome, { baseUrl, scenario, viewport, setup }) {
     const url = new URL(scenario.path, baseUrl);
     for (const [name, value] of Object.entries(setup.cookies ?? {}))
       await page.send('Network.setCookie', { name, value, url: url.origin, path: '/' });
-    // CDP interception фикстур — включить ДО навигации, чтобы подменить ответы API ещё до запросов страницы.
     const interceptRules = buildInterceptRules(setup, scenario);
     await applyIntercept(page, interceptRules);
-    // Firebase custom claims — скрипт на каждый новый документ, до навигации и до загрузки firebase/auth.
     const claims = { ...setup.firebaseClaims, ...scenario.firebaseClaims };
     const claimScript = firebaseClaimsScript(claims);
-    // localStorage и стили — до скриптов страницы
     const storage = { ...setup.localStorage, ...scenario.localStorage };
     await page.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `try { for (const [k, v] of Object.entries(${JSON.stringify(storage)})) localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); } catch {}
@@ -495,8 +586,7 @@ export async function capture(chrome, { baseUrl, scenario, viewport, setup }) {
         });`,
     });
     if (claimScript) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: claimScript });
-    // Запросы в полёте: данные (каталоги, Firestore) догружаются после тишины в DOM —
-    // без этого «до» и «после» снимаются на разных стадиях загрузки
+    for (const src of preloadScripts) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: src });
     const inflight = new Map();
     let lastNet = Date.now();
     page.on('Network.requestWillBeSent', (p) => {
@@ -513,37 +603,40 @@ export async function capture(chrome, { baseUrl, scenario, viewport, setup }) {
     await page.send('Page.navigate', { url: url.href });
     try {
       await loaded;
-    } catch {
-      // loadEventFired не приходит (страница на Vite dev — висящий ресурс, нет 전통ного load).
-      // Готовность определяем ниже через waitFor + SETTLE.
-    }
+    } catch {}
     if (scenario.waitFor) await waitFor(page, scenario.waitFor, 20000);
     for (const a of scenario.actions ?? []) await runAction(page, a);
     const maxWait = scenario.maxWaitMs ?? 15000;
     const netStart = Date.now();
     while ((inflight.size || Date.now() - lastNet < 500) && Date.now() - netStart < maxWait) await sleep(100);
-    if (inflight.size && process.env.SHOTS_DEBUG)
-      console.log('  висят запросы:', [...inflight.values()].join('\n    '));
-    const settled = await evaluate(page, SETTLE(scenario.quietMs ?? 700, maxWait));
-    // Меняющееся само по себе (время, счётчики онлайна) — закрашиваем, чтобы не мешало сравнению
+    page.__settled = await evaluate(page, SETTLE(scenario.quietMs ?? 700, maxWait));
     const mask = [...(setup.mask ?? []), ...(scenario.mask ?? [])];
     if (mask.length)
       await evaluate(
         page,
         `for (const el of document.querySelectorAll(${JSON.stringify(mask.join(','))})) { el.style.background = '#f0f'; el.style.color = 'transparent'; el.style.backgroundImage = 'none'; for (const c of el.children) c.style.visibility = 'hidden'; }`,
       );
+    return page;
+  } catch (err) {
+    await page.close().catch(() => {});
+    throw err;
+  }
+}
+
+/** Один снимок: сценарий × вьюпорт → PNG (Buffer) */
+export async function capture(chrome, { baseUrl, scenario, viewport, setup }) {
+  const page = await navigatePage(chrome, { baseUrl, scenario, viewport, setup });
+  try {
     const fullPage = scenario.fullPage ?? true;
-    // Без clip Chrome снимает текущую видимую область с учётом прокрутки; y=0 после scroll давал пустой кадр.
     const { data } = await page.send('Page.captureScreenshot', {
       format: 'png',
       captureBeyondViewport: fullPage,
     });
-    return { png: Buffer.from(data, 'base64'), settled };
+    return { png: Buffer.from(data, 'base64'), settled: page.__settled };
   } finally {
     await page.close().catch(() => {});
   }
 }
-
 /**
  * Сравнение двух PNG прямо в Chrome (canvas): доля отличающихся пикселей и картинка разницы —
  * исходник бледно, отличия красным. tolerance — допуск на канал (0–255), против сглаживания.

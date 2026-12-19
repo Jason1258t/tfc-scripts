@@ -1,5 +1,5 @@
 /**
- * Инструменты MCP: отчёты игроков — логи и краш-репорты, загруженные `tfc report` (cli/lib/reports.mjs) на сервер
+ * Инструменты MCP: отчёты игроков — логи и краш-репорты, загруженные `tfc report` (@tfc/cli/reports) на сервер
  * сборки (dev #360, lib/reports.mjs; раньше — Firestore files), и отчёты стенда (dev #454). reports_list — список,
  * report_get — скачать в кеш (~/.cache/tfc-plans/reports/<id>, файл с данным id не меняется), распаковать zip/gz
  * и сразу разобрать главный файл тем же log_analyze. Чтений Firestore нет: всё — GET /reports сервера сборки

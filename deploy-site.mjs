@@ -271,7 +271,7 @@ async function deploy() {
 /** Новая версия поверх релиза cur: файлы сайта из dist/, остальное из cur. must — выложить, даже если отличий нет */
 async function deployOnto(cur, config, must, own, head, lease) {
   const published = await versionFiles(cur.version.name);
-  // Файлы не из сборки сайта: их кладут tfc-dist и сервер сборки — не убираем, если в dist/ их нет
+  // Файлы не из сборки сайта: их публикует сервер сборки в /tfc/ и /packs/ — не убираем, если в dist/ их нет
   const serverFile = /^\/(tfc|packs)\//;
   const legacyAddonIcon = /^\/addons\/[^/]+\.png$/;
   log(`текущий релиз ${cur.version.name.split('/').pop()} от ${cur.releaseTime}, файлов ${published.size}`);

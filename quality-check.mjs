@@ -52,7 +52,7 @@ const STEPS = [
     paths: null,
     run: (step) => {
       const oxlint = path.join(path.dirname(require.resolve('oxlint/package.json')), 'bin/oxlint');
-      const argv = ['src', 'scripts', 'packages', 'cli', 'server', '--max-warnings', '41'];
+      const argv = ['src', 'scripts', 'packages', 'server', '--max-warnings', '41'];
       // Тихий прогон: важен только код выхода, предупреждения не засоряют протокол успешной проверки.
       const quiet = spawnSync(process.execPath, [oxlint, ...argv, '--quiet'], { cwd: ROOT, stdio: 'inherit' });
       if (quiet.error) throw quiet.error;
@@ -116,7 +116,6 @@ const STEPS = [
       'src/',
       'packages/',
       'scripts/',
-      'cli/',
       'server/',
       'tsconfig.json',
       'tsconfig.app.json',
@@ -166,7 +165,7 @@ const STEPS = [
     key: 'packages',
     title: 'Границы пакетов',
     kind: 'static',
-    paths: ['src/', 'packages/', 'scripts/', 'cli/', 'server/', 'package.json', 'package-lock.json'],
+    paths: ['src/', 'packages/', 'scripts/', 'server/', 'package.json', 'package-lock.json'],
     run: (step) => run(step.title, path.join(ROOT, 'scripts/repo-boundaries.mjs')),
   },
   {

@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readSubmodules } from './repo-submodules.mjs';
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const CODE_PATHS = ['scripts', 'cli', 'packages', 'server', 'package.json', 'package-lock.json'];
+const CODE_PATHS = ['scripts', 'packages', 'server', 'package.json', 'package-lock.json'];
 const codePath = (name) => CODE_PATHS.some((part) => name === part || name.startsWith(`${part}/`));
 
 /** Подмодули исходников должны быть заполнены, иначе git ls-files пропустит их без ошибки. */
@@ -54,7 +54,7 @@ export function freezeCode(repo) {
     const repositories = codeRepositories(repo);
     const states = repositories.map(repositoryState);
     // Tracked-файлы берём по каждому репозиторию кода: `ls-files --recurse-submodules` по составному репозиторию
-    // с pathspec не разворачивает подмодули и выдаёт их gitlink-записи (cli, server, …), которые не файлы.
+    // с pathspec не разворачивает подмодули и выдаёт их gitlink-записи (scripts, server, …), которые не файлы.
     const subPaths = new Set(repositories.map(({ path: rel }) => rel).filter(Boolean));
     const tracked = repositories.flatMap(({ path: rel, dir: root }) =>
       execFileSync('git', ['-C', root, 'ls-files', '-z', '--cached', ...(!rel ? CODE_PATHS : [])], {
@@ -104,7 +104,7 @@ export function installCode(source, dest, repo) {
   const manifest = JSON.parse(fs.readFileSync(path.join(source, 'stand-code.json')));
   for (const file of manifest.files) {
     if (
-      !/^(scripts|cli|packages|server)\/|^package(?:-lock)?\.json$/.test(file.path) ||
+      !/^(scripts|packages|server)\/|^package(?:-lock)?\.json$/.test(file.path) ||
       file.path.split('/').includes('..')
     )
       throw new Error('Недопустимый путь исходника');
@@ -132,7 +132,6 @@ export function installCode(source, dest, repo) {
     fs.symlinkSync(path.join(dependencies, 'node_modules', name), path.join(modules, name));
   }
   for (const [name, folder] of Object.entries({
-    cli: 'cli',
     scripts: 'scripts',
     'pack-server': 'server/pack-server',
   })) {
@@ -142,6 +141,8 @@ export function installCode(source, dest, repo) {
       : fs.realpathSync(path.join(dependencies, 'node_modules', '@tfc', name));
     fs.symlinkSync(source, path.join(modules, '@tfc', name));
   }
+  // @tfc/cli — внешний пакет из архива релиза: в рантайм идёт установленный выпуск из node_modules
+  fs.symlinkSync(fs.realpathSync(path.join(dependencies, 'node_modules/@tfc/cli')), path.join(modules, '@tfc', 'cli'));
   // @tfc/core — внешний пакет (dev #895): в рантайм стенда идёт установленный выпуск из node_modules
   fs.symlinkSync(
     fs.realpathSync(path.join(dependencies, 'node_modules/@tfc/core')),

@@ -43,7 +43,6 @@ const CLASSES = [
       'src/AGENTS.md',
       'scripts/AGENTS.md',
       'scripts/mcp/AGENTS.md',
-      'cli/AGENTS.md',
       'server/AGENTS.md',
     ],
   },

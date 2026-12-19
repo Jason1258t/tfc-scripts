@@ -85,7 +85,7 @@ export async function addonsIndex(
   const ids = new Set();
   const current = new Set();
   for (const a of addonCards(root)) {
-    // Те же требования, что у tfc (cli/lib/pull.mjs wantedAddons): иначе программа аддон молча пропустит
+    // Те же требования, что у tfc (wantedAddons из @tfc/cli/pull): иначе программа аддон молча пропустит
     if (!/^[\w.+-]+\.jar$/.test(a.jar ?? '')) {
       warnings.push(`${a.source}: jar «${a.jar}» — имя без пробелов и папок, на .jar`);
       continue;

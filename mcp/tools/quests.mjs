@@ -335,7 +335,7 @@ function questChapterPut(a) {
   if (!a.dryRun)
     out.push(
       'Дальше: quest_chapter chapter=… overlay=… — проверить текст; pack_devserver overlay=<оверлей> — сервер сборки прочтёт книгу (ошибки FTB Quests в логе);',
-      `хосту — npm run tfc -- admin propose ${overlay} --note "…". Языковые файлы в оверлее — целиком, на основе текущих из сборки.`,
+      `хосту — tfc admin propose ${overlay} --note "…". Языковые файлы в оверлее — целиком, на основе текущих из сборки.`,
     );
   return clip(out.join('\n'));
 }

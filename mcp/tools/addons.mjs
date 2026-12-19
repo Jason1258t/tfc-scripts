@@ -245,8 +245,7 @@ async function addonCheck(a) {
       warns.push(
         `версия ${c.version} — ${STATUS_LABEL[rec.status] ?? rec.status}; выпустить — addon_version_put status=released`,
       );
-    if (!rec.jar)
-      errors.push(`у версии ${c.version} jar не залит — npm run tfc -- admin addon upload ${c.source}/${c.jar}`);
+    if (!rec.jar) errors.push(`у версии ${c.version} jar не залит — tfc admin addon upload ${c.source}/${c.jar}`);
     else if (c.sha256 && rec.jar.sha256 !== c.sha256)
       errors.push(`у версии ${c.version} jar ${rec.jar.sha256.slice(0, 12)}…, в карточке ${c.sha256.slice(0, 12)}…`);
   }

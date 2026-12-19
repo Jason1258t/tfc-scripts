@@ -4,6 +4,14 @@
   "version": "0.2.0",
   "description": "Разборщики сборки «TFC Studio» (данные сайта из jar, KubeJS, конфигов, мира), MCP tfc-pack и tfc-plans-dev, деплой и ui-утилиты",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node repo-boundaries.mjs --root . && node mcp-boundaries.mjs",
+    "check": "node repo-boundaries.mjs --root . && node mcp-boundaries.mjs && for f in $(find . -name '*.mjs' -not -path './node_modules/*'); do node --check \"$f\"; done",
+    "package": "npm pack"
+  },
   "exports": {
     "./*": "./*.mjs"
   },
@@ -12,10 +20,10 @@
     "@jason1258t/mc-item-icons": "0.1.0",
     "@jason1258t/mc-log-analyzer": "0.1.1",
     "@jason1258t/mc-resources": "0.1.1",
-    "@tfc/cli": "1.1.0",
+    "@tfc/cli": "https://github.com/Jason1258t/tfc-cli/releases/download/1.1.0/tfc-cli-1.1.0.tgz",
     "@tfc/core": "https://github.com/Jason1258t/tfc-core/releases/download/v0.1.0/tfc-core-0.1.0.tgz",
     "@tfc/minecraft-stand": "https://github.com/Jason1258t/minecraft-stand/releases/download/0.13.0/minecraft-stand-0.13.0.tar.gz",
-    "@tfc/pack-server": "1.1.2",
+    "@tfc/pack-server": "file:./vendor/pack-server-1.1.2.tgz",
     "adm-zip": "^0.6.1",
     "css-module-audit": "0.1.0",
     "esbuild": "^0.28.2",

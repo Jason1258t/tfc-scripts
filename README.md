@@ -3,24 +3,63 @@
 Этот репозиторий хранит код и историю пакета. В [tfc-plans](https://github.com/Jason1258t/tfc-plans)
 он подключён как подмодуль `scripts/` с фиксированным коммитом.
 
-## Разработка и проверка
+## Автономная разработка (без родительского композиции tfc-plans)
 
-Пакеты устанавливаются и проверяются вместе с потребителями через корень композиции:
+Репозиторий `@tfc/scripts` теперь самостоятельный пакет: все команды install/build/check/package
+выполняются внутри его клона, без `git clone --recurse-submodules tfc-plans` и без npm workspaces.
+Только `@tfc/core` и `@tfc/minecraft-stand` подключены закреплёнными архивами GitHub-релизов;
+`@tfc/cli` и `@tfc/pack-server` — закреплёнными архивами релиза (см. `package.json`).
+Свой `package-lock.json` фиксирует дерево зависимостей.
+
+### Пути и профиль
+
+- **root** — калон репозитория (где лежит `package.json`); все пути считаются относительными к корню клона.
+- **cache** — `~/.cache/tfc-plans/pack` (ENV `TFC_PACK_CACHE`) для снимков пака и jar;
+  `TFC_MODS_DIR` — каталог с jar модами (вне репозитория).
+- **output** — результаты сборки пишутся в каталоги, переданные явно как параметры парсерам
+  (`buildMods`, `buildKubejs`, `configDocs`, `worldDocs`, `packRelease`, `runPack`); нет hardcoded
+  `public/` или `ROOT` из родительского композиции.
+- **profile** — профиль стенда задаётся через `TFC_STAND_TARGET` (мост отправителя, kind:bridge);
+  команды `addon_stand`, `stand_submit`, `pack_client`, `stand_wait`, `stand_log`, `stand_jobs`,
+  `stand_runtime` идут через мост, без SSH к master.
+
+### Команды
 
 ```bash
-git clone --recurse-submodules https://github.com/Jason1258t/tfc-plans.git
-cd tfc-plans
+# 1. Клон (самостоятельный, без recursive clone tfc-plans)
+git clone https://github.com/Jason1258t/tfc-scripts.git
+cd tfc-scripts
+git switch feat/ocw-902-8fd0bd73-3   # ветка кандидата #902
+
+# 2. Установка зависимостей (своё lockfile, закреплённые версии)
 npm ci
-git -C scripts switch -c fix/my-change
-# Изменения кода — в scripts/
-npm run check -- --base main --gate ci
+
+# 3. Проверка границ пакетов/MCP и синтаксиса всех .mjs
+npm run check
+
+# 4. Проверка границ (build)
+npm run build
+
+# 5. Упаковка кандидата (архив npm, не publish)
+npm run package   # -> tfc-scripts-0.2.0.tgz
 ```
 
+### Установка на VPS
+
+Сборщики на VPS устанавливаются закреплённым выпуском (архив `tfc-scripts-0.2.0.tgz` или
+закреплённые GitHub SHA/архивы TFC-зависимостей) и не читают код из checkout сайта. Никаких изменений
+в `/opt`, службах, ключах или production-конфигах. `npm publish` и `deploy:site` не выполняются в
+рамках этой задачи.
+
+### Переход и откат
+
+- Действующая композиция `tfc-plans` остаётся рабочей до host-публикации и обратной интеграции
+  (задача #903). Композиция не трогается из этого клона.
+- Откат: вернуть указатель подмодуля `scripts/` в tfc-plans на предыдущий коммит; зависимости
+  `@tfc/*` закреплены версиями, плавающей ветки не используется.
+
 Изменения коммитятся и отправляются в этот репозиторий; после слияния в его `main` обновляется
-указатель подмодуля в tfc-plans. Установка npm-зависимостей выполняется только в корне композиции.
-CI этого репозитория подставляет проверяемую версию пакета в свежую композицию и проверяет код и потребителей.
-Пакеты `@tfc/*` этой композиции подключены Git-подмодулями, а зависимости между ними связывает npm workspaces.
-Общие внешние библиотеки устанавливаются как обычные закреплённые npm-зависимости.
+указатель подмодуля в tfc-plans.
 
 Правила агентов — [AGENTS.md](AGENTS.md) и
 [общие инструкции](https://github.com/Jason1258t/tfc-plans/blob/main/AGENTS.md).

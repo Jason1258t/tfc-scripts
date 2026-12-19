@@ -15,9 +15,19 @@ import { ensureFirebaseRuntime, firebaseToolsDir } from './firebase-runtime.mjs'
 export { firebaseToolsDir };
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const PROJECT = JSON.parse(fs.readFileSync(path.join(ROOT, '.firebaserc'), 'utf8')).projects.default;
-export const SITE = `https://${PROJECT}.web.app`;
-export const DOCS = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
+let PROJECT;
+try {
+  PROJECT = JSON.parse(fs.readFileSync(path.join(ROOT, '.firebaserc'), 'utf8')).projects.default;
+} catch {
+  // Автономный клон без composed-корня: .firebaserc отсутствует. PROJECT/SITE/DOCS останутся
+  // undefined; модули, которым нужен проект, должны проверить это перед использованием.
+  PROJECT = undefined;
+}
+export { PROJECT };
+export const SITE = PROJECT ? `https://${PROJECT}.web.app` : undefined;
+export const DOCS = PROJECT
+  ? `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`
+  : undefined;
 
 export function toValue(v) {
   if (v === null || v === undefined) return { nullValue: null };

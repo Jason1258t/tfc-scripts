@@ -12,19 +12,40 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+/** Каталог репозитория по умолчанию — родитель папки со скриптом (композиция tfc-plans).
+ *  Для автономного запуска переопределяется параметром --root <каталог>. */
+let ROOT = fileURLToPath(new URL('..', import.meta.url));
+const args = process.argv.slice(2);
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--root' && args[i + 1]) {
+    ROOT = path.resolve(args[++i]);
+  }
+}
 
-/** Пакеты: папка → package.json; сайт — корень, его код — src/ и конфиги в корне */
-const PACKAGES = [
+/** Пакеты: папка → package.json; сайт — корень, его код — src/ и конфиги в корне.
+ *  Оставляем только пакеты, чьи директории существуют под ROOT (автономный клон содержит
+ *  только @tfc/scripts). @tfc/scripts с dirs ['.'] — catch-all для остальных файлов корня. */
+const RAW_PACKAGES = [
   { name: 'сайт', dirs: ['src', 'vite.config.ts'], pkg: '.' },
-  { name: '@tfc/scripts', dirs: ['scripts'], pkg: 'scripts' },
+  { name: '@tfc/scripts', dirs: ['.'], pkg: '.' },
   { name: '@tfc/cli', dirs: ['cli'], pkg: 'cli' },
   { name: '@tfc/pack-server', dirs: ['server/pack-server'], pkg: 'server/pack-server' },
 ];
+const PACKAGES = RAW_PACKAGES.filter((p) =>
+  p.dirs.some((d) => d === '.' || fs.existsSync(path.join(ROOT, d))),
+);
 const SKIP = new Set(['node_modules', 'dist', 'data', '.cache', 'build']);
 const BUILTIN = new Set(builtinModules);
 
-const ownerOf = (rel) => PACKAGES.find((p) => p.dirs.some((d) => rel === d || rel.startsWith(`${d}/`)));
+const ownerOf = (rel) => {
+  for (const p of PACKAGES) {
+    for (const d of p.dirs) {
+      if (d === '.') continue; // catch-all — берём последним
+      if (rel === d || rel.startsWith(`${d}/`)) return p;
+    }
+  }
+  return PACKAGES.find((p) => p.dirs.includes('.')) || null;
+};
 
 function declared(p) {
   const j = JSON.parse(fs.readFileSync(path.join(ROOT, p.pkg, 'package.json'), 'utf8'));

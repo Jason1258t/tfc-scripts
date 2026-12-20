@@ -7,7 +7,6 @@
  * Разбор и сборка файла — те же функции, что у сайта (@tfc/core/nbt, @tfc/core/schematicFile).
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { canHoldMaterial, hasBlock, parsePair } from '@tfc/core/copycatPairs';
@@ -29,6 +28,7 @@ import {
 import { PRINT_HINTS, PRINT_STATUS } from '@tfc/core/printCheck';
 import { inspectSchematic, SCHEMATIC_MAX } from '@tfc/pack-server/schematic-nbt';
 import { DOCS, fromValue } from '../../firestore-rest.mjs';
+import { cacheDirectory } from '../../cache-directory.mjs';
 import { packServer } from '../../pack-fetch.mjs';
 import { itemName } from '../data.mjs';
 import { FirestoreError, api, patchDoc } from '../firestore.mjs';
@@ -38,7 +38,7 @@ import { renderSchematic } from '../schematic-render.mjs';
 import { mentions } from './site.mjs';
 
 const SITE = 'https://tfc-plans-fd2c.web.app';
-const CACHE = path.join(os.homedir(), '.cache', 'tfc-plans', 'schematics');
+const CACHE = cacheDirectory('schematics');
 const TTL = 60_000;
 /** Лимиты правил Firestore (firestore.rules, match /schematics) и сайта (MAX_PREVIEW в schematicLibrary.ts) */
 const MAX_NAME = 120;

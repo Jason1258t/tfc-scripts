@@ -26,6 +26,20 @@ CI этого репозитория подставляет проверяему
 Правила агентов — [AGENTS.md](AGENTS.md) и
 [общие инструкции](https://github.com/Jason1258t/tfc-plans/blob/main/AGENTS.md).
 
+## Кэши отдельных операций
+
+При изолированном запуске назначайте каталог нужной команды через окружение. Пустое значение сохраняет
+обычный каталог в `~/.cache/tfc-plans/`; ничего не переезжает автоматически.
+
+| Переменная                  | Подкаталог по умолчанию                                      |
+| --------------------------- | ------------------------------------------------------------ |
+| `TFC_ADDON_STAND_CACHE`     | `addon-stand`                                                |
+| `TFC_GIT_HOOKS_SMOKE_CACHE` | `git-hooks-smoke`                                            |
+| `TFC_OCW_EXPORT_CACHE`      | `ocw-exports`                                                |
+| `TFC_SCHEMATIC_CACHE`       | `schematics` (чтение схемы и рендер используют один каталог) |
+
+Проверка пути без внешних зависимостей: `node --test test/cache-directory.test.mjs`.
+
 ## Гигиена Git
 
 `node scripts/workspaces.mjs --repair-main --apply --json` обновляет refs origin, проверяет историю основного

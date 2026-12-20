@@ -12,6 +12,7 @@
  */
 import fs from 'node:fs';
 import os from 'node:os';
+import { cacheDirectory } from '../cache-directory.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { NICK } from '../mcp/env.mjs';
@@ -1730,7 +1731,7 @@ async function ocwDiff(args = {}) {
 }
 
 /** Куда класть экспорт, когда файл воркера читается на этой машине: кеш агента вне репозитория. */
-const EXPORT_CACHE = path.join(os.homedir(), '.cache', 'tfc-plans', 'ocw-exports');
+const EXPORT_CACHE = cacheDirectory('workerExport');
 
 /**
  * Приложить файл к dev-задаче: прямой запрос к серверу сборки — тело запроса сам файл,

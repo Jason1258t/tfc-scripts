@@ -53,6 +53,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { cacheDirectory } from './cache-directory.mjs';
 import { javaHome } from './mc-server.mjs';
 import { zipEntries, zipRead } from './mcp/jars.mjs';
 import { parseClassFull, codeRefs } from './mcp/bytecode.mjs';
@@ -61,10 +62,7 @@ import { submit, waitJob } from './stand-queue-remote.mjs';
 /** Кэш заморозок; переменная окружения TFC_ADDON_STAND_CACHE переопределяет домашний каталог (проверки — свой). */
 let freezeDirPath = null;
 export function freezeDir() {
-  if (!freezeDirPath)
-    freezeDirPath = process.env.TFC_ADDON_STAND_CACHE
-      ? path.resolve(process.env.TFC_ADDON_STAND_CACHE)
-      : path.join(os.homedir(), '.cache', 'tfc-plans', 'addon-stand');
+  if (!freezeDirPath) freezeDirPath = cacheDirectory('stand');
   return freezeDirPath;
 }
 const SCENE_CLASS = 'tfc/stand/scene/Scene.class';

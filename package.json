@@ -14,7 +14,7 @@
     "@jason1258t/mc-resources": "0.1.1",
     "@tfc/cli": "https://github.com/Jason1258t/tfc-cli/releases/download/1.1.0/tfc-cli-1.1.0.tgz",
     "@tfc/core": "https://github.com/Jason1258t/tfc-core/releases/download/v0.1.0/tfc-core-0.1.0.tgz",
-    "@tfc/minecraft-stand": "https://github.com/Jason1258t/minecraft-stand/releases/download/0.13.0/minecraft-stand-0.13.0.tar.gz",
+    "@tfc/minecraft-stand": "https://github.com/Jason1258t/minecraft-stand/releases/download/0.13.1/minecraft-stand-0.13.1.tar.gz",
     "@tfc/pack-server": "1.1.2",
     "adm-zip": "^0.6.1",
     "css-module-audit": "0.1.0",

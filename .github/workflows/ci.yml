@@ -9,6 +9,15 @@ permissions:
   contents: read
 
 jobs:
+  cache-directory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test test/cache-directory.test.mjs
+
   integration:
     uses: Jason1258t/tfc-plans/.github/workflows/component.yml@main
     with:

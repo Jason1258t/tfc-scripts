@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import { cacheDirectory } from '../cache-directory.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEV_TOOLS } from './devtasks.mjs';
@@ -506,7 +507,7 @@ function hooksSmoke(a) {
   if (name && !fs.existsSync(from)) throw new Error(`Ворктри ${name} нет`);
   const runner = path.join(from, 'scripts', 'git-hooks-smoke.mjs');
   if (!fs.existsSync(runner)) throw new Error('Нет scripts/git-hooks-smoke.mjs — обновите ветку из main');
-  const dir = path.join(os.homedir(), '.cache', 'tfc-plans', 'git-hooks-smoke');
+  const dir = cacheDirectory('hooks');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `protocol-${new Date().toISOString().replace(/[:.]/g, '-')}.md`);
   const r = runBin(process.execPath, [runner, '--protocol', file, '--short'], from);

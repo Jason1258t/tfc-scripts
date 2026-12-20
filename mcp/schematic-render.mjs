@@ -5,7 +5,7 @@
  * неполных блоков (ступени, плиты, механизмы Create) не рисуется — точный 3D-вид на сайте.
  */
 import fs from 'node:fs';
-import os from 'node:os';
+import { cacheDirectory } from '../cache-directory.mjs';
 import path from 'node:path';
 import { T } from '@tfc/core/nbt';
 import { copycatSlots } from '@tfc/core/schematicBlockFixes';
@@ -13,7 +13,7 @@ import { renderId } from './render.mjs';
 import { resourceLayers } from './resources.mjs';
 import { decodePng, encodePng } from './tools/map-png.mjs';
 
-const CACHE = path.join(os.homedir(), '.cache', 'tfc-plans', 'schematics');
+const CACHE = cacheDirectory('schematics');
 const COLORS_FILE = path.join(CACHE, 'colors.json');
 const COLORS_VERSION = 1;
 

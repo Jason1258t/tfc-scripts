@@ -28,22 +28,7 @@ import {
 import { recipeView, recipeViewLines } from '@tfc/core/recipeView';
 import { siteRecipes } from './site-datapacks.mjs';
 import { FirestoreError, guideDoc, guideDocs, writeGuide } from './firestore.mjs';
-import {
-  clip,
-  dateOf,
-  MAX,
-  nameOf,
-  named,
-  NICK,
-  norm,
-  num,
-  page,
-  paging,
-  short,
-  str,
-  userRegex,
-  words,
-} from './fmt.mjs';
+import { clip, dateOf, MAX, nameOf, named, NICK, norm, page, paging, short, str, userRegex, words } from './fmt.mjs';
 import { oneClass, classRecord } from './code-index.mjs';
 import { javap, jarList, jarToc, nestedJars, pathMatcher, readEntry, resolveJar } from './jars.mjs';
 import { TOOLS as datapackPackTools } from './tools/datapack-pack.mjs';

@@ -108,7 +108,15 @@ function registeredWorktrees(root) {
  */
 function resolveWorktree(root, name, worktreePath) {
   const wt = registeredWorktrees(root);
-  const byPath = new Map(wt.map((w) => [fs.realpathSync(w.path), w]));
+  const byPath = new Map();
+  for (const w of wt) {
+    try {
+      byPath.set(fs.realpathSync(w.path), w);
+    } catch {
+      // отсутствующий/prunable worktree — пропускаем при перечислении;
+      // проверка принадлежности целевого worktreePath остаётся ниже (byPath.has(abs))
+    }
+  }
   const byBasename = new Map(wt.map((w) => [path.basename(w.path), w]));
   const byBranch = new Map(wt.map((w) => [w.branch, w]));
 

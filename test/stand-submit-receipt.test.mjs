@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { submitOnce } from '../stand-submit-receipt.mjs';
+import { submitOnce, preventSubmission } from '../stand-submit-receipt.mjs';
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stand-intent-'));
@@ -88,4 +88,18 @@ test('неверный ответ POST требует сверки, положи
     await submitOnce({ ...next.options, send: async () => response, list: async () => assert.fail() }),
     response,
   );
+});
+
+test('решения об отправке и завершении без отправки взаимно исключаются', async (t) => {
+  for (const state of ['cancelled', 'error']) {
+    const { options, sends } = fixture(t);
+    preventSubmission(options.directory, options.job.id, state);
+    await assert.rejects(submitOnce(options), /не подтверждена/);
+    assert.equal(sends(), 0);
+    const started = fixture(t);
+    const active = submitOnce(started.options);
+    assert.throws(() => preventSubmission(started.options.directory, started.options.job.id, state), /не подтверждена/);
+    await active;
+    assert.equal(started.sends(), 1);
+  }
 });

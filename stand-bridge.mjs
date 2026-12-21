@@ -45,7 +45,7 @@ import { fetchPack } from './pack-fetch.mjs';
 import { selectSnapshot, verifySnapshot } from './stand-snapshot.mjs';
 import { describeInputs } from './stand-code.mjs';
 import { finishStandalone, prepareStandalone } from './stand-execute.mjs';
-import { hasSubmission, submitOnce, unknownSubmission } from './stand-submit-receipt.mjs';
+import { preventSubmission, hasSubmission, submitOnce, unknownSubmission } from './stand-submit-receipt.mjs';
 import { bridgeConnection, throughBridge } from './stand-declaration.mjs';
 
 /** Пакет SDK этого checkout: его identity — метка runner в декларации, и тот же выпуск должен стоять на worker. */
@@ -315,6 +315,11 @@ async function dependencies(job, deadline) {
   return null;
 }
 
+function finishBeforeSubmit(id, patch) {
+  preventSubmission(jobDir(id), id, patch.state);
+  return finish(id, patch);
+}
+
 /**
  * Отдать записанное задание в worker: дождаться зависимостей, закрепить снимок, заморозить входы, поставить через мост.
  * deadline ограничивает только ожидание зависимостей: не дождались — задание ждёт до следующего вызова.
@@ -334,12 +339,13 @@ async function launch(id, deadline) {
       return await submitPrepared(job, await bridgeConnection(), prepared, false);
     }
     if (pending) throw unknownSubmission(id);
-    if (blocked?.why) return finish(id, { state: 'cancelled', error: blocked.why });
+    if (blocked?.why) return finishBeforeSubmit(id, { state: 'cancelled', error: blocked.why });
     if (JSON.stringify(describeInputs(job.args)) !== JSON.stringify(job.inputFiles))
       throw new Error('Входы задания изменились после постановки');
     const connection = await bridgeConnection();
     const worker = await workerState(connection);
     if (!worker.ok) throw new Error(worker.error);
+    if (hasSubmission(jobDir(id))) throw unknownSubmission(id);
     event(id, 'закрепляю снимок и входы');
     // Уже замороженное задание ставится как есть: повтор берёт заморозку и входы исходного — те же байты, новый прогон
     const frozen =
@@ -365,8 +371,10 @@ async function launch(id, deadline) {
       });
     return await submitPrepared(job, connection, prepared, true);
   } catch (error) {
+    const current = readJob(id);
+    if (current && FINAL.has(current.state)) return current;
     if (hasSubmission(jobDir(id)) || pending) throw unknownSubmission(id);
-    return finish(id, { state: 'error', error: error.message });
+    return finishBeforeSubmit(id, { state: 'error', error: error.message });
   } finally {
     unclaim(id, 'launch');
   }
@@ -706,7 +714,7 @@ export async function cancelJob(id) {
       const latest = readJob(id);
       if (!latest || latest.standaloneId || hasSubmission(jobDir(id))) throw unknownSubmission(id);
       if (FINAL.has(latest.state)) return { state: latest.state };
-      return { state: finish(id, { state: 'cancelled', error: 'отменено до запуска' }).state };
+      return { state: finishBeforeSubmit(id, { state: 'cancelled', error: 'отменено до запуска' }).state };
     } finally {
       unclaim(id, 'launch');
     }

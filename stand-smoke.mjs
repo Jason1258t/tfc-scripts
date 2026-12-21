@@ -849,6 +849,7 @@ try {
       const relaySocket = path.join(stack, 'relay.sock');
       const relayTarget = path.join(stack, 'relay.json');
       fs.writeFileSync(relayTarget, JSON.stringify({ kind: 'bridge', socket: relaySocket, token: bridgeToken }));
+      let onHealth;
       let posts = 0,
         hidden = true;
       const relay = createServer((req, res) => {
@@ -865,6 +866,18 @@ try {
               up.resume();
               up.on('end', () => res.destroy());
             } else {
+              if (req.url === '/bridge/health' && onHealth) {
+                const release = onHealth;
+                onHealth = null;
+                release().then(
+                  () => {
+                    res.writeHead(up.statusCode, up.headers);
+                    up.pipe(res);
+                  },
+                  () => res.destroy(),
+                );
+                return;
+              }
               res.writeHead(up.statusCode, up.headers);
               up.pipe(res);
             }
@@ -876,6 +889,18 @@ try {
       await new Promise((resolve) => relay.listen(relaySocket, resolve));
       try {
         process.env.TFC_STAND_TARGET = relayTarget;
+        const raced = await bridge.recordJob('server', [], { note: 'отмена во время подготовки', by: 'OpenCode' });
+        await freezeFixture(raced.id);
+        let cancellation;
+        onHealth = async () => {
+          fs.writeFileSync(path.join(results, 'jobs', raced.id, 'claim-launch', 'at'), String(Date.now() - 31 * 60000));
+          cancellation = await bridge.cancelJob(raced.id);
+        };
+        const stopped = await bridge.waitJob(raced.id, { timeout: 0 });
+        assert.equal(cancellation?.state, 'cancelled');
+        assert.equal(stopped.view.job.state, 'cancelled');
+        assert.equal(stopped.view.job.standaloneId, null);
+        assert.equal(posts, 0);
         const lost = await bridge.recordJob('server', [], { note: 'потерянный ответ', by: 'OpenCode' });
         await freezeFixture(lost.id);
         await assert.rejects(bridge.waitJob(lost.id, { timeout: 0 }), /постановка не подтверждена/);

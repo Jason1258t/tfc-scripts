@@ -27,6 +27,28 @@ export function unknownSubmission(id) {
   );
 }
 
+function decide(directory, decision) {
+  fs.writeFileSync(marker(directory), JSON.stringify(decision), { flag: 'wx', mode: 0o600, flush: true });
+  const fd = fs.openSync(directory, 'r');
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// Блокировка подготовки может устареть. Только победитель общей записи вправе
+// отправить запрос или зафиксировать окончательный отказ без отправки.
+export function preventSubmission(directory, id, state) {
+  if (!['cancelled', 'error'].includes(state)) throw new Error('Недопустимый статус до отправки');
+  try {
+    decide(directory, { schema: 1, id, prevented: state });
+  } catch (error) {
+    if (error.code === 'EEXIST') throw unknownSubmission(id);
+    throw error;
+  }
+}
+
 // Один файл на локальное задание. Повреждённая или неполная запись запрещает повтор так же, как целая.
 export async function submitOnce({ directory, job, connection, ref, key, send, list }) {
   const fail = () => {
@@ -54,13 +76,7 @@ export async function submitOnce({ directory, job, connection, ref, key, send, l
   let first = false;
   if (send) {
     try {
-      fs.writeFileSync(file, JSON.stringify(expected), { flag: 'wx', mode: 0o600, flush: true });
-      const fd = fs.openSync(directory, 'r');
-      try {
-        fs.fsyncSync(fd);
-      } finally {
-        fs.closeSync(fd);
-      }
+      decide(directory, expected);
       first = true;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;

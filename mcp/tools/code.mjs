@@ -43,7 +43,7 @@ import {
   subtypes,
   superChain,
 } from '../code-index.mjs';
-import { clip, page, paging, short, str, textTest, userRegex } from '../fmt.mjs';
+import { clip, page, pageResult, paging, short, str, textTest, userRegex } from '../fmt.mjs';
 import { scriptLines } from './kubejs.mjs';
 import {
   PLATFORM,
@@ -209,7 +209,7 @@ function classFind(a) {
       (x.name < y.name ? -1 : 1),
   );
   const hidden = !a.platform && !jar ? idx.all.filter((r) => r.jar === PLATFORM && test(r)).length : 0;
-  const out = page(
+  const result = pageResult(
     list,
     a,
     (r) => {
@@ -220,7 +220,8 @@ function classFind(a) {
     },
     30,
   );
-  return hidden ? `${out}\nВ Minecraft + NeoForge ещё ${hidden} — platform=true.` : out;
+  const out = result.text;
+  return { ...result, text: hidden ? `${out}\nВ Minecraft + NeoForge ещё ${hidden} — platform=true.` : out };
 }
 
 // ---------------------------------------------------------------- class_info
@@ -299,7 +300,17 @@ function classInfo(a) {
     out.push(`  ${anns ? `${anns} ` : ''}${methodSig(m, name)}${lineRange(m)}`);
   }
   out.push('Строки (:N–M) — номера строк исходника из байткода: по ним сверяется стек краша. Код метода — decompile.');
-  return clip(out.join('\n'));
+  return {
+    text: clip(out.join('\n')),
+    data: {
+      name,
+      jar: rec.jar,
+      super: c.superName,
+      interfaces: c.interfaces,
+      fields: fields.map(({ name, desc, access }) => ({ name, desc, access })),
+      methods: methods.map(({ name, desc, access }) => ({ name, desc, access })),
+    },
+  };
 }
 
 // ---------------------------------------------------------------- class_hierarchy
@@ -518,7 +529,13 @@ function codeRefsTool(a) {
     head.push(
       `Сторона: из клиентского кода ${client}, из обработчиков событий, которые приходят и на клиент, ${both}. В одиночной игре и «мире хоста» клиент и встроенный сервер — один процесс: статические поля у них общие.`,
     );
-  return `${head.join('\n')}\n${page(hits, a, (h) => [`${modOf(h.jar)}: ${h.loc} — ${h.what}${h.side ? ` [${h.side}]` : ''}`], 40)}`;
+  const result = pageResult(
+    hits,
+    a,
+    (h) => [`${modOf(h.jar)}: ${h.loc} — ${h.what}${h.side ? ` [${h.side}]` : ''}`],
+    40,
+  );
+  return { ...result, text: head.join('\n') + '\n' + result.text };
 }
 
 // ---------------------------------------------------------------- event_listeners
@@ -831,7 +848,10 @@ function mixinsTool(a) {
       c.fields.filter((f) => f.annotations.some((x) => /\/Shadow;$/.test(x.type))).length;
     if (shadows) out.push(`@Shadow: ${shadows}`);
     out.push('Код — decompile.');
-    return out.join('\n');
+    return {
+      text: out.join('\n'),
+      data: { name, targets: rec.mixin, config: r?.config, priority: rec.priority ?? r?.priority },
+    };
   }
 
   // Миксины на класс: по целевым методам, с возможными конфликтами
@@ -970,7 +990,14 @@ function mixinsTool(a) {
   out.push(
     page(hot, a, (h) => [`${dotted(h.t)} — ${h.mods.size} мод.: ${[...h.mods].join(', ')} (${h.n} миксинов)`], 30),
   );
-  return clip(out.join('\n'));
+  return {
+    text: clip(out.join('\n')),
+    data: {
+      missing: missing.map(({ r, t }) => ({ name: r.name, target: t })),
+      undeclared: undeclared.map((c) => c.file),
+      hot: hot.map((h) => ({ ...h, mods: [...h.mods] })),
+    },
+  };
 }
 
 // ---------------------------------------------------------------- decompile

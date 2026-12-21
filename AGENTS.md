@@ -2,17 +2,25 @@
 
 ## Repository context
 
-This repository is mounted at `scripts/` in the
-[tfc-plans composition](https://github.com/Jason1258t/tfc-plans).
-Read its [AGENTS.md](https://github.com/Jason1258t/tfc-plans/blob/main/AGENTS.md) for shared workflow and language rules.
-Run dependency installation and integration checks from that composition's root, never from this package.
-Commit package changes here first; after they reach this repository's `origin/main`, update the composition's gitlink.
+Это самостоятельный репозиторий пакета `@tfc/scripts`. Установка и проверки выполняются из корня его клона
+(`npm ci`, `npm run build`, `npm run check`) без родительского корня tfc-plans и без npm workspaces. Пока
+композиция сайта не переключена (#904), `tfc-plans` может подключать его как подмодуль `scripts/`. Общие
+правила workflow и языка — [AGENTS.md](https://github.com/Jason1258t/tfc-plans/blob/main/AGENTS.md); изменения
+пакета коммитятся в этот репозиторий, публикация выпуска — отдельный host-этап.
 
-Pipeline overview — [docs/architecture.md](https://github.com/Jason1258t/tfc-plans/blob/main/docs/architecture.md). MCP server — `scripts/mcp/AGENTS.md`.
+Pipeline overview — [docs/architecture.md](https://github.com/Jason1258t/tfc-plans/blob/main/docs/architecture.md). MCP server — `mcp/AGENTS.md`.
 
 - Parsers are a library: input, output (instead of `public/`) and cache dirs are parameters (`buildMods`,
   `buildKubejs`, `configDocs`, `worldDocs`, `packRelease`, `runPack`); repo-root paths are only `npm run …` defaults.
   New paths — as parameters too, not `ROOT`.
+- Автономность пакета `@tfc/scripts`: все команды (install/build/check/package) работают внутри своего
+  клона без родительского корня `tfc-plans` и без npm workspaces. Новых ссылок на `../cli/…`,
+  `../server/…`, `../packages/…` или родительский `ROOT` не добавлять. `@tfc/*` зависимости — только
+  закреплённые архивы/GitHub SHA в `package.json` (не плавающая ветка). Свой `package-lock.json`
+  фиксирует дерево; при смене формата кэша jar банка bump `.done-vN` в `mods.mjs`.
+- В standalone-режиме `npm run build`/`check` передают `--root .`: корневой пакет — `@tfc/scripts` в текущем
+  каталоге; исходников сайта, cli и pack-server рядом нет, их проверка границ пропускается. `npm run package`
+  собирает архив без публикации.
 - Code shared with the site (NBT, schematics, datapack files, addon versions, recipe filter/refs, liquid fuel, hash,
   freshness, map projection, files config) — `@tfc/core/<module>` (`packages/core`, rules in its `AGENTS.md`):
   `import { matchFilter } from '@tfc/core/recipeFilter'`. Never import `../src/…` from here.

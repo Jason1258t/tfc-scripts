@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launchChrome, navigatePage, VIEWPORTS, checkPage, getPageHtml } from './shots.mjs';
-import { HtmlValidate } from 'html-validate';
+import { HtmlValidate, Severity } from 'html-validate';
 
 const require = createRequire(import.meta.url);
 const AXE_PATH = require.resolve('axe-core/axe.min.js');
@@ -59,9 +59,11 @@ async function runAxe(page) {
 }
 
 /** Валидация HTML через html-validate. */
-function validateHtml(html) {
-  const result = htmlValidator.validateString(`<!DOCTYPE html>\n${html}`, 'document.html');
-  return result.results?.[0]?.messages ?? [];
+async function validateHtml(html) {
+  // Браузер переносит переводы строк после </body> внутрь body, оставляя отступ на пустой строке.
+  const markup = html.replace(/\n[ \t]+(?=\n+<\/body><\/html>$)/, '\n');
+  const result = await htmlValidator.validateString(`<!DOCTYPE html>\n${markup}`, 'document.html');
+  return result.results.flatMap((entry) => entry.messages).filter((message) => message.severity === Severity.ERROR);
 }
 
 /** Оценка одной проверки: true — пройдено, false — ошибка. */
@@ -77,7 +79,13 @@ function fail(geometry, ids, buttons, axeViols, htmlErrs, allowHorizontalScroll)
   if (buttons.buttonsWithoutAccessibleName.length)
     problems.push(`кнопки без доступного имени: ${buttons.buttonsWithoutAccessibleName.length}`);
   if (axeViols.length) problems.push(`axe нарушений: ${axeViols.length}`);
-  if (htmlErrs.length) problems.push(`html-validate ошибок: ${htmlErrs.length}`);
+  if (htmlErrs.length)
+    problems.push(
+      `html-validate ошибок: ${htmlErrs.length} (${htmlErrs
+        .map((m) => m.ruleId)
+        .sort()
+        .join(', ')})`,
+    );
   return problems;
 }
 
@@ -125,7 +133,7 @@ async function main() {
           const axeViols = (axeResult.violations || []).filter(
             (v) => v.impact === 'serious' || v.impact === 'critical',
           );
-          const htmlErrs = validateHtml(html).filter((m) => m.severity === 'error');
+          const htmlErrs = await validateHtml(html);
           const problems = fail(
             pageCheck.geometry,
             pageCheck.ids,

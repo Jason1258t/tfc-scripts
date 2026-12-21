@@ -62,7 +62,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         if (/^0+$/.test(sha) || !remoteRef.startsWith('refs/heads/')) continue;
         if (sha !== head) throw new Error(`Для проверки ${ref} переключитесь на её HEAD и повторите push.`);
         const base = /^0+$/.test(remoteSha) ? git('merge-base', 'HEAD', 'origin/main') : remoteSha;
-        // Проверка всех указателей подмодулей — общий шаг quality-check, без отдельной логики для tools/.
+        // Проверка всех указателей подмодулей — общий шаг quality-check.
         check(base, 'push');
       }
     } else throw new Error('Ожидалось install, pre-commit или pre-push');

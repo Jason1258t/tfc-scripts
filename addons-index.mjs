@@ -1,39 +1,102 @@
 #!/usr/bin/env node
 /**
- * Аддоны на сайт: карточки tools/<мод>/addon.json → текущий jar и иконки (tools/<мод>/icons/) в public/addons/ +
- * список для программы tfc без ключа (`tfc pull addons`, sha256 и размер jar) → public/addons/index.json.
- * Запускается перед dev/build. На сайте без ключа — только текущие версии: прочие jar из public/addons убираются.
- * Все версии — на сервере сборки (Firestore addonVersions + блобы, @tfc/core/addonVersions).
- *
- * jar в git не хранятся. Откуда берётся текущий (sha256 — из карточки): tools/<мод>/<jar> (только что собран),
- * кеш .cache/addons/<sha256>.jar, сервер сборки (/blobs/<sha256>, TFC_PACK_URL и TFC_PACK_TOKEN — как у
- * pack:fetch), иначе — сайт (/addons/<jar>, он там уже лежит); хеш сверяется. Нет jar — аддон в список не попадает
- * (предупреждение), сборка сайта не останавливается. Так же не попадают повтор id, имя jar, которое tfc не примет,
- * и unlisted или manual (jar на сайте есть, но всем его не ставить).
+ * Аддоны на сайт из закреплённого каталога tfc-addons (корневой addons-catalog.json, cache — scripts/addons-catalog.mjs):
+ *   node scripts/addons-index.mjs --snapshot — обновить снимок карточек src/data/addonsCatalog.json;
+ *   node scripts/addons-index.mjs             — сверить снимок с каталогом, разложить jar и иконки в public/addons/
+ *                                               и написать public/addons/index.json для `tfc pull addons`.
+ * Запускается перед dev/build. Снимок (в git) даёт сайту карточки без сети и glob по исходникам; сборка падает, если
+ * снимок разошёлся с закреплённым каталогом. jar в git не хранятся: кеш .cache/addons/<sha256>.jar, сервер сборки
+ * (/blobs/<sha256>) или сайт (url каталога); sha256 и размер сверяются. Непроверенные в каталоге (verified: false)
+ * в публичный список не попадают. Прочие jar из public/addons убираются — на сайте только текущие версии.
  */
-import { execFileSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { catalogCard, catalogPath, ensureCatalogDir } from './addons-catalog.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIR = path.join(ROOT, 'public/addons');
+const SNAPSHOT = path.join('src', 'data', 'addonsCatalog.json');
 const SITE = 'https://tfc-plans-fd2c.web.app';
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
-/** Карточки аддонов из tools/<мод>/addon.json; source — папка от корня репозитория, dir — полный путь */
+function snapshotFile(root = ROOT) {
+  return path.join(root, SNAPSHOT);
+}
+
+/** Снимок карточек из репозитория (src/data/addonsCatalog.json) */
+function readSnapshot(root = ROOT) {
+  const file = snapshotFile(root);
+  if (!fs.existsSync(file))
+    throw new Error(`${file}: нет снимка каталога аддонов — обновите: node scripts/addons-index.mjs --snapshot`);
+  let snapshot;
+  try {
+    snapshot = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new Error(`${file}: некорректный JSON — ${e.message}`);
+  }
+  if (!snapshot || snapshot.schema !== 1 || !Array.isArray(snapshot.addons))
+    throw new Error(`${file}: ожидался снимок каталога (schema 1, addons[])`);
+  return snapshot;
+}
+
+/**
+ * Карточки аддонов из снимка закреплённого каталога: поля addon.json + source (`tfc-addons/<dir>`), file
+ * (`/addons/<jar>`), dir (папка в каталоге) и catalog (тег, путь иконок, метаданные jar). Все карточки, включая
+ * unlisted и manual; отбор для сайта — в src/lib/addons.ts.
+ */
 export function addonCards(root = ROOT) {
-  const tools = path.join(root, 'tools');
-  return fs
-    .readdirSync(tools, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && fs.existsSync(path.join(tools, d.name, 'addon.json')))
-    .map((d) => {
-      const dir = path.join(tools, d.name);
-      const card = JSON.parse(fs.readFileSync(path.join(dir, 'addon.json'), 'utf8'));
-      return { ...card, source: `tools/${d.name}`, dir };
-    })
-    .sort((a, b) => a.order - b.order);
+  return readSnapshot(root).addons;
+}
+
+/** Снимок из распакованного каталога; карточки сверяются с метаданными каталога */
+function snapshotFromCatalog(catalogDir, catalog) {
+  const addons = [];
+  for (const entry of catalog.addons) {
+    const card = catalogCard(catalogDir, entry);
+    const where = `каталог ${catalog.tag}, ${entry.id}`;
+    if (card.id !== entry.id) throw new Error(`${where}: в addon.json id ${JSON.stringify(card.id)}`);
+    if (entry.name !== undefined && card.name !== entry.name)
+      throw new Error(`${where}: имя карточки не совпадает с каталогом`);
+    if (card.version !== entry.version) throw new Error(`${where}: версия карточки не совпадает с каталогом`);
+    if (card.order !== entry.order) throw new Error(`${where}: order карточки не совпадает с каталогом`);
+    if (card.jar !== entry.jar.file) throw new Error(`${where}: jar карточки не совпадает с каталогом`);
+    if (entry.jar.verified) {
+      if (card.sha256 !== entry.jar.sha256) throw new Error(`${where}: sha256 карточки не совпадает с проверенным jar`);
+    } else if (card.sha256 !== undefined) {
+      throw new Error(`${where}: у непроверенного jar в карточке не должно быть sha256`);
+    }
+    addons.push({
+      ...card,
+      source: `tfc-addons/${entry.dir}`,
+      file: `/addons/${entry.jar.file}`,
+      dir: entry.dir,
+      catalog: {
+        tag: catalog.tag,
+        dir: entry.dir,
+        icons: entry.icons ?? null,
+        jar: entry.jar,
+      },
+    });
+  }
+  addons.sort((a, b) => a.order - b.order || String(a.name).localeCompare(String(b.name), 'ru'));
+  return {
+    schema: 1,
+    tag: catalog.tag,
+    repository: catalog.repository,
+    site: catalog.site,
+    addons,
+  };
+}
+
+function writeSnapshot(root, snapshot) {
+  const file = snapshotFile(root);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, `${JSON.stringify(snapshot, null, 2)}\n`);
+  fs.renameSync(tmp, file);
 }
 
 /**
@@ -41,21 +104,27 @@ export function addonCards(root = ROOT) {
  * cacheDir — кеш скачанных, srv — сервер сборки ({ url, token }) или null.
  */
 export async function addonJar(a, { cacheDir, srv }) {
-  const local = path.join(a.dir, a.jar);
-  if (fs.existsSync(local)) {
-    const b = fs.readFileSync(local);
-    const note = a.sha256 && sha256(b) !== a.sha256 ? `${a.source}/${a.jar} не совпадает с sha256 карточки` : null;
-    return { bytes: b, note };
-  }
-  if (!a.sha256) return { bytes: null, note: `нет ${a.source}/${a.jar} и sha256 в карточке` };
-  const cached = path.join(cacheDir, `${a.sha256}.jar`);
+  const expectedSha = a.sha256 ?? a.catalog?.jar?.sha256 ?? null;
+  const expectedSize = a.catalog?.jar?.size ?? null;
+  if (!expectedSha) return { bytes: null, note: `нет ${a.source}/${a.jar} и sha256 в карточке` };
+  const valid = (b) => sha256(b) === expectedSha && (expectedSize === null || b.length === expectedSize);
+  const cached = path.join(cacheDir, `${expectedSha}.jar`);
   if (fs.existsSync(cached)) {
     const b = fs.readFileSync(cached);
-    if (sha256(b) === a.sha256) return { bytes: b, note: null };
+    if (valid(b)) return { bytes: b, note: null };
+    fs.rmSync(cached, { force: true });
   }
+  const siteUrl = a.catalog?.jar?.url ?? `${SITE}/addons/${a.jar}`;
   const tries = [
-    ...(srv ? [{ url: `${srv.url}/blobs/${a.sha256}`, headers: { Authorization: `Bearer ${srv.token}` } }] : []),
-    { url: `${SITE}/addons/${a.jar}`, headers: {} },
+    ...(srv
+      ? [
+          {
+            url: `${String(srv.url).replace(/\/+$/, '')}/blobs/${expectedSha}`,
+            headers: srv.token ? { Authorization: `Bearer ${srv.token}` } : {},
+          },
+        ]
+      : []),
+    { url: siteUrl, headers: {} },
   ];
   const fails = [];
   for (const t of tries) {
@@ -63,12 +132,23 @@ export async function addonJar(a, { cacheDir, srv }) {
       const r = await fetch(t.url, { headers: t.headers, signal: AbortSignal.timeout(60_000) });
       if (!r.ok) throw new Error(String(r.status));
       const b = Buffer.from(await r.arrayBuffer());
-      if (sha256(b) !== a.sha256) throw new Error('хеш не сошёлся');
+      if (!valid(b))
+        throw new Error(
+          `хеш или размер не совпал (${b.length} байт, sha256 ${sha256(b)}; ожидалось ${expectedSize ?? '?'} байт, ${expectedSha})`,
+        );
       fs.mkdirSync(cacheDir, { recursive: true });
-      fs.writeFileSync(cached, b);
+      const tmp = `${cached}.tmp-${process.pid}`;
+      fs.writeFileSync(tmp, b);
+      fs.renameSync(tmp, cached);
       return { bytes: b, note: null };
     } catch (e) {
-      fails.push(`${new URL(t.url).host}: ${e.message}`);
+      let host = t.url;
+      try {
+        host = new URL(t.url).host;
+      } catch {
+        /* оставить адрес как есть */
+      }
+      fails.push(`${host}: ${e.message}`);
     }
   }
   return { bytes: null, note: `${a.jar}: не скачался (${fails.join('; ')})` };
@@ -77,14 +157,24 @@ export async function addonJar(a, { cacheDir, srv }) {
 export async function addonsIndex(
   root = ROOT,
   dir = DIR,
-  { cacheDir = path.join(root, '.cache', 'addons'), srv = null } = {},
+  { cacheDir = path.join(root, '.cache', 'addons'), srv = null, catalogInfo = null } = {},
 ) {
+  const info = catalogInfo ?? (await ensureCatalogDir(root));
+  const expected = snapshotFromCatalog(info.dir, info.catalog);
+  const snapshot = readSnapshot(root);
+  if (!isDeepStrictEqual(snapshot, expected))
+    throw new Error(
+      `${snapshotFile(root)} разошёлся с закреплённым каталогом ${info.config.tag} — обновите снимок: node scripts/addons-index.mjs --snapshot`,
+    );
+
   const addons = [];
   const missing = [];
   const warnings = [];
   const ids = new Set();
   const current = new Set();
-  for (const a of addonCards(root)) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.rmSync(path.join(dir, 'icons'), { recursive: true, force: true });
+  for (const a of snapshot.addons) {
     // Те же требования, что у tfc (wantedAddons из @tfc/cli/pull): иначе программа аддон молча пропустит
     if (!/^[\w.+-]+\.jar$/.test(a.jar ?? '')) {
       warnings.push(`${a.source}: jar «${a.jar}» — имя без пробелов и папок, на .jar`);
@@ -96,15 +186,19 @@ export async function addonsIndex(
     }
     ids.add(a.id);
     if (!a.jar.includes(a.version)) warnings.push(`${a.source}: в имени ${a.jar} нет версии ${a.version}`);
-    const icons = path.join(a.dir, 'icons');
-    if (fs.existsSync(icons)) fs.cpSync(icons, path.join(dir, 'icons', a.id), { recursive: true });
+    const iconsRel = a.catalog?.icons ?? null;
+    if (iconsRel) {
+      const icons = catalogPath(info.dir, iconsRel, `иконки ${a.id}`);
+      if (!fs.existsSync(icons) || !fs.statSync(icons).isDirectory())
+        throw new Error(`${iconsRel}: нет папки иконок аддона ${a.id} в каталоге ${info.config.tag}`);
+      fs.cpSync(icons, path.join(dir, 'icons', a.id), { recursive: true });
+    }
     const { bytes, note } = await addonJar(a, { cacheDir, srv });
     if (note) warnings.push(note);
     if (!bytes) {
       missing.push(`${a.source}/${a.jar}`);
       continue;
     }
-    fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, a.jar), bytes);
     current.add(a.jar);
     // Список — то, что старые версии tfc без ключа ставят всем; jar на сайте остаётся
@@ -124,43 +218,29 @@ export async function addonsIndex(
     });
   }
   // Без ключа с сайта — только текущие версии; прежние — на сервере сборки (tfc pull addons <мод>@<версия>)
-  if (fs.existsSync(dir))
-    for (const f of fs.readdirSync(dir)) if (f.endsWith('.jar') && !current.has(f)) fs.rmSync(path.join(dir, f));
+  for (const f of fs.readdirSync(dir)) if (f.endsWith('.jar') && !current.has(f)) fs.rmSync(path.join(dir, f));
   return { addons, missing, warnings };
 }
 
-/**
- * Аддоны — submodule tools/ (репозиторий tfc-addons). В свежем ворктри он пуст: подтянуть, а если не вышло —
- * остановиться: пустой список карточек убрал бы аддоны с сайта при выкладке.
- */
-function ensureAddons(root) {
-  const tools = path.join(root, 'tools');
-  const has = () =>
-    fs.existsSync(tools) && fs.readdirSync(tools).some((d) => fs.existsSync(path.join(tools, d, 'addon.json')));
-  if (has() || !fs.existsSync(path.join(root, '.gitmodules'))) return;
-  console.log('[addons] tools/ пуст — git submodule update --init tools');
-  try {
-    execFileSync('git', ['submodule', 'update', '--init', 'tools'], { cwd: root, stdio: 'inherit' });
-  } catch {
-    // ниже — понятная ошибка
-  }
-  if (!has()) {
-    console.error('[addons] нет карточек аддонов в tools/ (submodule tfc-addons): git submodule update --init tools');
-    process.exit(1);
-  }
-}
-
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  ensureAddons(ROOT);
-  const { packServer } = await import('./pack-fetch.mjs');
-  const { addons, missing, warnings } = await addonsIndex(ROOT, DIR, { srv: packServer() });
-  for (const w of warnings) console.warn(`[addons] ${w}`);
-  if (missing.length) console.warn(`[addons] нет jar: ${missing.join(', ')} — в index.json их не будет`);
-  if (fs.existsSync(DIR) || addons.length) {
-    fs.mkdirSync(DIR, { recursive: true });
-    fs.writeFileSync(path.join(DIR, 'index.json'), `${JSON.stringify({ addons }, null, 1)}\n`);
+  const info = await ensureCatalogDir(ROOT);
+  if (process.argv.includes('--snapshot')) {
+    const snapshot = snapshotFromCatalog(info.dir, info.catalog);
+    writeSnapshot(ROOT, snapshot);
     console.log(
-      `[addons] public/addons/index.json: ${addons.map((a) => `${a.id} ${a.version}`).join(', ') || 'пусто'}`,
+      `[addons] ${SNAPSHOT}: ${snapshot.tag}, карточек ${snapshot.addons.length} (source — tfc-addons/<папка>)`,
     );
+  } else {
+    const { packServer } = await import('./pack-fetch.mjs');
+    const { addons, missing, warnings } = await addonsIndex(ROOT, DIR, { srv: packServer(), catalogInfo: info });
+    for (const w of warnings) console.warn(`[addons] ${w}`);
+    if (missing.length) console.warn(`[addons] нет jar: ${missing.join(', ')} — в index.json их не будет`);
+    if (fs.existsSync(DIR) || addons.length) {
+      fs.mkdirSync(DIR, { recursive: true });
+      fs.writeFileSync(path.join(DIR, 'index.json'), `${JSON.stringify({ addons }, null, 1)}\n`);
+      console.log(
+        `[addons] public/addons/index.json: ${addons.map((a) => `${a.id} ${a.version}`).join(', ') || 'пусто'}`,
+      );
+    }
   }
 }

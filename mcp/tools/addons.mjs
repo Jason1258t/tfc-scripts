@@ -1,15 +1,22 @@
 /**
- * Инструменты MCP: аддоны сборки (tools/<мод>/) — список и проверка выпуска. Карточка — tools/<мод>/addon.json
- * (scripts/addons-index.mjs кладёт её jar и иконки на сайт при сборке), подробная страница — гайд Firestore
- * addon-<мод> (раздел addon), правится guide_get / guide_put. Здесь только чтение: файлы, jar аддона, один документ
- * гайда на аддон и /addons/index.json с сайта (что сейчас задеплоено).
+ * Инструменты MCP: аддоны сборки — карточки из снимка закреплённого каталога tfc-addons
+ * (src/data/addonsCatalog.json; jar и иконки на сайт кладёт scripts/addons-index.mjs при сборке). Исходники лежат
+ * в отдельном репозитории tfc-addons: TFC_ADDONS_DIR/<dir> или явный путь source=<папка/ворктри>. Если исходников
+ * нет, addon_check проверяет доступные иконки каталога и jar из кеша/сервера сборки/сайта (sha256 и размер) и
+ * помечает пропущенные проверки. Подробная страница — гайд Firestore addon-<мод> (раздел addon), правится
+ * guide_get / guide_put. Здесь только чтение: файлы, jar аддона, один документ гайда на аддон и /addons/index.json
+ * с сайта (что сейчас задеплоено).
  * Версии аддона (Firestore addonVersions/{мод}@{версия}, @tfc/core/addonVersions) — addon_versions,
  * addon_version_get, addon_version_put (ченджлог, статус, «что проверено»; jar заливает tfc admin addon upload).
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { addonCards } from '../../addons-index.mjs';
+import { fileURLToPath } from 'node:url';
+import { addonCards, addonJar } from '../../addons-index.mjs';
+import { catalogPath, ensureCatalogDir } from '../../addons-catalog.mjs';
+import { mainCheckoutRoot } from '../../pack-cache.mjs';
+import { packServer } from '../../pack-fetch.mjs';
 import { items } from '../data.mjs';
 import { api, FirestoreError, guideDoc } from '../firestore.mjs';
 import { DOCS, fromValue, toValue } from '../../firestore-rest.mjs';
@@ -23,18 +30,39 @@ import {
 } from '@tfc/core/addonVersions';
 import { dateOf, NICK, str } from '../fmt.mjs';
 import { zipEntries, zipRead } from '../jars.mjs';
-import { TOOLS_DIR } from '../resources.mjs';
 
 const SITE = 'https://tfc-plans-fd2c.web.app';
 const SIDES = ['both', 'client', 'server'];
 const guideId = (id) => `addon-${id.replace(/_/g, '-')}`;
+const SELF_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
-/** Корень репозитория: root — путь к git worktree (свежие карточки до слияния), иначе основная копия */
-const rootOf = (a) => (a.root ? path.resolve(String(a.root)) : path.dirname(TOOLS_DIR));
+/** Корень репозитория со снимком: root — путь к git worktree, иначе основная копия */
+const rootOf = (a) => (a.root ? path.resolve(String(a.root)) : (mainCheckoutRoot() ?? SELF_ROOT));
+
+/** Корень клона/ворктри tfc-addons из окружения (TFC_ADDONS_DIR); null — не задан */
+const addonsRoot = () => (process.env.TFC_ADDONS_DIR?.trim() ? path.resolve(process.env.TFC_ADDONS_DIR.trim()) : null);
+
+/** Папка исходников аддона: явный путь или TFC_ADDONS_DIR/<dir>; null — исходники недоступны */
+function sourceDirOf(c, explicit = null) {
+  const candidates = [];
+  if (explicit) {
+    const p = path.resolve(String(explicit));
+    candidates.push(p, path.join(p, c.dir ?? ''));
+  }
+  const root = addonsRoot();
+  if (root && c.dir) candidates.push(path.join(root, c.dir));
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'gradle.properties')) || fs.existsSync(path.join(dir, 'build.gradle')))
+      return path.resolve(dir);
+  }
+  return null;
+}
 
 function cardsOf(a) {
   const root = rootOf(a);
-  if (!fs.existsSync(path.join(root, 'tools'))) throw new Error(`${root}: нет папки tools/`);
+  const file = path.join(root, 'src/data/addonsCatalog.json');
+  if (!fs.existsSync(file))
+    throw new Error(`${root}: нет снимка каталога аддонов ${file} — обновите tfc-plans (git pull)`);
   return addonCards(root);
 }
 
@@ -42,7 +70,15 @@ function findCard(a) {
   const q = String(a.id ?? '').trim();
   const list = cardsOf(a);
   const c = list.find(
-    (x) => x.id === q || x.source === q || path.basename(x.source) === q || x.source.endsWith(`/${q}-mod`),
+    (x) =>
+      x.id === q ||
+      x.source === q ||
+      x.dir === q ||
+      x.dir === `${q}-mod` ||
+      x.source === `tfc-addons/${q}` ||
+      x.dir === q.replace(/_/g, '-') ||
+      x.dir === `${q.replace(/_/g, '-')}-mod` ||
+      path.basename(x.source ?? '') === q,
   );
   if (!c) throw new Error(`Аддона «${q}» нет. Есть: ${list.map((x) => x.id).join(', ')}`);
   return c;
@@ -58,6 +94,7 @@ function sourceVersion(dir) {
 }
 
 const jarsIn = (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.jar'));
+const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 /** Что в jar аддона: modId и версия из neoforge.mods.toml, предметы и блоки своего пространства имён с русскими именами */
 function jarInfo(file, ns) {
@@ -103,14 +140,28 @@ async function siteIndex() {
   }
 }
 
+const safePackServer = () => {
+  try {
+    return packServer();
+  } catch {
+    return null;
+  }
+};
+
 // ---------------------------------------------------------------- addons_list
 
 async function addonsList(a) {
   const cards = cardsOf(a);
   const site = await siteIndex();
-  const out = [`Аддоны (${cards.length}) — карточки ${rootOf(a)}/tools/*/addon.json:`];
+  const root = addonsRoot();
+  const out = [
+    `Аддоны (${cards.length}) — карточки снимка src/data/addonsCatalog.json${cards[0]?.catalog?.tag ? ` (каталог ${cards[0].catalog.tag})` : ''}:`,
+  ];
+  let missingSources = 0;
   for (const c of cards) {
-    const src = sourceVersion(c.dir);
+    const dir = sourceDirOf(c);
+    if (!dir) missingSources++;
+    const src = dir ? sourceVersion(dir) : null;
     const deployed = site?.get(c.id)?.version;
     const g = await guideDoc(guideId(c.id));
     const marks = [
@@ -128,6 +179,10 @@ async function addonsList(a) {
     );
   }
   if (!site) out.push(`(сайт ${SITE} не ответил — что задеплоено, не проверено)`);
+  if (missingSources)
+    out.push(
+      `(исходники не найдены у ${missingSources} из ${cards.length}: TFC_ADDONS_DIR${root ? `=${root}` : ' не задан'} — версии gradle.properties/build.sh не сверялись)`,
+    );
   out.push(`— Firestore: ${cards.length} чтен. (по документу страницы на аддон)`);
   return out.join('\n');
 }
@@ -140,6 +195,8 @@ async function addonCheck(a) {
   const warns = [];
   const info = [];
   const ns = c.id;
+  const root = rootOf(a);
+  const srcDir = sourceDirOf(c, a.source ?? a.addonPath ?? null);
 
   // карточка
   for (const k of ['id', 'name', 'version', 'jar', 'summary', 'needs'])
@@ -150,21 +207,72 @@ async function addonCheck(a) {
   if (c.jar && c.version && !c.jar.includes(c.version)) warns.push(`имя jar ${c.jar} без версии ${c.version}`);
 
   // исходники и jar
-  const src = sourceVersion(c.dir);
-  if (src && src !== c.version) errors.push(`версия в исходниках ${src}, в addon.json ${c.version}`);
-  const jars = jarsIn(c.dir);
-  const others = jars.filter((f) => f !== c.jar);
-  if (others.length) info.push(`другие jar в ${c.source}: ${others.join(', ')} (в git jar не хранятся — не мешают)`);
-  let jar = null;
+  let jarFile = null;
   let jarSha = null;
-  if (!jars.includes(c.jar))
-    info.push(`нет ${c.source}/${c.jar} — jar и предметы не проверены (соберите release.sh / build.sh перед выпуском)`);
-  else {
-    jarSha = createHash('sha256')
-      .update(fs.readFileSync(path.join(c.dir, c.jar)))
-      .digest('hex');
-    if (c.sha256 !== jarSha) errors.push(`addon.json: sha256 ${c.sha256 ?? 'нет'}, у ${c.jar} — ${jarSha}`);
-    jar = jarInfo(path.join(c.dir, c.jar), ns);
+  let jarFromCatalog = false;
+  let iconsDir = null;
+  if (srcDir) {
+    const src = sourceVersion(srcDir);
+    if (src && src !== c.version) errors.push(`версия в исходниках ${src}, в addon.json ${c.version}`);
+    const jars = jarsIn(srcDir);
+    const others = jars.filter((f) => f !== c.jar);
+    if (others.length) info.push(`другие jar в ${c.source}: ${others.join(', ')} (в git jar не хранятся — не мешают)`);
+    if (!jars.includes(c.jar))
+      info.push(
+        `нет ${c.source}/${c.jar} — jar и предметы не проверены (соберите release.sh / build.sh перед выпуском)`,
+      );
+    else {
+      jarFile = path.join(srcDir, c.jar);
+      jarSha = sha256(fs.readFileSync(jarFile));
+    }
+  } else {
+    info.push(
+      `исходники ${c.source} не найдены (TFC_ADDONS_DIR не задан или папки нет) — проверки gradle.properties/build.sh, локального jar и иконок исходников пропущены; используются снимок каталога, иконки и проверенный jar каталога`,
+    );
+    let infoCatalog = null;
+    try {
+      infoCatalog = await ensureCatalogDir(root);
+    } catch (e) {
+      info.push(`каталог tfc-addons не распакован/не скачан: ${e.message}`);
+    }
+    try {
+      const cacheDir = path.join(root, '.cache', 'addons');
+      const { bytes, note } = await addonJar(c, { cacheDir, srv: safePackServer() });
+      if (note) info.push(note);
+      if (bytes) {
+        const expectedSha = c.sha256 ?? c.catalog?.jar?.sha256 ?? null;
+        jarSha = sha256(bytes);
+        jarFromCatalog = true;
+        const cached = expectedSha ? path.join(cacheDir, `${expectedSha}.jar`) : null;
+        if (cached && fs.existsSync(cached)) jarFile = cached;
+        else {
+          const dir = fs.mkdtempSync(path.join(cacheDir, '.check-'));
+          jarFile = path.join(dir, c.jar);
+          fs.writeFileSync(jarFile, bytes);
+          process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+        }
+        if (c.sha256 && c.sha256 !== jarSha)
+          errors.push(`addon.json: sha256 ${c.sha256 ?? 'нет'}, у ${c.jar} каталога — ${jarSha}`);
+        if (c.catalog?.jar && !c.catalog.jar.verified)
+          info.push(`jar ${c.jar} в каталоге не проверен (verified: false) — хеш и предметы не сверялись`);
+      }
+    } catch (e) {
+      info.push(`jar каталога не проверен: ${e.message}`);
+    }
+    // иконки каталога
+    if (infoCatalog?.dir && c.catalog?.icons) {
+      try {
+        const dir = catalogPath(infoCatalog.dir, c.catalog.icons, `иконки ${c.id}`);
+        if (fs.existsSync(dir)) iconsDir = dir;
+      } catch (e) {
+        errors.push(`иконки каталога: ${e.message}`);
+      }
+    }
+  }
+
+  let jar = null;
+  if (jarFile) {
+    jar = jarInfo(jarFile, ns);
     if (jar.modId !== c.id) errors.push(`в jar modId ${jar.modId ?? '—'}, в addon.json id ${c.id}`);
     if (jar.version && jar.version !== c.version && !jar.version.includes('${'))
       errors.push(`в jar версия ${jar.version}, в addon.json ${c.version}`);
@@ -174,8 +282,20 @@ async function addonCheck(a) {
   const blocks = c.blocks ?? [];
   const cardIds = new Set(blocks.map((b) => b.id));
   const lib = items().byId;
-  const iconsDir = path.join(c.dir, 'icons');
-  const icons = new Set(fs.existsSync(iconsDir) ? fs.readdirSync(iconsDir).filter((f) => f.endsWith('.png')) : []);
+  let icons = null;
+  let iconsLabel = null;
+  if (srcDir) {
+    const dir = path.join(srcDir, 'icons');
+    icons = new Set(fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.png')) : []);
+    iconsLabel = `${c.source}/icons`;
+  } else if (iconsDir) {
+    icons = new Set(fs.readdirSync(iconsDir).filter((f) => f.endsWith('.png')));
+    iconsLabel = c.catalog?.icons ?? `${c.source}/icons`;
+  } else if (c.catalog?.icons) {
+    icons = new Set();
+    iconsLabel = c.catalog.icons;
+  }
+  if (!icons) info.push('иконки карточки не проверялись — нет исходников и распакованного каталога');
   const used = new Set();
   const own = (id) => id.startsWith(`${ns}:`);
   for (const b of blocks) {
@@ -183,7 +303,7 @@ async function addonCheck(a) {
     if (!own(b.id) && !lib.has(b.id)) warns.push(`блок ${b.id} (чужой мод) не найден в библиотеке предметов сайта`);
     for (const f of [b.image, ...Object.values(b.recipe?.key ?? {}).map((k) => k.image)].filter(Boolean)) {
       used.add(f);
-      if (!icons.has(f)) errors.push(`нет иконки ${c.source}/icons/${f} (${b.id})`);
+      if (icons && !icons.has(f)) errors.push(`нет иконки ${iconsLabel}/${f} (${b.id})`);
     }
     if (b.recipe) {
       const { pattern, key } = b.recipe;
@@ -199,7 +319,7 @@ async function addonCheck(a) {
       }
     }
   }
-  const unusedIcons = [...icons].filter((f) => !used.has(f));
+  const unusedIcons = icons ? [...icons].filter((f) => !used.has(f)) : [];
   if (unusedIcons.length) info.push(`иконки без ссылки из карточки: ${unusedIcons.join(', ')}`);
 
   // страница
@@ -245,7 +365,10 @@ async function addonCheck(a) {
       warns.push(
         `версия ${c.version} — ${STATUS_LABEL[rec.status] ?? rec.status}; выпустить — addon_version_put status=released`,
       );
-    if (!rec.jar) errors.push(`у версии ${c.version} jar не залит — tfc admin addon upload ${c.source}/${c.jar}`);
+    if (!rec.jar)
+      errors.push(
+        `у версии ${c.version} jar не залит — tfc admin addon upload <путь к ${c.dir ?? c.source}/${c.jar}> (исходники tfc-addons)`,
+      );
     else if (c.sha256 && rec.jar.sha256 !== c.sha256)
       errors.push(`у версии ${c.version} jar ${rec.jar.sha256.slice(0, 12)}…, в карточке ${c.sha256.slice(0, 12)}…`);
   }
@@ -268,7 +391,7 @@ async function addonCheck(a) {
   return [
     `${c.id} ${c.version} — ${c.name} (${c.source}${a.root ? `, корень ${rootOf(a)}` : ''})`,
     `страница: ${guideId(c.id)}${g ? ` — правил ${g.updatedBy} ${dateOf(g.updatedAt)}, ревизия ${g.updateTime}` : ' — нет'}`,
-    `блоков в карточке ${blocks.length}${jar ? `, предметов и блоков в jar ${jar.ids.size}` : ''}`,
+    `блоков в карточке ${blocks.length}${jar ? `, предметов и блоков в jar ${jar.ids.size}${jarFromCatalog ? ' (jar каталога)' : ''}` : ''}`,
     ...(errors.length || warns.length ? [] : ['Ошибок и предупреждений нет.']),
     ...list('Ошибки', errors),
     ...list('Предупреждения', warns),
@@ -419,7 +542,7 @@ async function addonVersionPut(a) {
   return [
     `${isNew ? 'Создана' : 'Сохранена'} версия ${id}: ${versionLine(data)}`,
     `revision: ${d.updateTime}`,
-    `на сайте: ${SITE}/addons/${c.id}`,
+    `на сайте: ${SITE}/${guideId(c.id)}`,
     `— Firestore: ${isNew ? 0 : 1} чтен.`,
   ].join('\n');
 }
@@ -428,22 +551,23 @@ export const TOOLS = [
   {
     name: 'addons_list',
     description:
-      'Pack addons (tools/<mod>/addon.json cards): version, folder, side, blocks; flags source/jar/site version mismatches and a missing site page (guide addon-<mod>). One Firestore read per addon.',
+      'Pack addons (snapshot card from the pinned tfc-addons catalog in src/data/addonsCatalog.json): version, folder, side, blocks; flags source/jar/site version mismatches and a missing site page (guide addon-<mod>). Source checks need TFC_ADDONS_DIR. One Firestore read per addon.',
     inputSchema: {
       type: 'object',
-      properties: { root: str('repo root to read cards from (a git worktree); default — main checkout') },
+      properties: { root: str('repo root with src/data/addonsCatalog.json (a git worktree); default — main checkout') },
     },
     handler: addonsList,
   },
   {
     name: 'addon_check',
     description:
-      'Addon release audit: addon.json vs build metadata/jar (ids/version/items/hash), uploaded version/changelog/status, blocks/recipes/icons, site guide addon-<mod> (section/widgets/version/item coverage), deployed version. Edit guide with guide_get/put.',
+      'Addon release audit: snapshot card vs build metadata/jar when addon sources resolve (TFC_ADDONS_DIR/<dir> or source=<path>), otherwise catalog icons and verified jar from cache/server/site with skipped-check notes; uploaded version/changelog/status, blocks/recipes/icons, site guide addon-<mod> (section/widgets/version/item coverage), deployed version. Edit guide with guide_get/put.',
     inputSchema: {
       type: 'object',
       properties: {
-        id: str('addon mod id (ee_extras) or folder (ee-extras-mod)'),
-        root: str('repo root (a git worktree with the new release); default — main checkout'),
+        id: str('addon mod id (ee_extras), folder (ee-extras-mod) or source (tfc-addons/ee-extras-mod)'),
+        source: str('addon source folder path (tfc-addons checkout/worktree); overrides TFC_ADDONS_DIR/<dir>'),
+        root: str('repo root (a git worktree with the new release snapshot); default — main checkout'),
       },
       required: ['id'],
     },
@@ -458,7 +582,7 @@ export const TOOLS = [
       properties: {
         id: str('addon mod id (ee_extras) or folder'),
         full: { type: 'boolean', description: 'include changelog texts' },
-        root: str('repo root (a git worktree); default — main checkout'),
+        root: str('repo root with src/data/addonsCatalog.json (a git worktree); default — main checkout'),
       },
       required: ['id'],
     },
@@ -472,7 +596,7 @@ export const TOOLS = [
       properties: {
         id: str('addon mod id'),
         version: str('version, e.g. 2.3.3'),
-        root: str('repo root (a git worktree); default — main checkout'),
+        root: str('repo root with src/data/addonsCatalog.json (a git worktree); default — main checkout'),
       },
       required: ['id', 'version'],
     },
@@ -494,7 +618,7 @@ export const TOOLS = [
         checkedNote: str('how it was checked, what was not'),
         date: str('release date YYYY-MM-DD'),
         jar: str('local jar path of this version'),
-        root: str('repo root (a git worktree); default — main checkout'),
+        root: str('repo root with src/data/addonsCatalog.json (a git worktree); default — main checkout'),
       },
       required: ['id', 'version', 'baseRevision'],
     },

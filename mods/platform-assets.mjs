@@ -1,6 +1,6 @@
 /**
- * Ресурсы Minecraft и NeoForge для объёмных иконок там, где нет NeoForge platform из сборки аддона (tools/<мод>/build/…),
- * — прежде всего на сервере сборки. Генератору нужны только assets/: текстуры сущностей (сундуки, кровати, головы)
+ * Ресурсы Minecraft и NeoForge для объёмных иконок там, где нет NeoForge platform из сборки аддона
+ * (TFC_ADDONS_DIR/<мод>/build/…), — прежде всего на сервере сборки. Генератору нужны только assets/: текстуры сущностей (сундуки, кровати, головы)
  * из client.jar Minecraft и модели neoforge:item/* (вёдра) из universal jar NeoForge. Классы не нужны.
  *
  * Качается один раз в <cacheDir>/platform/, со сверкой sha1 (Mojang — из метаданных версии, NeoForge — файл .sha1

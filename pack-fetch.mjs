@@ -292,7 +292,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
       });
     if (flag('--data') || flag('--data-only')) await fetchData();
     if (!flag('--data-only'))
-      log(`jar сборки — в ${path.join(PACK_CACHE, 'mods')}: их читают MCP, npm run mods и аддоны (tools/*/libs.sh)`);
+      log(
+        `jar сборки — в ${path.join(PACK_CACHE, 'mods')}: их читают MCP, npm run mods и аддоны (TFC_ADDONS_DIR/*/libs.sh)`,
+      );
   })().catch((e) => {
     console.error('[pack:fetch]', e.message ?? e);
     process.exit(1);

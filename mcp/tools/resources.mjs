@@ -35,7 +35,7 @@ import {
 
 // ---------------------------------------------------------------- model_render
 
-/** Слои ресурсов; addon — папка аддона (в т. ч. в git worktree) поверх одноимённой из tools/ */
+/** Слои ресурсов; addon — папка аддона (путь, в т. ч. ворктри) поверх одноимённой из TFC_ADDONS_DIR */
 function layersFor(a) {
   const q = String(a.addon ?? '').trim();
   if (!q) return resourceLayers();
@@ -494,16 +494,18 @@ function codeStrings(src, load) {
 
 // ---------------------------------------------------------------- resources_check
 
-/** Цель: папка аддона (имя в tools/ или путь) или мод сборки */
+/** Цель: папка аддона (имя в TFC_ADDONS_DIR или путь) или мод сборки */
 function checkTarget(a) {
   const q = String(a.addon ?? a.path ?? '').trim();
   if (q) {
     const { dir, res } = addonRoot(q) ?? {};
     if (!res)
       throw new Error(
-        `${q}: нет ни tools/<аддон>/src/main/resources, ни папки с assets/ (аддоны: ${addonDirs()
-          .map((d) => d.name)
-          .join(', ')})`,
+        `${q}: нет ни папки мода в TFC_ADDONS_DIR с src/main/resources, ни пути с assets/ (аддоны: ${
+          addonDirs()
+            .map((d) => d.name)
+            .join(', ') || 'TFC_ADDONS_DIR не задан'
+        })`,
       );
     const classesDir = path.join(dir, 'build/classes/java/main');
     const toml = path.join(res, 'META-INF/neoforge.mods.toml');
@@ -520,7 +522,7 @@ function checkTarget(a) {
     };
   }
   const mod = String(a.mod ?? '').trim();
-  if (!mod) throw new Error('укажите mod (id или jar сборки) или addon (папка tools/<аддон>)');
+  if (!mod) throw new Error('укажите mod (id или jar сборки) или addon (папка мода или имя в TFC_ADDONS_DIR)');
   const jar = resolveJar(mod);
   const ids = [...mods().values()].filter((m) => m.jar === jar).map((m) => m.id);
   return { label: `jar ${jar}`, only: { jar }, jar, ids: ids.length ? ids : [mod] };
@@ -1081,7 +1083,7 @@ export const TOOLS = [
           description: 'view: gui — as in inventory (default), top — from above, a side — from that side',
         },
         size: num('image size in pixels (256, max 1024)'),
-        addon: str('addon path (worktree allowed) or tools/ name; overrides main checkout resources'),
+        addon: str('addon path (worktree allowed) or name in TFC_ADDONS_DIR; overrides other addon layers'),
       },
       required: ['id'],
     },
@@ -1097,7 +1099,9 @@ export const TOOLS = [
         path: str('ns:block/x or assets/ns/textures/….png'),
         size: num('image size on the longer side (256)'),
         colors: num('how many palette colours (12, max 32)'),
-        addon: str('addon folder (path or name in tools/) instead of tools/ of the main checkout — as in model_render'),
+        addon: str(
+          'addon folder (path or name in TFC_ADDONS_DIR) instead of the default addon layers — as in model_render',
+        ),
       },
       required: ['path'],
     },
@@ -1111,7 +1115,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         addon: str(
-          'addon: folder in tools/ (ee-extras-mod) or path to the mod folder; classes — build/classes/java/main',
+          'addon: folder in TFC_ADDONS_DIR (ee-extras-mod) or path to the mod folder; classes — build/classes/java/main',
         ),
         mod: str('or a pack mod: id or jar'),
         props: { type: 'boolean', description: 'show block properties from bytecode' },

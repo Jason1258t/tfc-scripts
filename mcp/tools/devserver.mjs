@@ -1,5 +1,5 @@
 /**
- * Инструменты MCP: прогон сервера разработки аддона (tools/<мод>/test-server.sh). Запускает gradlew runServer с
+ * Инструменты MCP: прогон сервера разработки аддона (test-server.sh в папке аддона tfc-addons). Запускает gradlew runServer с
  * модами из libs/, ждёт готовности, шлёт команды через RCON и возвращает ответы и ошибки из лога. Долгий (минута-две)
  * — вызывать только напрямую, не в фоне. Работает на любой ОС (на Windows — через gradlew.bat) и не требует python.
  * pack_devserver — стенд всей сборки (scripts/pack-stand.mjs): production-сервер со снимком и полным KubeJS.
@@ -33,16 +33,24 @@ import {
 } from '../../stand-queue-remote.mjs';
 import { submitDeclaration, retryDeclaration, listDeclarations, declarationsText } from '../../stand-declaration.mjs';
 import { NICK, str, num } from '../fmt.mjs';
-import { TOOLS_DIR } from '../resources.mjs';
+import { ADDONS_DIR } from '../resources.mjs';
 
-/** Папка аддона: путь или имя в tools/ (с -mod или без) */
+/** Папка аддона: путь или имя в TFC_ADDONS_DIR (с -mod или без) */
 function resolveAddon(a) {
   const q = String(a ?? '').trim();
-  if (!q) throw new Error('addon — имя в tools/ (ee-extras-mod) или путь к папке мода');
-  for (const p of [path.resolve(q), path.join(TOOLS_DIR, q), path.join(TOOLS_DIR, q + '-mod')]) {
+  if (!q) throw new Error('addon — имя в TFC_ADDONS_DIR (ee-extras-mod) или путь к папке мода');
+  const name = q.replace(/_/g, '-');
+  const paths = [path.resolve(q)];
+  if (ADDONS_DIR) for (const n of [q, name, q + '-mod', name + '-mod']) paths.push(path.join(ADDONS_DIR, n));
+  for (const p of paths) {
     if (fs.existsSync(path.join(p, 'gradle.properties')) || fs.existsSync(path.join(p, 'build.gradle'))) return p;
   }
-  throw new Error('Аддон «' + q + '» не найден: нет gradle.properties ни по пути, ни в ' + TOOLS_DIR);
+  throw new Error(
+    'Аддон «' +
+      q +
+      '» не найден: нет gradle.properties ни по пути, ни в ' +
+      (ADDONS_DIR ?? 'TFC_ADDONS_DIR (не задан)'),
+  );
 }
 
 /** rcon.port / rcon.password из test-server.sh (иначе 25599 / check) */
@@ -503,7 +511,7 @@ async function addonStand(a) {
     note: a.note ? String(a.note) : '',
     task,
     by: NICK,
-    toolsDir: TOOLS_DIR,
+    addonsDir: ADDONS_DIR,
   });
   if (!r.ok || !r.job) return r.text;
   const wait = Number(a.wait ?? 0) | 0;
@@ -522,7 +530,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        addon: str('addon folder: name in tools/ (ee-extras-mod) or a path to the mod folder'),
+        addon: str('addon folder: name in TFC_ADDONS_DIR (ee-extras-mod) or a path to the mod folder'),
         commands: {
           type: 'array',
           items: { type: 'string' },
@@ -693,7 +701,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        addon: str('addon folder: path (a worktree path works) or name in tools/'),
+        addon: str('addon folder: path (a worktree path works) or name in TFC_ADDONS_DIR'),
         scene: str('scene name (default: the only scene of the addon)'),
         chain: str('stand.json chain name instead of scene (server save/restart/client)'),
         worldJob: str('scene: copy world from successful terminal queue job'),

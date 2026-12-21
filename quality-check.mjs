@@ -285,9 +285,7 @@ try {
   gateBase = base;
   // --end-of-options не позволяет принять ref за аргумент git. Ошибка базы останавливает проверку.
   const sha = git('rev-parse', '--verify', '--end-of-options', `${base}^{commit}`);
-  const files = new Set(
-    changedFilesWithSubmodules(ROOT, sha).filter((f) => f && f !== 'tools' && !f.startsWith('tools/')),
-  );
+  const files = new Set(changedFilesWithSubmodules(ROOT, sha).filter(Boolean));
   const skipped = [];
   for (const step of STEPS) {
     if (only) {

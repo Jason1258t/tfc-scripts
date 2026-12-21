@@ -8,8 +8,9 @@
  *   2. новая версия Hosting с настройками из firebase.json;
  *   3. в неё — файлы сайта из dist/ (без корней данных) и файлы данных текущего релиза по их хешам: они уже на
  *      Hosting, ничего не скачивается и не загружается заново. Так же как есть переносятся файлы, которых в сборке
- *      сайта нет вовсе, — tfc (собран на Mac), датапаки из packs/ и старые иконки аддонов /addons/*.png: иначе
- *      выкладка со свежего checkout'а убрала бы их с сайта;
+ *      сайта нет вовсе, — tfc (собран на Mac), датапаки из packs/, сгенерированные аддоны (/addons/index.json,
+ *      /addons/*.jar, /addons/icons/…) и старые иконки аддонов /addons/*.png: иначе выкладка со свежего checkout'а
+ *      убрала бы их с сайта;
  *   4. загрузка недостающих файлов сайта, FINALIZED, релиз. Вышел чужой релиз — см. ниже про гонки.
  * packUpdates не пишет — это делает публикация сервера сборки.
  *
@@ -271,9 +272,10 @@ async function deploy() {
 /** Новая версия поверх релиза cur: файлы сайта из dist/, остальное из cur. must — выложить, даже если отличий нет */
 async function deployOnto(cur, config, must, own, head, lease) {
   const published = await versionFiles(cur.version.name);
-  // Файлы не из сборки сайта: их публикует сервер сборки в /tfc/ и /packs/ — не убираем, если в dist/ их нет
+  // Файлы не из сборки сайта: tfc и датапаки публикует сервер сборки, аддоны — addons-index/сервер; не убираем,
+  // если в dist/ их нет
   const serverFile = /^\/(tfc|packs)\//;
-  const legacyAddonIcon = /^\/addons\/[^/]+\.png$/;
+  const addonFile = /^\/addons\/(?:index\.json|[^/]+\.(?:jar|png)|icons\/.+)$/;
   log(`текущий релиз ${cur.version.name.split('/').pop()} от ${cur.releaseTime}, файлов ${published.size}`);
 
   const files = new Map(); // «/путь» → { hash }
@@ -286,7 +288,7 @@ async function deployOnto(cur, config, must, own, head, lease) {
     if (isDataPath(p)) {
       files.set(p, { hash });
       dataKept++;
-    } else if (serverFile.test(p) || legacyAddonIcon.test(p)) {
+    } else if (serverFile.test(p) || addonFile.test(p)) {
       files.set(p, { hash });
       serverKept++;
     }
@@ -315,7 +317,7 @@ async function deployOnto(cur, config, must, own, head, lease) {
   log(
     `данные сборки: ${dataKept} файлов — из текущего релиза как есть` +
       (site.skippedData ? ` (в dist/ их ${site.skippedData} — не выкладываю)` : '') +
-      (serverKept ? `; файлы tfc, датапаков и старых иконок аддонов: ${serverKept} — как есть` : ''),
+      (serverKept ? `; файлы tfc, датапаков, аддонов и старых иконок: ${serverKept} — как есть` : ''),
   );
   log(
     `сайт: новых ${site.added.length}, изменённых ${site.changed.length}, убрать ${site.removed.length}; ` +

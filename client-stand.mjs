@@ -69,7 +69,7 @@ const OFFLINE_UUID = (() => {
 /** Мир не открылся: экран ошибки или вопроса вместо мира (FancyMenu пишет каждый новый класс экрана) */
 const WORLD_FAIL =
   /ScreenCustomizationLayer registered: (\S*(?:RecoverWorldData|Disconnected|DatapackLoadFailure|Alert|BackupConfirm|Confirm)Screen)/;
-/** Сцена devtest (tools/stand-scene): её строки в журнале и конец — SCENE END PASS|FAIL */
+/** Сцена devtest (tfc-addons/stand-scene): её строки в журнале и конец — SCENE END PASS|FAIL */
 // Формат строки STDOUT в client.log (консоль) и latest.log разный: ищем по самому слову
 const SCENE_LINE = /\s(SCENE (?:OK|FAIL|NOTE|SHOT|END|START)\b.*)$/gm;
 const SCENE_END = /\sSCENE END (PASS|FAIL \d+)/;
@@ -911,7 +911,7 @@ function collect(game, run, out) {
  * mods — свои jar в моды, exclude — убрать jar снимка по части имени, overlay — папка поверх профиля игры,
  * world — войти в одиночный мир: 'new' (пресет сборки, 'new:<id>' — другой), 'flat' или папка мира; ready тогда по
  * умолчанию — вход игрока.
- * scene — сцена devtest-jar (tools/stand-scene, dev #342): стенд кладёт её имя в файл game/scene, сцена сама создаёт
+ * scene — сцена devtest-jar (tfc-addons/stand-scene, dev #342): стенд кладёт её имя в файл game/scene, сцена сама создаёт
  * мир TFC и ведёт шаги; прогон кончается строкой SCENE END (или выходом игры), а не settle, кадры scene-* забираются
  * сами, строки SCENE — в сводке. Мир (world) сцене не нужен.
  */

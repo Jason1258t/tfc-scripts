@@ -13,7 +13,7 @@
  * них зависит (Roxy → Sodium; Roxy своим общим миксином делает CommandSourceStack клиентским источником команд, и
  * на сервере падают команды Create/FTB с BootstrapMethodError → LocalPlayer).
  *
- *   npm run stand -- --cmd "kubejs hand" --mod tools/x/build/libs/x.jar --overlay <папка> --keep --list
+ *   npm run stand -- --cmd "kubejs hand" --mod <путь к jar> --overlay <папка> --keep --list
  *   npm run stand -- --overlay <папка> --cmd "ct start" --until "\\[CT\\] ВСЁ" --until-timeout 1800
  *   --level-type tfc:overworld — настоящая генерация TFC вместо плоского мира (жилы, биомы)
  *   --port N — другой порт (и N+1 для RCON), вместе с TFC_STAND_DIR — параллельно другому стенду

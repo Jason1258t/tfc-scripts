@@ -36,7 +36,7 @@ export const PUBLIC = process.env.TFC_PUBLIC_DIR ?? path.join(BASE, 'public');
 /** Jar сборки — копия снимка вне репозитория (npm run pack:fetch, scripts/pack-cache.mjs) или TFC_MODS_DIR */
 export const MODS = PACK_MODS;
 /**
- * Рабочая папка MCP: .cache/mcp (декомпиляция, кандидаты, вложенные jar), instance/, tools/. Обычно — основная копия
+ * Рабочая папка MCP: .cache/mcp (декомпиляция, кандидаты, вложенные jar) и instance/. Обычно — основная копия
  * репозитория; с TFC_MODS_DIR (сервер сборки: папка снимка) — папка над jar, как раньше.
  */
 export const WORK = process.env.TFC_MODS_DIR ? path.dirname(MODS) : BASE;

@@ -11,7 +11,7 @@
  *   npm run addon-stand -- result <id задания> [--timeout 1800] [--task <dev id>]
  *   npm run addon-stand -- scenes <аддон>   — сцены и цепочки
  *
- * <аддон> — путь к папке мода (можно в ворктри) или имя в tools/. Шаги run:
+ * <аддон> — путь к папке мода (можно в ворктри) или имя в TFC_ADDONS_DIR (корень tfc-addons). Шаги run:
  *  1. сборка: при --libs, --env или пустой libs/ — ./libs.sh с этими переменными; затем один вызов
  *     ./gradlew jar devtestJar (Gradle сам компилирует всё до упаковки; JDK 21 — javaHome() из mc-server.mjs);
  *  2. проверка jar: modId основного = id карточки addon.json, у проверочного — свой; каждый класс из
@@ -24,7 +24,7 @@
  * — была, каждый SCENE SHOT дал PNG, кадр не однотонный, обязательные кадры есть. Итог — verdict.json и evidence/ в
  * папке заморозки; с --task — запись в журнал dev-задачи.
  *
- * Необязательный tools/<мод>/stand.json — объявление сцен:
+ * Необязательный stand.json в папке мода — объявление сцен:
  *   { "scenes": { "<имя>": { "note": "…", "timeout": 1500, "env": { "DESTROY": "1" }, "classes": ["a.b.C"],
  *     "shots": ["front"], "expectFail": ["регэксп отказа, который обязан случиться"], "failOn": ["ещё отказ"] } } }
  * Без него сцены находятся в devtest по new Scene("…") / Scene.requested("…").
@@ -89,14 +89,21 @@ const writeJson = (file, value) => {
 };
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
-/** Папка аддона: путь к моду (можно в ворктри) или имя в toolsDir (с -mod или без) */
-export function resolveAddonDir(q, toolsDir) {
+/** Папка аддона: путь к моду (можно в ворктри) или имя в addonsDir (TFC_ADDONS_DIR; с -mod или без) */
+export function resolveAddonDir(q, addonsDir) {
   const s = String(q ?? '').trim();
-  if (!s) throw new Error('аддон — путь к папке мода или имя в tools/ (ee-extras-mod)');
-  for (const p of [path.resolve(s), path.join(toolsDir, s), path.join(toolsDir, s + '-mod')])
-    if (fs.existsSync(path.join(p, 'build.gradle'))) return path.resolve(p);
-  throw new Error(`Аддон «${s}» не найден: нет build.gradle ни по пути, ни в ${toolsDir}`);
+  if (!s) throw new Error('аддон — путь к папке мода или имя в TFC_ADDONS_DIR (ee-extras-mod)');
+  const name = s.replace(/_/g, '-');
+  const paths = [path.resolve(s)];
+  if (addonsDir) for (const n of [s, name, s + '-mod', name + '-mod']) paths.push(path.join(addonsDir, n));
+  for (const p of paths) if (fs.existsSync(path.join(p, 'build.gradle'))) return path.resolve(p);
+  throw new Error(
+    `Аддон «${s}» не найден: нет build.gradle ни по пути, ни в ${addonsDir ?? 'TFC_ADDONS_DIR (не задан)'}`,
+  );
 }
+
+const envAddonsDir = () =>
+  process.env.TFC_ADDONS_DIR?.trim() ? path.resolve(process.env.TFC_ADDONS_DIR.trim()) : null;
 
 function walk(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -398,7 +405,7 @@ export function validateSceneBootstrap(dir, devtestJar, { scene, spec } = {}) {
   if (found) lines.push('bootstrap сцены: Scene.launch найден в devtest jar');
   else
     lines.push(
-      `сцена ${label}: в проверочном jar нет вызова Scene.launch — quickplay на сохранённом мире не откроет TitleScreen; сцена должна вызывать Scene.launch(starter) в статическом блоке (см. tools/stand-scene и ClientTest аддонов)`,
+      `сцена ${label}: в проверочном jar нет вызова Scene.launch — quickplay на сохранённом мире не откроет TitleScreen; сцена должна вызывать Scene.launch(starter) в статическом блоке (см. stand-scene в tfc-addons и ClientTest аддонов)`,
     );
   return { ok: !fails.length, lines, fails };
 }
@@ -558,10 +565,10 @@ export function candidateByJob(job) {
 
 /**
  * Полный путь run: сборка → проверка → заморозка → задание. → { text, job, dir, candidate }
- * a: { addon, scene, build, libs, env, overlay, exclude, timeout, note, by, toolsDir }
+ * a: { addon, scene, build, libs, env, overlay, exclude, timeout, note, by, addonsDir }
  */
 export async function addonStandRun(a) {
-  const dir = resolveAddonDir(a.addon, a.toolsDir ?? path.join(process.cwd(), 'tools'));
+  const dir = resolveAddonDir(a.addon, a.addonsDir ?? envAddonsDir());
   if (a.chain && a.worldJob) throw new Error('worldJob предназначен для отдельной сцены; цепочка задаёт world в шагах');
   if (a.chain) return chainRun(dir, a);
   if (a.worldJob) {
@@ -579,7 +586,7 @@ export async function addonStandRun(a) {
   const scene = String(a.scene ?? '').trim() || (Object.keys(scenes).length === 1 ? Object.keys(scenes)[0] : '');
   if (!scene)
     throw new Error(
-      `сцена не указана; у ${path.basename(dir)}: ${Object.keys(scenes).join(', ') || 'сцен нет (tools/stand-scene, dev #342)'}`,
+      `сцена не указана; у ${path.basename(dir)}: ${Object.keys(scenes).join(', ') || 'сцен нет (stand-scene из tfc-addons, dev #342)'}`,
     );
   if (!SCENE_NAME.test(scene)) throw new Error(`имя сцены — буквы, цифры, . _ - (${scene})`);
   const spec = { ...(scenes[scene] ?? {}), declared: Boolean(readJson(path.join(dir, 'stand.json'))?.scenes?.[scene]) };
@@ -1457,7 +1464,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const many = (name) => rest.flatMap((v, i) => (rest[i - 1] === name ? [v] : []));
   const main = async () => {
     if (cmd === 'scenes') {
-      const dir = resolveAddonDir(target, path.join(process.cwd(), 'tools'));
+      const dir = resolveAddonDir(target, envAddonsDir());
       console.log(JSON.stringify({ scenes: addonScenes(dir), chains: addonChains(dir) }, null, 2));
     } else if (cmd === 'run') {
       const r = await addonStandRun({

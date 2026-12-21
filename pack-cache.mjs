@@ -5,7 +5,7 @@
  *   TFC_PACK_CACHE — где лежит копия (по умолчанию ~/.cache/tfc-plans/pack)
  *   TFC_MODS_DIR   — взять jar из другой папки (например mods/ папки версии лаунчера; сервер сборки — снимок)
  *
- * Читают её MCP tfc-pack (jar-инструменты), npm run mods и libs.sh аддонов (tools/*). Сайту и npm run dev jar не
+ * Читают её MCP tfc-pack (jar-инструменты), npm run mods и libs.sh аддонов (TFC_ADDONS_DIR/*). Сайту и npm run dev jar не
  * нужны: данные модов собирает и выкладывает сервер сборки.
  */
 import { execFileSync } from 'node:child_process';

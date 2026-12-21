@@ -3,7 +3,8 @@
  * первый слой, где файл есть, побеждает:
  *   1. ресурспаки сборки (instance/resourcepacks/: папки и zip);
  *   2. assets KubeJS (instance/kubejs/<слой>/assets);
- *   3. папки аддонов tools/<мод>/src/main/resources — свежее, чем их jar в mods/ (для проверки до сборки);
+ *   3. папки аддонов из TFC_ADDONS_DIR (репозиторий tfc-addons) или явного addon=<путь> — src/main/resources
+ *      свежее, чем их jar в mods/ (для проверки до сборки);
  *   4. jar модов (mods/, без вложенных jar-in-jar);
  *   5. ресурсы Minecraft (neoforge-<версия>-client-extra-aka-minecraft-resources.jar рядом с platform, см. jars.mjs)
  *      и самого NeoForge (assets/neoforge в jar platform).
@@ -43,7 +44,11 @@ export {
 } from '@jason1258t/mc-resources';
 
 const BASE = WORK;
-export const TOOLS_DIR = path.join(process.env.TFC_PACK_ROOT ?? BASE, 'tools');
+/**
+ * Исходники аддонов — отдельный репозиторий tfc-addons. Корень клона/ворктри задаёт TFC_ADDONS_DIR; явный путь
+ * к папке мода передают аргументом addon=… (например, путь к ворктри). В композиции tfc-plans исходников нет.
+ */
+export const ADDONS_DIR = process.env.TFC_ADDONS_DIR?.trim() ? path.resolve(process.env.TFC_ADDONS_DIR.trim()) : null;
 
 // ---------------------------------------------------------------- TFC-слой jar мода
 
@@ -62,24 +67,29 @@ function jarLayer(jar) {
   };
 }
 
-/** Папки аддонов: tools/<мод>/src/main/resources с assets/ или data/ */
+/** Папки аддонов из TFC_ADDONS_DIR: <мод>/src/main/resources с assets/ или data/ */
 export function addonDirs() {
   const out = [];
-  for (const mod of fs.existsSync(TOOLS_DIR) ? fs.readdirSync(TOOLS_DIR).sort() : []) {
-    const res = path.join(TOOLS_DIR, mod, 'src/main/resources');
+  if (!ADDONS_DIR) return out;
+  for (const mod of fs.existsSync(ADDONS_DIR) ? fs.readdirSync(ADDONS_DIR).sort() : []) {
+    const dir = path.join(ADDONS_DIR, mod);
+    const res = path.join(dir, 'src/main/resources');
     if (fs.existsSync(path.join(res, 'assets')) || fs.existsSync(path.join(res, 'data')))
-      out.push({ name: mod, dir: path.join(TOOLS_DIR, mod), res });
+      out.push({ name: mod, dir, res });
   }
   return out;
 }
 
 /**
- * Папка аддона по имени в tools/ (ee-extras-mod, ee-extras) или пути к папке мода (в т. ч. в git worktree):
+ * Папка аддона по имени в TFC_ADDONS_DIR (ee-extras-mod, ee_extras) или пути к папке мода (в т. ч. в git worktree):
  * { name, dir, res } — res: src/main/resources или сама папка с assets/; null — не нашлась.
  */
 export function addonRoot(q) {
-  const hit = addonDirs().find((d) => d.name === q || d.name === `${q}-mod`);
-  const dir = hit?.dir ?? path.resolve(q);
+  const s = String(q ?? '').trim();
+  if (!s) return null;
+  const name = s.replace(/_/g, '-');
+  const hit = addonDirs().find((d) => [s, name, `${s}-mod`, `${name}-mod`].includes(d.name));
+  const dir = hit?.dir ?? path.resolve(s);
   const res = fs.existsSync(path.join(dir, 'src/main/resources'))
     ? path.join(dir, 'src/main/resources')
     : fs.existsSync(path.join(dir, 'assets'))
@@ -137,10 +147,9 @@ export function resourceLayers(only = null, withDeps = true, skipJars = null, ad
       const dir = path.join(KUBEJS, l);
       if (fs.existsSync(path.join(dir, 'assets'))) layers.push(dirLayer(`KubeJS ${l}`, dir, 'kubejs'));
     }
-    // addon — папка аддона вне tools/ основной копии (git worktree): вместо одноимённой из tools/ и раньше всех
+    // addon — явная папка аддона (например, ворктри tfc-addons): раньше одноимённой из TFC_ADDONS_DIR
     if (addon) layers.push(dirLayer(`аддон ${path.relative(BASE, addon.dir) || addon.dir}`, addon.res, 'addon'));
-    for (const a of addonDirs())
-      if (a.name !== addon?.name) layers.push(dirLayer(`аддон tools/${a.name}`, a.res, 'addon'));
+    for (const a of addonDirs()) if (a.name !== addon?.name) layers.push(dirLayer(`аддон ${a.name}`, a.res, 'addon'));
   } else if (only.addon) layers.push(dirLayer(`аддон ${path.relative(BASE, only.addon)}`, only.addon, 'addon'));
   else if (only.jar) layers.push(jarLayer(only.jar));
   // Jar модов — общим индексом (по пути — один jar), а не слоем на каждый

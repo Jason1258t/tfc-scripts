@@ -5,7 +5,7 @@
  * Кроме jar из mods/ есть ещё два вида архивов (для кода: классы, миксины, декомпиляция):
  *   - вложенные библиотеки jar-in-jar: id «<jar>!META-INF/jarjar/<lib>.jar» (по metadata.json, как у загрузчика);
  *   - Minecraft + NeoForge с именами Mojang (platform): классы и исходники из кеша сборки аддонов
- *     (tools/<мод>/build/moddev/artifacts) или TFC_PLATFORM_JAR / TFC_PLATFORM_SOURCES.
+ *     (TFC_ADDONS_DIR/<мод>/build/moddev/artifacts) или TFC_PLATFORM_JAR / TFC_PLATFORM_SOURCES.
  *   - кандидаты — jar модов не из сборки (.cache/mcp/candidates основной копии, кладёт candidate_get): id
  *     «candidate:<файл>», в индекс классов и данные сборки не входят.
  * jarList() — только jar из mods/, как раньше; jarToc/readEntry/resolveJar понимают все виды.
@@ -43,23 +43,30 @@ function findPlatform() {
     return { classes, sources: fs.existsSync(sources) ? sources : null, version };
   }
   const found = [];
-  // tools/<мод>/build/… и на уровень глубже (tools/<мод>/devserver/build/… — тестовый сервер аддона)
+  // TFC_ADDONS_DIR/<мод>/build/… и на уровень глубже (<мод>/devserver/build/… — тестовый сервер аддона)
   const dirs = [];
-  const scanTools = (tools) => {
-    if (!fs.existsSync(tools)) return;
-    for (const mod of fs.readdirSync(tools)) {
-      const base = path.join(tools, mod);
-      if (!fs.statSync(base).isDirectory()) continue;
-      dirs.push(path.join(base, 'build/moddev/artifacts'));
-      for (const sub of fs.readdirSync(base))
-        if (!['build', 'src', 'node_modules', '.gradle'].includes(sub))
-          dirs.push(path.join(base, sub, 'build/moddev/artifacts'));
+  const scanMod = (base) => {
+    dirs.push(path.join(base, 'build/moddev/artifacts'));
+    for (const sub of fs.readdirSync(base))
+      if (!['build', 'src', 'node_modules', '.gradle'].includes(sub)) {
+        const p = path.join(base, sub);
+        if (fs.statSync(p).isDirectory()) dirs.push(path.join(p, 'build/moddev/artifacts'));
+      }
+  };
+  const isMod = (dir) =>
+    fs.existsSync(path.join(dir, 'gradle.properties')) || fs.existsSync(path.join(dir, 'build.gradle'));
+  const scanRoot = (root) => {
+    if (!root || !fs.existsSync(root)) return;
+    if (isMod(root)) return scanMod(root);
+    for (const mod of fs.readdirSync(root)) {
+      const base = path.join(root, mod);
+      if (fs.statSync(base).isDirectory()) scanMod(base);
     }
   };
-  scanTools(path.join(PLATFORM_ROOT, 'tools'));
-  // Ворктри (обычный режим агента): аддон собирается в .claude/worktrees/<имя>/tools/<мод>
-  const wtRoot = path.join(PLATFORM_ROOT, '.claude', 'worktrees');
-  if (fs.existsSync(wtRoot)) for (const wt of fs.readdirSync(wtRoot)) scanTools(path.join(wtRoot, wt, 'tools'));
+  const addonsDir = process.env.TFC_ADDONS_DIR?.trim() ? path.resolve(process.env.TFC_ADDONS_DIR.trim()) : null;
+  scanRoot(addonsDir);
+  // Запуск MCP из папки аддона (или его ворктри): её build/moddev/artifacts тоже кеш платформы
+  if (isMod(process.cwd())) scanMod(process.cwd());
   for (const dir of dirs) {
     if (!fs.existsSync(dir)) continue;
     for (const f of fs.readdirSync(dir)) {
@@ -81,8 +88,6 @@ function findPlatform() {
   return { classes: path.join(dir, f), sources: fs.existsSync(sources) ? sources : null, version: v.join('.') };
 }
 
-/** Корень основной копии: там лежит tools/ с кешем NeoForge */
-const PLATFORM_ROOT = process.env.TFC_PACK_ROOT ?? WORK;
 let platformCache;
 export function platform() {
   if (platformCache === undefined) platformCache = findPlatform();
@@ -146,7 +151,9 @@ function archiveSig(id) {
     const p = platform();
     const file = id === PLATFORM ? p?.classes : p?.sources;
     if (!file)
-      throw new Error(`нет ${id}: NeoForge с именами Mojang не найден (соберите аддон из tools/ или TFC_PLATFORM_JAR)`);
+      throw new Error(
+        `нет ${id}: NeoForge с именами Mojang не найден (соберите аддон из tfc-addons (TFC_ADDONS_DIR) или задайте TFC_PLATFORM_JAR)`,
+      );
     return { file, sig: fs.statSync(file).mtimeMs };
   }
   // У вложенного признак — время внешнего jar из mods/: внутренние без него не меняются

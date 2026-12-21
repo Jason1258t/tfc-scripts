@@ -13,7 +13,7 @@
  *   ALLOW_MODS_DROP=1 firebase deploy      — записать, даже если в сборке 0 модов или убрано больше половины
  *                                            (без неё такой деплой останавливается: обычно это сборка без jar)
  * Из кода: packRelease({ manifestFile, prevFile, dryRun, root }) — manifestFile вместо public/pack-manifest.json,
- * root — корень репозитория с карточками аддонов (tools/<мод>/addon.json).
+ * root — корень репозитория со снимком карточек аддонов src/data/addonsCatalog.json.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -165,7 +165,7 @@ async function addonVersionDocs() {
   return out;
 }
 
-/** Ченджлоги наших аддонов (карточки tools/<мод>/addon.json, версии — addonVersions) → { мод: текст } */
+/** Ченджлоги наших аддонов (карточки из снимка src/data/addonsCatalog.json, версии — addonVersions) → { мод: текст } */
 async function addonChangelogs(mods, root) {
   const cards = addonCards(root);
   const ids = new Set(cards.map((c) => c.id));

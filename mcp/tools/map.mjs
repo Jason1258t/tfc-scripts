@@ -588,7 +588,7 @@ function mapRegions(a) {
     `ls -la ${files.map((f) => f.join('/')).join(' ')} 2>/dev/null`,
     '```',
   );
-  return out.join('\n');
+  return { text: out.join('\n'), data: { dimension: dim.id, regions, files } };
 }
 
 const pointProps = {

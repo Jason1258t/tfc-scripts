@@ -24,6 +24,9 @@ export function clip(text) {
 
 /** Страница списка: строка-итог + строки; страница кончается и по limit, и по объёму (MAX) — тогда «дальше» раньше */
 export function page(list, args, fmt, defLimit = 20) {
+  return pageResult(list, args, fmt, defLimit).text;
+}
+export function pageResult(list, args, fmt, defLimit = 20) {
   const offset = Math.max(0, Number(args.offset ?? 0) | 0);
   const limit = Math.min(200, Math.max(1, Number(args.limit ?? defLimit) | 0));
   const lines = [];
@@ -39,7 +42,10 @@ export function page(list, args, fmt, defLimit = 20) {
   const head = !list.length
     ? 'Ничего не найдено.'
     : `Всего ${list.length}; показаны ${offset + 1}–${end}${end < list.length ? `; дальше: offset=${end}` : ''}.`;
-  return [head, ...lines].join('\n');
+  return {
+    text: [head, ...lines].join('\n'),
+    data: { total: list.length, offset, items: list.slice(offset, end), next: end < list.length ? end : null },
+  };
 }
 
 /** «tfc:metal/ingot/copper «Медный слиток»» — id с названием, если оно есть */

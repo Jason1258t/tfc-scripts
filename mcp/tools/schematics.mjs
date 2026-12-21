@@ -32,7 +32,7 @@ import { cacheDirectory } from '../../cache-directory.mjs';
 import { packServer } from '../../pack-fetch.mjs';
 import { itemName } from '../data.mjs';
 import { FirestoreError, api, patchDoc } from '../firestore.mjs';
-import { dateOf, named, NICK, norm, num, page, paging, str, words } from '../fmt.mjs';
+import { dateOf, named, NICK, norm, num, page, pageResult, paging, str, words } from '../fmt.mjs';
 import { blockstatePath, findResource, resourceLayers } from '../resources.mjs';
 import { renderSchematic } from '../schematic-render.mjs';
 import { mentions } from './site.mjs';
@@ -593,7 +593,7 @@ async function schematicsList(a) {
   const head = checks
     ? `Проверка печати пушкой: сборка ${checks.env.snapshot ?? '?'} + аддонов ${checks.env.addons.length}; в очереди ${checks.queued}${checks.running ? `, на стенде пачка из ${checks.running.ids.length} (этап «${checks.running.stage ?? '?'}»)` : ''}. Группы: 0 в проверке, 1 печатается, 2 нет в сборке, 3 битое, 4 неясное.`
     : `Проверка печати: сервер сборки не ответил — ${error}`;
-  const body = page(list, a, (s) => {
+  const body = pageResult(list, a, (s) => {
     const hit = byBlocks.get(s.id);
     const pr = printShort(printView(checks, s));
     return [
@@ -604,7 +604,7 @@ async function schematicsList(a) {
       `    ${link(s.id)}`,
     ];
   });
-  return `${head}\n${body}`;
+  return { ...body, text: `${head}\n${body.text}` };
 }
 
 /**
@@ -768,7 +768,10 @@ async function schematicGet(a) {
   );
   const mm = await mentions(entry.name);
   if (mm) out.push(mm);
-  return out.join('\n') + tail;
+  return {
+    text: out.join('\n') + tail,
+    data: { id: entry.id, name: entry.name, revision: entry.revision, size: m.size, cells: m.cells.length, withNbt },
+  };
 }
 
 // ---------------------------------------------------------------- schematic_render

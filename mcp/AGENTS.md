@@ -19,11 +19,11 @@ single tools — [docs/mcp-tool-details.md](https://github.com/Jason1258t/tfc-pl
 scripts/mcp/
   server.mjs        MCP protocol over stdio; answers to stdout, log to stderr
   server-write.mjs  MCP-сервер только на действия и записи (stdio); handler'ы — код-mode-write.mjs
-  code-mode-read.mjs  Code Mode версии read-инструментов: 77 именованных async-функций
+  code-mode-read.mjs  Code Mode версии read-инструментов: именованных async-функций
                       (item_get, class_find, jar_find и др.) над теми же handler-ами из tools.mjs;
                       ответы идентичны server.mjs, не зависят от транспорта; плюс инструмент `code` (CODE_TOOL)
-  code-sandbox.mjs  песочница `code` (node:vm): выполняет JS агента, функции чтения — глобальные
-                    async-функции; это не граница безопасности, а способ не платить за десятки описаний
+  code-sandbox.mjs  role allowlist, limits and audit. code-engine.mjs runs QuickJS/WASM, code-handler.mjs
+                    dispatches JSON to a separate worker. Keep the role boundary and ordinary handler output.
   code-mode-write.mjs Code Mode версии write-инструментов: 18 именованных async-функций
                       (guide_put, config_propose, task_create и др.) над теми же handler-ами из tools.mjs;
                       ответы идентичны server-write.mjs, не зависят от транспорта

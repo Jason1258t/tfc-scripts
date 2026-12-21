@@ -1012,7 +1012,7 @@ function resourcesCheck(a) {
       );
     }
   }
-  return out.join('\n');
+  return { text: out.join('\n'), data: { errors: E, warnings: W, info: I, statesChecked, models: checkedModels.size } };
 }
 
 // ---------------------------------------------------------------- список

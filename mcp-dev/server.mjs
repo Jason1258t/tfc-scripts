@@ -4,13 +4,14 @@
  * Отдельный от tfc-pack (scripts/mcp) пакет: только операции над репозиторием проекта, без данных пака.
  * Протокол — тот же минимальный JSON-RPC построчно, без зависимостей. Ответы — в stdout, журнал — в stderr.
  */
+import { roleTools } from '../mcp/code-sandbox.mjs';
 import readline from 'node:readline';
 import { INSTRUCTIONS, TOOLS } from './tools.mjs';
 import * as cm from './code-mode-dev.mjs';
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const byName = new Map(TOOLS.map((t) => [t.name, { ...t, handler: cm[t.name] }]));
-
+const list = roleTools('dev', TOOLS, cm);
+const byName = new Map(list.map((t) => [t.name, t]));
 const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
 
 async function handle(req) {
@@ -25,7 +26,7 @@ async function handle(req) {
     case 'ping':
       return {};
     case 'tools/list':
-      return { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
+      return { tools: list.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
     case 'tools/call': {
       const tool = byName.get(req.params?.name);
       if (!tool) throw Object.assign(new Error(`нет инструмента ${req.params?.name}`), { code: -32602 });

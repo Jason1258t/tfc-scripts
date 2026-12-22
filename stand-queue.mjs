@@ -38,7 +38,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installCode, freezeCode, describeInputs, verifyCode } from './stand-code.mjs';
-import { compositionRoot, packageRoot } from './repo-root.mjs';
+import { defaultRoot } from './repo-root.mjs';
 import { selectSnapshot, verifySnapshot } from './stand-snapshot.mjs';
 import { requestTarget } from '@tfc/minecraft-stand/transport';
 import { runtimeStatus, requireCurrentRuntime, updateRuntime } from './stand-runtime.mjs';
@@ -46,9 +46,10 @@ import { legacyPassport, digest } from '@tfc/minecraft-stand/passport';
 import { createResult } from '@tfc/minecraft-stand/contract';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PKG_ROOT = packageRoot(import.meta.url);
 /** Корень исходников для runtime: композиция сайта или самостоятельный пакет @tfc/scripts. */
-const CODE_ROOT = compositionRoot(PKG_ROOT) ?? PKG_ROOT;
+const CODE_ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_QUEUE_CODE_ROOT'],
+});
 /** Файл стенда в runtime: в композиции runtime/scripts, в самостоятельном пакете — корень runtime. */
 const runtimeScript = (dir, file) => {
   const nested = path.join(dir, 'scripts', file);

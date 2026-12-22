@@ -14,16 +14,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { packageRoot } from './repo-root.mjs';
 import { changedFilesWithSubmodules, readSubmodules } from './repo-submodules.mjs';
 
 // Git hooks наследуют GIT_DIR/GIT_INDEX_FILE. Smoke создают свои репозитории:
 // эти переменные не должны направлять их git add/commit в индекс вызывающего ворктри.
-for (const name of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).trim().split('\n')) {
+for (const name of execFileSync('git', ['rev-parse', '--local-env-vars'], {
+  encoding: 'utf8',
+})
+  .trim()
+  .split('\n')) {
   delete process.env[name];
 }
 
-const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
-const require = createRequire(import.meta.url);
+const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+  encoding: 'utf8',
+}).trim();
+const require = createRequire(path.join(ROOT, 'package.json'));
+const PACKAGE_ROOT = packageRoot(import.meta.url);
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 const args = process.argv.slice(2);
 let gateBase = 'HEAD';
@@ -52,13 +60,23 @@ const STEPS = [
     paths: null,
     run: (step) => {
       const oxlint = path.join(path.dirname(require.resolve('oxlint/package.json')), 'bin/oxlint');
-      const argv = ['src', 'scripts', 'packages', 'server', '--max-warnings', '41'];
+      const argv = [
+        ...['src', 'scripts', 'packages', 'server'].filter((dir) => fs.existsSync(path.join(ROOT, dir))),
+        '--max-warnings',
+        '41',
+      ];
       // Тихий прогон: важен только код выхода, предупреждения не засоряют протокол успешной проверки.
-      const quiet = spawnSync(process.execPath, [oxlint, ...argv, '--quiet'], { cwd: ROOT, stdio: 'inherit' });
+      const quiet = spawnSync(process.execPath, [oxlint, ...argv, '--quiet'], {
+        cwd: ROOT,
+        stdio: 'inherit',
+      });
       if (quiet.error) throw quiet.error;
       if (quiet.status === 0) return;
       // Провалился — повтор без --quiet, чтобы в протоколе была причина (какие предупреждения перешли лимит).
-      const loud = spawnSync(process.execPath, [oxlint, ...argv], { cwd: ROOT, stdio: 'inherit' });
+      const loud = spawnSync(process.execPath, [oxlint, ...argv], {
+        cwd: ROOT,
+        stdio: 'inherit',
+      });
       if (loud.error) throw loud.error;
       throw new Error(`${step.title}: проверка не прошла (${loud.status})`);
     },
@@ -68,7 +86,7 @@ const STEPS = [
     title: 'CSS-классы и модули',
     kind: 'static',
     paths: ['src/'],
-    run: (step) => run(step.title, path.join(ROOT, 'scripts/ui/classes.mjs'), ['--check']),
+    run: (step) => run(step.title, path.join(PACKAGE_ROOT, 'ui/classes.mjs'), ['--check']),
   },
   {
     key: 'rules',
@@ -92,21 +110,21 @@ const STEPS = [
     title: 'Стенд без Minecraft и SSH',
     kind: 'infra',
     paths: ['scripts/', 'server/pack-server/', 'package.json', 'package-lock.json'],
-    run: (step) => run(step.title, path.join(ROOT, 'scripts/stand-smoke.mjs')),
+    run: (step) => run(step.title, path.join(PACKAGE_ROOT, 'stand-smoke.mjs')),
   },
   {
     key: 'workspaces',
     title: 'Служба гигиены основного клона',
     kind: 'infra',
-    paths: ['scripts/workspaces.mjs', 'scripts/workspaces-smoke.mjs'],
-    run: (step) => run(step.title, path.join(ROOT, 'scripts/workspaces-smoke.mjs')),
+    paths: ['scripts/workspaces.mjs', 'scripts/workspaces-smoke.mjs', 'package.json', 'package-lock.json'],
+    run: (step) => run(step.title, path.join(PACKAGE_ROOT, 'workspaces-smoke.mjs')),
   },
   {
     key: 'media',
     title: 'Файловый API',
     kind: 'infra',
     paths: ['server/pack-server/', 'scripts/media-smoke.mjs', 'package-lock.json'],
-    run: (step) => run(step.title, path.join(ROOT, 'scripts/media-smoke.mjs')),
+    run: (step) => run(step.title, path.join(PACKAGE_ROOT, 'media-smoke.mjs')),
   },
   {
     key: 'types',
@@ -158,15 +176,15 @@ const STEPS = [
     key: 'layers',
     title: 'Границы слоёв',
     kind: 'static',
-    paths: ['src/', 'scripts/ui/boundaries.mjs'],
-    run: (step) => run(step.title, path.join(ROOT, 'scripts/ui/boundaries.mjs')),
+    paths: ['src/', 'scripts/ui/boundaries.mjs', 'package.json', 'package-lock.json'],
+    run: (step) => run(step.title, path.join(PACKAGE_ROOT, 'ui/boundaries.mjs')),
   },
   {
     key: 'packages',
     title: 'Границы пакетов',
     kind: 'static',
     paths: ['src/', 'packages/', 'scripts/', 'server/', 'package.json', 'package-lock.json'],
-    run: (step) => run(step.title, path.join(ROOT, 'scripts/repo-boundaries.mjs')),
+    run: (step) => run(step.title, path.join(PACKAGE_ROOT, 'repo-boundaries.mjs')),
   },
   {
     key: 'agents',
@@ -179,15 +197,17 @@ const STEPS = [
       'scripts/agents-sync.mjs',
       'scripts/mcp/',
       'scripts/mcp-dev/',
+      'package.json',
+      'package-lock.json',
     ],
-    run: (step) => run(step.title, path.join(ROOT, 'scripts/agents-sync.mjs'), ['--check']),
+    run: (step) => run(step.title, path.join(PACKAGE_ROOT, 'agents-sync.mjs'), ['--check']),
   },
   {
     key: 'mcp-boundaries',
     title: 'Границы MCP (чтение / запись / Code Mode)',
     kind: 'static',
-    paths: ['scripts/mcp/', 'scripts/mcp-dev/', 'scripts/mcp-ocw/'],
-    run: (step) => run(step.title, path.join(ROOT, 'scripts/mcp-boundaries.mjs')),
+    paths: ['scripts/mcp/', 'scripts/mcp-dev/', 'scripts/mcp-ocw/', 'package.json', 'package-lock.json'],
+    run: (step) => run(step.title, path.join(PACKAGE_ROOT, 'mcp-boundaries.mjs')),
   },
   {
     key: 'format',
@@ -221,7 +241,10 @@ const STEPS = [
         if (!subSha) throw new Error(`${step.title}: не удалось прочитать указатель ${sub.path} в индексе.`);
         const dir = path.join(ROOT, sub.path);
         try {
-          execFileSync('git', ['-C', dir, 'fetch', '--quiet', 'origin'], { encoding: 'utf8', stdio: 'pipe' });
+          execFileSync('git', ['-C', dir, 'fetch', '--quiet', 'origin'], {
+            encoding: 'utf8',
+            stdio: 'pipe',
+          });
         } catch (error) {
           throw new Error(
             `${step.title}: не удалось обновить ${sub.path}: ${error.message}. Сначала запушьте этот подмодуль.`,

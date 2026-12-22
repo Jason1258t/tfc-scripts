@@ -19,9 +19,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defaultRoot, packageRoot } from './repo-root.mjs';
 import { changedFilesWithSubmodules, readSubmodules } from './repo-submodules.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = defaultRoot(import.meta.url);
 
 /** Изолированные копии подмодулей без обращений к живым origin и без изменения исходных репозиториев. */
 function localSubmodules(dest, source) {
@@ -75,7 +76,11 @@ const resultArg = flag('--result');
 // Git hooks наследуют GIT_DIR/GIT_INDEX_FILE. Смоук создаёт свои репозитории: эти переменные не должны
 // направлять их git add/commit в индекс вызывающего ворктри. Родительский процесс запускает смоук с
 // такими переменными (см. ловушку ниже) — очистка обязательна.
-for (const name of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).trim().split('\n')) {
+for (const name of execFileSync('git', ['rev-parse', '--local-env-vars'], {
+  encoding: 'utf8',
+})
+  .trim()
+  .split('\n')) {
   delete process.env[name];
 }
 
@@ -91,12 +96,23 @@ const git = (cwd, ...args) =>
 
 /** git-вызов, который может не удаться: возвращает код и весь вывод. */
 const gitTry = (cwd, ...args) => {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: CLEAN_ENV });
-  return { ok: r.status === 0, status: r.status ?? -1, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
+  const r = spawnSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    env: CLEAN_ENV,
+  });
+  return {
+    ok: r.status === 0,
+    status: r.status ?? -1,
+    out: `${r.stdout ?? ''}${r.stderr ?? ''}`,
+  };
 };
 
 const node = (file, args, options = {}) =>
-  spawnSync(process.execPath, [file, ...args], { encoding: 'utf8', env: CLEAN_ENV, ...options });
+  spawnSync(process.execPath, [file, ...args], {
+    encoding: 'utf8',
+    env: CLEAN_ENV,
+    ...options,
+  });
 
 /** Короткая причина отказа из вывода hook. */
 const refusal = (out) => {
@@ -115,9 +131,21 @@ async function step(group, name, fn) {
   const started = Date.now();
   try {
     const detail = await fn();
-    results.push({ group, name, ok: true, ms: Date.now() - started, detail: detail ?? '' });
+    results.push({
+      group,
+      name,
+      ok: true,
+      ms: Date.now() - started,
+      detail: detail ?? '',
+    });
   } catch (e) {
-    results.push({ group, name, ok: false, ms: Date.now() - started, detail: e?.message ?? String(e) });
+    results.push({
+      group,
+      name,
+      ok: false,
+      ms: Date.now() - started,
+      detail: e?.message ?? String(e),
+    });
   }
 }
 
@@ -176,14 +204,24 @@ async function scenarios({ temp, decoy }) {
     dependencies = parent;
   }
   const deps = path.join(dependencies, 'node_modules');
+  const split = !fs.existsSync(path.join(ROOT, 'scripts', 'package.json'));
+  const fixtureModules = path.join(clone, 'node_modules');
+  const fixtureScripts = path.join(fixtureModules, '@tfc', 'scripts');
+  const entry = (where, file) =>
+    split ? path.join(where, 'node_modules/@tfc/scripts', file) : path.join(where, 'scripts', file);
 
   await step('Окружение', 'Временный bare remote и клон репозитория', () => {
     assert.ok(
       fs.existsSync(path.join(deps, 'oxlint', 'package.json')),
       'Нет node_modules с зависимостями репозитория — сначала npm ci',
     );
-    execFileSync('git', ['init', '--bare', '--quiet', remote], { env: CLEAN_ENV });
-    execFileSync('git', ['clone', '--shared', '--quiet', ROOT, clone], { env: CLEAN_ENV, cwd: temp });
+    execFileSync('git', ['init', '--bare', '--quiet', remote], {
+      env: CLEAN_ENV,
+    });
+    execFileSync('git', ['clone', '--shared', '--quiet', ROOT, clone], {
+      env: CLEAN_ENV,
+      cwd: temp,
+    });
     const sourceHead = git(ROOT, 'rev-parse', 'HEAD');
     if (git(clone, 'rev-parse', 'HEAD') !== sourceHead) {
       execFileSync('git', ['-C', clone, 'fetch', '--quiet', '--no-tags', ROOT, 'HEAD'], { env: CLEAN_ENV });
@@ -213,13 +251,27 @@ async function scenarios({ temp, decoy }) {
       git(clone, '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'Смоук: текущее состояние');
     // База для push: только временный bare remote, живой origin не участвует.
     git(clone, 'push', '--quiet', 'origin', 'HEAD:refs/heads/main');
-    fs.symlinkSync(deps, path.join(clone, 'node_modules'));
+    if (split) {
+      // Изолированный пакет: адаптер быстрых проверок не должен изменять установленный оригинал.
+      fs.mkdirSync(path.join(fixtureModules, '@tfc'), { recursive: true });
+      for (const name of fs.readdirSync(deps)) {
+        if (name !== '@tfc') fs.symlinkSync(path.join(deps, name), path.join(fixtureModules, name));
+      }
+      for (const name of fs.readdirSync(path.join(deps, '@tfc'))) {
+        if (name !== 'scripts') fs.symlinkSync(path.join(deps, '@tfc', name), path.join(fixtureModules, '@tfc', name));
+      }
+      const source = packageRoot(import.meta.url);
+      fs.cpSync(source, fixtureScripts, {
+        recursive: true,
+        filter: (file) => !['node_modules', '.git'].includes(path.basename(file)),
+      });
+    } else fs.symlinkSync(deps, fixtureModules);
     return `remote ${path.basename(remote)}, клон на ${git(clone, 'rev-parse', '--short', 'HEAD')}`;
   });
 
   let hooksPath = '';
   await step('Окружение', 'Установка hooks и общий core.hooksPath', () => {
-    execFileSync(process.execPath, [path.join(clone, 'scripts/git-hooks.mjs'), 'install'], {
+    execFileSync(process.execPath, [entry(clone, 'git-hooks.mjs'), 'install'], {
       cwd: clone,
       env: CLEAN_ENV,
     });
@@ -231,7 +283,7 @@ async function scenarios({ temp, decoy }) {
     );
     git(clone, 'worktree', 'add', '--quiet', worktree, '-b', 'smoke/hooks');
     localSubmodules(worktree, clone);
-    fs.symlinkSync(deps, path.join(worktree, 'node_modules'));
+    fs.symlinkSync(split ? fixtureModules : deps, path.join(worktree, 'node_modules'));
     assert.equal(
       git(worktree, 'config', '--get', 'core.hooksPath'),
       hooksPath,
@@ -247,8 +299,8 @@ async function scenarios({ temp, decoy }) {
 
   await step('Окружение', 'Проверки в клоне ограничены быстрым набором', () => {
     // Полный набор (стенд, медиа, типы) проверяет CI; смоуку нужны линт и формат.
-    const real = path.join(clone, 'scripts/quality-check.mjs');
-    const full = path.join(clone, 'scripts/quality-check-full.mjs');
+    const real = entry(clone, 'quality-check.mjs');
+    const full = entry(clone, 'quality-check-full.mjs');
     fs.renameSync(real, full);
     fs.writeFileSync(
       real,
@@ -272,7 +324,9 @@ process.exit(result.status ?? 1);
 
   await step('Окружение', 'Неизвестный шаг --only — ошибка, а не тихий пропуск', () => {
     // Бывший шаг `docs` в наборе отсутствует: опечатка в --only обязана останавливать проверку, а не проходить.
-    const r = node(path.join(worktree, 'scripts/quality-check.mjs'), ['--only', 'docs'], { cwd: worktree });
+    const r = node(entry(worktree, 'quality-check.mjs'), ['--only', 'docs'], {
+      cwd: worktree,
+    });
     const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
     assert.notEqual(r.status, 0, 'неизвестный шаг должен останавливать проверку');
     assert.match(out, /неизвестный шаг «docs»/);
@@ -338,7 +392,7 @@ process.exit(result.status ?? 1);
       GIT_DIR: path.join(decoy, '.git'),
       GIT_INDEX_FILE: path.join(decoy, '.git', 'index'),
     };
-    const r = node(path.join(worktree, 'scripts/quality-check.mjs'), ['--base', 'HEAD'], {
+    const r = node(entry(worktree, 'quality-check.mjs'), ['--base', 'HEAD'], {
       cwd: worktree,
       env: polluted,
     });
@@ -364,7 +418,10 @@ function makeDecoy(dir) {
   fs.writeFileSync(path.join(dir, 'trap.txt'), 'не трогать\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '--quiet', '-m', 'Ловушка');
-  return { head: git(dir, 'rev-parse', 'HEAD'), files: fs.readdirSync(dir).sort() };
+  return {
+    head: git(dir, 'rev-parse', 'HEAD'),
+    files: fs.readdirSync(dir).sort(),
+  };
 }
 
 /** Родитель запускает ребёнка с чужими GIT_DIR/GIT_INDEX_FILE: смоук обязан их очистить. */

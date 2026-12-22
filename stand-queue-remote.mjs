@@ -61,7 +61,7 @@ const STATE_RU = {
 };
 
 const hostCmd = (args) =>
-  `set -a && . ${ENV_FILE} && set +a && export PATH=${OPT}/node/bin:$PATH TFC_STAND_QUEUE=~/${REMOTE_QUEUE} && cd ${REPO} && entry=${q(ENTRY)} && if [ ! -f "$entry" ]; then entry=stand-queue.mjs; fi && exec node "$entry" ${args.map(q).join(' ')}`;
+  `set -a && . ${ENV_FILE} && set +a && export PATH=${OPT}/node/bin:$PATH TFC_STAND_QUEUE=~/${REMOTE_QUEUE} && cd ${REPO} && entry=${q(ENTRY)} && if [ ! -f "$entry" ]; then entry=stand-queue.mjs; fi && if [ ! -f "$entry" ]; then entry=node_modules/@tfc/scripts/stand-queue.mjs; fi && exec node "$entry" ${args.map(q).join(' ')}`;
 
 /** Команда stand-queue.mjs на хосте без блокировки процесса (MCP-сервер в это время отвечает другим) → JSON */
 function hostAsync(args, { timeoutSec = 120 } = {}) {

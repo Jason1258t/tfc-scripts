@@ -37,7 +37,9 @@ function repoFile(root, name) {
   const composed = path.join(root, 'scripts', name);
   if (fs.existsSync(composed)) return composed;
   const standalone = path.join(root, name);
-  return fs.existsSync(standalone) ? standalone : null;
+  if (fs.existsSync(standalone)) return standalone;
+  const installed = path.join(root, 'node_modules', '@tfc', 'scripts', name);
+  return fs.existsSync(installed) ? installed : null;
 }
 
 function git(args, cwd) {

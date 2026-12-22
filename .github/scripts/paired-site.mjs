@@ -11,8 +11,8 @@ const integrity = 'sha512-Iswh0HjEHG3QO1w/w2vZJr9A9oeuK9HR657bVnjHfm+8S1TW8lh3Ng
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
-assert.equal(git('rev-parse', 'HEAD'), '2b874455b43f34bf37d4032c0e3b1838cdffd637');
-assert.equal(git('-C', 'server', 'rev-parse', 'HEAD'), 'c4f3d68b69e11571504c34b1cc07fd008a8e0c3c');
+assert.equal(git('rev-parse', 'HEAD'), '322b03fd525ed322376c9b8d2ead6cfb57c26914');
+assert.equal(git('-C', 'server', 'rev-parse', 'HEAD'), 'ad53cc5d494b75d26ee1160d1e7f29cca05343e5');
 assert.equal(git('-C', 'scripts', 'rev-parse', 'HEAD'), process.env.SCRIPTS_HEAD);
 assert.equal(json('package.json').dependencies['@tfc/core'], core);
 assert.equal(json('package.json').dependencies['@tfc/pack-server'], '1.1.2');
@@ -23,14 +23,23 @@ const lockPath = 'package-lock.json';
 if (process.argv[2] === 'lock') {
   const prior = json(lockPath);
   const expected = structuredClone(prior);
-  assert.equal(expected.packages.scripts.dependencies['@tfc/core'], '0.1.0 || 0.1.1');
-  assert.equal(expected.packages.scripts.dependencies['@tfc/pack-server'], '1.1.2');
-  assert.equal(expected.packages.scripts.engines, undefined);
-  assert.deepEqual(expected.packages['node_modules/@tfc/pack-server'], { resolved: 'server/pack-server', link: true });
-  assert.equal(expected.packages['scripts/node_modules/@tfc/pack-server'], undefined);
+  assert.equal(expected.packages.scripts.dependencies['@tfc/core'], core);
+  assert.equal(expected.packages.scripts.dependencies['@tfc/pack-server'], pack);
+  assert.deepEqual(expected.packages.scripts.engines, { node: '>=22' });
+  assert.deepEqual(expected.packages['node_modules/@tfc/pack-server'], {
+    resolved: 'server/pack-server',
+    link: true,
+  });
+  assert.deepEqual(expected.packages['scripts/node_modules/@tfc/pack-server'], {
+    version: '1.1.2',
+    resolved: pack,
+    integrity,
+    engines: { node: '>=22' },
+  });
   expected.packages.scripts.dependencies['@tfc/core'] = core;
   expected.packages.scripts.dependencies['@tfc/pack-server'] = pack;
   expected.packages.scripts.engines = { node: '>=22' };
+  expected.packages.scripts.version = json('scripts/package.json').version;
   expected.packages['scripts/node_modules/@tfc/pack-server'] = {
     version: '1.1.2',
     resolved: pack,
@@ -41,7 +50,7 @@ if (process.argv[2] === 'lock') {
     stdio: 'inherit',
   });
   assert.deepEqual(json(lockPath), expected, 'Unexpected site lock change outside reviewed Scripts scope');
-  console.log('Site lock differs only by the two reviewed specs, Node engine metadata and canonical Pack resolution.');
+  console.log('Site lock differs only by the exact Scripts release version; reviewed Pack/Core pins retained.');
 } else if (process.argv[2] === 'resolve') {
   const rootRequire = createRequire(path.resolve('package.json'));
   const scriptsRequire = createRequire(path.resolve('scripts/package.json'));
@@ -63,7 +72,10 @@ if (process.argv[2] === 'lock') {
     for (const symbol of symbols) assert.equal(typeof actual[symbol], 'function');
   }
   const { loadConfigFromFile } = await import(rootRequire.resolve('vite'));
-  const vite = await loadConfigFromFile({ command: 'build', mode: 'production' });
+  const vite = await loadConfigFromFile({
+    command: 'build',
+    mode: 'production',
+  });
   assert.equal(vite.config.resolve.alias['@tfc/pack-server'], path.resolve('server/pack-server/lib'));
   console.log('Shared Core path and canonical Pack pure exports/Vite alias verified.');
 } else {

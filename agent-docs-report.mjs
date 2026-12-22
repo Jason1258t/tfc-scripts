@@ -12,11 +12,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { measureTools } from './mcp-tools-size.mjs';
-import { defaultRoot } from './repo-root.mjs';
+import { defaultRoot, packageRoot } from './repo-root.mjs';
 
 const ROOT = defaultRoot(import.meta.url, {
   envKeys: ['TFC_PACK_ROOT', 'TFC_SITE_ROOT'],
 });
+const PACKAGE_ROOT = packageRoot(import.meta.url);
+const installedScripts = !fs.existsSync(path.join(ROOT, 'scripts', 'package.json')) && ROOT !== PACKAGE_ROOT;
 const CI = process.argv.includes('--ci');
 const UPDATE = process.argv.includes('--update-baseline');
 /** Файл сверх бюджета, но уже разбитый по смыслу: порог для CI — его зафиксированный размер (храповик: только не расти) */
@@ -139,7 +141,13 @@ const walk = (dir, out = [], deep = true) => {
 
 const expand = (c) =>
   c.files
-    ? c.files.map((f) => path.join(ROOT, f))
+    ? c.files
+        .map((f) => {
+          if (installedScripts && f.startsWith('scripts/')) return path.join(PACKAGE_ROOT, f.slice('scripts/'.length));
+          if (f === 'server/AGENTS.md' && !fs.existsSync(path.join(ROOT, f))) return null;
+          return path.join(ROOT, f);
+        })
+        .filter(Boolean)
     : walk(path.join(ROOT, c.dir), [], c.deep ?? false).filter(
         (p) => p.endsWith(c.ends) && !(c.skip ?? []).some((s) => p === path.join(ROOT, s)),
       );
@@ -158,7 +166,11 @@ const mcp = await measureTools(); // Ошибка запуска/протоко�
 
 for (const c of CLASSES) {
   for (const f of c.metric ? c.files : expand(c)) {
-    const rel = c.metric ? f : path.relative(ROOT, f);
+    const rel = c.metric
+      ? f
+      : installedScripts && f.startsWith(PACKAGE_ROOT + path.sep)
+        ? 'scripts/' + path.relative(PACKAGE_ROOT, f)
+        : path.relative(ROOT, f);
     const bytes = c.metric ? mcp[c.metric] : size(f);
     if (bytes === null) {
       if (c.files) over.push(`${rel}: нет файла`);

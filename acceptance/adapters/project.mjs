@@ -19,7 +19,7 @@ function runProjectCheck(command) {
   try {
     const out = execFileSync(
       process.execPath,
-      [path.join(ROOT, 'scripts', 'quality-check.mjs'), ...command.split(' ').filter(Boolean)],
+      [fileURLToPath(new URL('../../quality-check.mjs', import.meta.url)), ...command.split(' ').filter(Boolean)],
       { cwd: ROOT, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] },
     );
     return { ok: true, stdout: out, stderr: '', exitCode: 0 };

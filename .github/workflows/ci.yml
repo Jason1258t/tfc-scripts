@@ -75,6 +75,7 @@ jobs:
         with:
           repository: Jason1258t/tfc-plans
           ref: ${{ env.EXPECTED_SITE_HEAD }}
+          fetch-depth: 0 # Git hooks smoke creates a local bare remote from this exact snapshot.
           path: integration
           persist-credentials: false
       - uses: actions/setup-node@v7

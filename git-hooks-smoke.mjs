@@ -228,6 +228,9 @@ async function scenarios({ temp, decoy }) {
       execFileSync('git', ['-C', clone, 'reset', '--hard', '--quiet', 'FETCH_HEAD'], { env: CLEAN_ENV });
     }
     git(clone, 'remote', 'set-url', 'origin', remote);
+    // CI/локальный shallow checkout: разрешаем принять границу истории только у этого временного bare remote.
+    if (git(clone, 'rev-parse', '--is-shallow-repository') === 'true')
+      git(remote, 'config', 'receive.shallowUpdate', 'true');
     git(clone, 'config', 'user.name', 'Проверка hooks');
     git(clone, 'config', 'user.email', 'hooks-smoke@example.invalid');
     localSubmodules(clone, ROOT);

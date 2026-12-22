@@ -395,16 +395,19 @@ async function addonCheck(a) {
   else info.push(`на сайте ${dep.version} — задеплоено`);
 
   const list = (title, l) => (l.length ? [`${title}:`, ...l.map((x) => `  - ${x}`)] : []);
-  return [
-    `${c.id} ${c.version} — ${c.name} (${c.source}${a.root ? `, корень ${rootOf(a)}` : ''})`,
-    `страница: ${guideId(c.id)}${g ? ` — правил ${g.updatedBy} ${dateOf(g.updatedAt)}, ревизия ${g.updateTime}` : ' — нет'}`,
-    `блоков в карточке ${blocks.length}${jar ? `, предметов и блоков в jar ${jar.ids.size}${jarFromCatalog ? ' (jar каталога)' : ''}` : ''}`,
-    ...(errors.length || warns.length ? [] : ['Ошибок и предупреждений нет.']),
-    ...list('Ошибки', errors),
-    ...list('Предупреждения', warns),
-    ...list('Сведения', info),
-    '— Firestore: 2 чтен.',
-  ].join('\n');
+  return {
+    data: { id: c.id, version: c.version, errors, warnings: warns, info },
+    text: [
+      `${c.id} ${c.version} — ${c.name} (${c.source}${a.root ? `, корень ${rootOf(a)}` : ''})`,
+      `страница: ${guideId(c.id)}${g ? ` — правил ${g.updatedBy} ${dateOf(g.updatedAt)}, ревизия ${g.updateTime}` : ' — нет'}`,
+      `блоков в карточке ${blocks.length}${jar ? `, предметов и блоков в jar ${jar.ids.size}${jarFromCatalog ? ' (jar каталога)' : ''}` : ''}`,
+      ...(errors.length || warns.length ? [] : ['Ошибок и предупреждений нет.']),
+      ...list('Ошибки', errors),
+      ...list('Предупреждения', warns),
+      ...list('Сведения', info),
+      '— Firestore: 2 чтен.',
+    ].join('\n'),
+  };
 }
 
 // ---------------------------------------------------------------- версии

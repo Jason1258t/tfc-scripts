@@ -28,7 +28,22 @@ import {
 import { recipeView, recipeViewLines } from '@tfc/core/recipeView';
 import { siteRecipes } from './site-datapacks.mjs';
 import { FirestoreError, guideDoc, guideDocs, writeGuide } from './firestore.mjs';
-import { clip, dateOf, MAX, nameOf, named, NICK, norm, page, paging, short, str, userRegex, words } from './fmt.mjs';
+import {
+  clip,
+  dateOf,
+  MAX,
+  nameOf,
+  named,
+  NICK,
+  norm,
+  page,
+  pageResult,
+  paging,
+  short,
+  str,
+  userRegex,
+  words,
+} from './fmt.mjs';
 import { oneClass, classRecord } from './code-index.mjs';
 import { javap, jarList, jarToc, nestedJars, pathMatcher, readEntry, resolveJar } from './jars.mjs';
 import { TOOLS as datapackPackTools } from './tools/datapack-pack.mjs';
@@ -65,7 +80,7 @@ function itemLine(it) {
 function itemsSearch(a) {
   let list = searchItems(a.query ?? '');
   if (a.mod) list = list.filter((it) => it.i.split(':')[0] === a.mod);
-  return page(list, a, (it) => [itemLine(it)]);
+  return pageResult(list, a, (it) => [itemLine(it)]);
 }
 
 function itemGet(a) {
@@ -104,7 +119,10 @@ function itemGet(a) {
   }
   const bot = readJson('botany.json', null)?.entries?.filter((e) => e.i === id || e.product === id || e.seed === id);
   if (bot?.length) out.push(`ботаника: ${bot.map((e) => e.i).join(', ')} (reference_get section=botany)`);
-  return out.join('\n');
+  return {
+    text: out.join('\n'),
+    data: { id, item: it ?? null, mod: m, tags: t, blockTags: bt, produced: made.length, used: used.length },
+  };
 }
 
 const stripSrc = (o) => {
@@ -164,7 +182,8 @@ async function recipesFor(a) {
   const site = await siteRecipes();
   const list = recipeFilterArgs([...(site.cat.byOutput.get(id) ?? [])], a).sort(byActive);
   const head = `Рецепты, где на выходе ${named(id)} (с учётом KubeJS: удаления, replaceOutput, kubejs/data; и датапаков сайта):`;
-  return `${head}\n${page(list, a, (r) => recipeLines(r))}${siteTail(site, site.other?.byOutput.get(id))}`;
+  const result = pageResult(list, a, (r) => recipeLines(r));
+  return { ...result, text: `${head}\n${result.text}${siteTail(site, site.other?.byOutput.get(id))}` };
 }
 
 async function recipesUsing(a) {
@@ -186,10 +205,14 @@ async function recipesUsing(a) {
   }
   const list = [...seen.values()].filter((x) => recipeFilterArgs([x.r], a).length).sort((x, y) => byActive(x.r, y.r));
   const head = `Рецепты, где на входе ${named(id)} (напрямую и через теги, с учётом KubeJS и датапаков сайта):`;
-  return `${head}\n${page(list, a, ({ r, via }) => recipeLines(r, via))}${siteTail(
-    site,
-    [...other.values()].map((x) => x.r),
-  )}`;
+  const result = pageResult(list, a, ({ r, via }) => recipeLines(r, via));
+  return {
+    ...result,
+    text: `${head}\n${result.text}${siteTail(
+      site,
+      [...other.values()].map((x) => x.r),
+    )}`,
+  };
 }
 
 async function recipeGet(a) {
@@ -228,7 +251,7 @@ async function recipeGet(a) {
   out.push(`JSON (${file}):`);
   out.push(short(JSON.stringify(r.j, null, 1), 12000));
   if (site.note) out.push(site.note);
-  return out.join('\n');
+  return { text: out.join('\n'), data: { ...r, notInstalled, note: site.note } };
 }
 
 // ---------------------------------------------------------------- теги
@@ -260,14 +283,16 @@ function tagMembers(a) {
   if (nested.length) out.push(`вложенные теги: ${nested.join(', ')}`);
   const list = a.expand === false ? direct : flattenTag(tags(), kind, direct);
   out.push(a.expand === false ? 'Прямой состав:' : 'Состав (вложенные теги раскрыты):');
-  return `${out.join('\n')}\n${page(list, a, (m) => [`  ${named(m)}`], 100)}`;
+  const result = pageResult(list, a, (m) => [`  ${named(m)}`], 100);
+  return { ...result, text: `${out.join('\n')}\n${result.text}` };
 }
 
 function tagsOfTool(a) {
   const id = String(a.id ?? '').trim();
   const kind = KINDS.includes(a.kind) ? a.kind : tags().fluids.has(id) ? 'fluid' : 'item';
   const list = tagsOf(kind, id);
-  return `Теги (${kind}), где состоит ${named(id)} — с вложенными и KubeJS:\n${page(list, a, (t) => [`  #${t}`], 100)}`;
+  const result = pageResult(list, a, (t) => [`  #${t}`], 100);
+  return { ...result, text: `Теги (${kind}), где состоит ${named(id)} — с вложенными и KubeJS:\n${result.text}` };
 }
 
 // ---------------------------------------------------------------- справочник
@@ -333,7 +358,7 @@ function referenceGet(a) {
   const all = SECTIONS[section]();
   if (a.id) {
     const rec = all.find((r) => r.id === a.id);
-    return rec ? clip(JSON.stringify(rec, null, 1)) : `В ${section} нет записи ${a.id}.`;
+    return rec ? { text: clip(JSON.stringify(rec, null, 1)), data: rec } : `В ${section} нет записи ${a.id}.`;
   }
   const w = words(a.filter);
   const list = w.length
@@ -344,12 +369,9 @@ function referenceGet(a) {
         return w.every((x) => hay.includes(x));
       })
     : all;
-  if (list.length === 1) return clip(JSON.stringify(list[0], null, 1));
-  return clip(
-    `${section}: ${SECTION_HELP[section]}. Полная запись — с id.\n${page(list, a, (r) => [
-      `• ${r.id ?? '?'} — ${short(JSON.stringify(r), 500)}`,
-    ])}`,
-  );
+  if (list.length === 1) return { text: clip(JSON.stringify(list[0], null, 1)), data: list[0] };
+  const result = pageResult(list, a, (r) => [`• ${r.id ?? '?'} — ${short(JSON.stringify(r), 500)}`]);
+  return { ...result, text: clip(`${section}: ${SECTION_HELP[section]}. Полная запись — с id.\n${result.text}`) };
 }
 
 // ---------------------------------------------------------------- гайды
@@ -516,8 +538,9 @@ function jarFind(a) {
   const match = pathMatcher(a.pattern);
   const jars = a.jar ? [resolveJar(a.jar, true)] : [...jarList(), ...(a.nested ? nestedJars() : [])];
   const hits = [];
-  for (const jar of jars) for (const e of jarToc(jar)) if (match(e.name)) hits.push(`${jar}: ${e.name} (${e.size} Б)`);
-  return page(hits, a, (l) => [l], 50);
+  for (const jar of jars)
+    for (const e of jarToc(jar)) if (match(e.name)) hits.push({ jar, path: e.name, size: e.size });
+  return pageResult(hits, a, (e) => [`${e.jar}: ${e.path} (${e.size} Б)`], 50);
 }
 
 function jarRead(a) {
@@ -538,7 +561,10 @@ function jarRead(a) {
   const part = lines.slice(offset, offset + limit);
   const end = offset + part.length;
   const head = `${jar}: ${r.entry.name} — ${lines.length} строк${a.grep ? ` по «${a.grep}»` : ''}; показаны ${offset + 1}–${end}${end < lines.length ? `; дальше: offset=${end}` : ''}`;
-  return clip([head, ...part.map(([n, l]) => `${n}: ${l}`)].join('\n'));
+  return {
+    data: { jar, path: r.entry.name, total: lines.length, offset, items: part, next: end < lines.length ? end : null },
+    text: clip([head, ...part.map(([n, l]) => `${n}: ${l}`)].join('\n')),
+  };
 }
 
 async function jarJavap(a) {
@@ -824,9 +850,15 @@ export const TOOLS = [
 // Любой ответ (текст ответа с картинками тоже) — не длиннее MAX: списки и так режутся страницами, это страховка от длинных строк
 for (const t of TOOLS) {
   const run = t.handler;
-  t.handler = async (a) => {
+  t.structured = async (a) => {
     const r = await run(a);
-    return r && typeof r === 'object' && 'images' in r ? { ...r, text: clip(String(r.text ?? '')) } : clip(String(r));
+    return r && typeof r === 'object' && ('images' in r || 'data' in r)
+      ? { ...r, text: clip(String(r.text ?? '')) }
+      : clip(String(r));
+  };
+  t.handler = async (a) => {
+    const r = await t.structured(a);
+    return r && typeof r === 'object' && 'data' in r ? r.text : r;
   };
 }
 

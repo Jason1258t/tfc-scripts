@@ -12,6 +12,7 @@
  *
  *   ~/.cache/tfc-plans/stand-queue/
  *     jobs/<id>/job.json        — задание в прежнем формате очереди; standaloneId — id задания в worker
+ *     jobs/<id>/submission.json — намерение до отправки, при потере ответа только сверка через GET /jobs
  *     jobs/<id>/events.jsonl    — ход: этапы worker
  *     jobs/<id>/standalone/     — declaration.json, prepared.json, submitted.json (как у исполнителя очереди)
  *     packs/<sha256 manifest>/  — закреплённый снимок сборки
@@ -44,6 +45,7 @@ import { fetchPack } from './pack-fetch.mjs';
 import { selectSnapshot, verifySnapshot } from './stand-snapshot.mjs';
 import { describeInputs } from './stand-code.mjs';
 import { finishStandalone, prepareStandalone } from './stand-execute.mjs';
+import { preventSubmission, hasSubmission, submitOnce, unknownSubmission } from './stand-submit-receipt.mjs';
 import { bridgeConnection, throughBridge } from './stand-declaration.mjs';
 
 /** Пакет SDK этого checkout: его identity — метка runner в декларации, и тот же выпуск должен стоять на worker. */
@@ -313,6 +315,11 @@ async function dependencies(job, deadline) {
   return null;
 }
 
+function finishBeforeSubmit(id, patch) {
+  preventSubmission(jobDir(id), id, patch.state);
+  return finish(id, patch);
+}
+
 /**
  * Отдать записанное задание в worker: дождаться зависимостей, закрепить снимок, заморозить входы, поставить через мост.
  * deadline ограничивает только ожидание зависимостей: не дождались — задание ждёт до следующего вызова.
@@ -320,19 +327,26 @@ async function dependencies(job, deadline) {
 async function launch(id, deadline) {
   let job = readJob(id);
   if (job.standaloneId || FINAL.has(job.state)) return job;
-  const blocked = await dependencies(job, deadline);
-  if (blocked?.why) return finish(id, { state: 'cancelled', error: blocked.why });
-  if (blocked || !(await claim(id, 'launch'))) return job;
+  const pending = hasSubmission(jobDir(id));
+  const blocked = pending ? null : await dependencies(job, deadline);
+  if (blocked?.waiting || !(await claim(id, 'launch'))) return job;
   try {
     job = readJob(id);
     if (job.standaloneId || FINAL.has(job.state)) return job;
+    const directory = path.join(jobDir(id), 'standalone');
+    if (hasSubmission(jobDir(id))) {
+      const prepared = readJson(path.join(directory, 'prepared.json'));
+      return await submitPrepared(job, await bridgeConnection(), prepared, false);
+    }
+    if (pending) throw unknownSubmission(id);
+    if (blocked?.why) return finishBeforeSubmit(id, { state: 'cancelled', error: blocked.why });
     if (JSON.stringify(describeInputs(job.args)) !== JSON.stringify(job.inputFiles))
       throw new Error('Входы задания изменились после постановки');
     const connection = await bridgeConnection();
     const worker = await workerState(connection);
     if (!worker.ok) throw new Error(worker.error);
+    if (hasSubmission(jobDir(id))) throw unknownSubmission(id);
     event(id, 'закрепляю снимок и входы');
-    const directory = path.join(jobDir(id), 'standalone');
     // Уже замороженное задание ставится как есть: повтор берёт заморозку и входы исходного — те же байты, новый прогон
     const frozen =
       readJson(path.join(directory, 'prepared.json')) ??
@@ -355,22 +369,57 @@ async function launch(id, deadline) {
         directory,
         worldSource: worldJobs(job.args)[0] ?? null,
       });
-    const submitted = await throughBridge(connection, () =>
-      submitTarget(prepared.frozen.ref, new ArtifactStore(prepared.profile.storeRoot), connection, {
-        key: digest({ directory, ref: prepared.frozen.ref }),
-        note: job.note,
-        by: job.by,
-      }),
-    );
-    recordEvents(id, submitted.events ?? []);
-    updateJob(id, { standaloneId: submitted.job.id, position: submitted.position ?? null });
-    await markCurrent(connection);
+    return await submitPrepared(job, connection, prepared, true);
   } catch (error) {
-    return finish(id, { state: 'error', error: error.message });
+    const current = readJob(id);
+    if (current && FINAL.has(current.state)) return current;
+    if (hasSubmission(jobDir(id)) || pending) throw unknownSubmission(id);
+    return finishBeforeSubmit(id, { state: 'error', error: error.message });
   } finally {
     unclaim(id, 'launch');
   }
-  return readJob(id);
+}
+
+async function submitPrepared(job, connection, prepared, first) {
+  const id = job.id;
+  const directory = path.join(jobDir(id), 'standalone');
+  const ref = prepared.frozen.ref;
+  const key = digest({ directory, ref });
+  const submitted = await submitOnce({
+    directory: jobDir(id),
+    job,
+    connection,
+    ref,
+    key,
+    send: first
+      ? () =>
+          throughBridge(connection, () =>
+            submitTarget(ref, new ArtifactStore(prepared.profile.storeRoot), connection, {
+              key,
+              note: job.note,
+              by: job.by,
+            }),
+          )
+      : null,
+    list: () =>
+      throughBridge(connection, () =>
+        requestTarget(connection, { path: '/jobs' }, { signal: AbortSignal.timeout(15000) }),
+      ),
+  });
+  const current = readJob(id);
+  if (
+    !current ||
+    current.id !== id ||
+    current.createdAt !== job.createdAt ||
+    (current.standaloneId && current.standaloneId !== submitted.job.id)
+  )
+    throw unknownSubmission(id);
+  if (current.standaloneId) return current;
+  const saved = updateJob(id, { standaloneId: submitted.job.id, position: submitted.position ?? null });
+  if (Array.isArray(submitted.events)) recordEvents(id, submitted.events);
+  // Подтверждённое задание остаётся активным при сбое обновления локального снимка.
+  await markCurrent(connection).catch(() => {});
+  return saved;
 }
 
 /** Запись задания в прежнем формате очереди: id, закреплённый снимок, входы. Само задание ещё не поставлено. */
@@ -659,7 +708,17 @@ export async function cancelJob(id) {
   const job = readJob(id);
   if (!job) throw new Error(`нет задания ${id}`);
   if (FINAL.has(job.state)) return { state: job.state };
-  if (!job.standaloneId) return { state: finish(id, { state: 'cancelled', error: 'отменено до запуска' }).state };
+  if (!job.standaloneId) {
+    if (!(await claim(id, 'launch'))) throw unknownSubmission(id);
+    try {
+      const latest = readJob(id);
+      if (!latest || latest.standaloneId || hasSubmission(jobDir(id))) throw unknownSubmission(id);
+      if (FINAL.has(latest.state)) return { state: latest.state };
+      return { state: finishBeforeSubmit(id, { state: 'cancelled', error: 'отменено до запуска' }).state };
+    } finally {
+      unclaim(id, 'launch');
+    }
+  }
   const connection = await bridgeConnection();
   const result = await throughBridge(connection, () =>
     requestTarget(connection, { method: 'POST', path: `/jobs/${job.standaloneId}/cancel` }),

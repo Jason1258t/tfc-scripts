@@ -11,7 +11,7 @@ import { itemName, readJson } from '../data.mjs';
 import { checkDatapack, deploymentNote, makeEntry, saveDatapack } from '../datapack-write.mjs';
 import { FirestoreError, api, cached, createDoc, listAll, patchDoc } from '../firestore.mjs';
 import { resetSiteRecipes } from '../site-datapacks.mjs';
-import { dateOf, nameOf, named, NICK, norm, num, page, paging, short, str, words } from '../fmt.mjs';
+import { dateOf, nameOf, named, NICK, norm, num, page, pageResult, paging, short, str, words } from '../fmt.mjs';
 
 const TTL = 3 * 60_000;
 
@@ -611,7 +611,7 @@ async function datapacksList(a) {
   if (ws.length) list = list.filter((d) => has(`${d.id} ${d.name} ${d.namespace} ${d.description ?? ''}`, ws));
   if (a.install != null) list = list.filter((d) => Boolean(d.install) === a.install);
   list.sort(byUpdated);
-  return page(list, a, (d) => [
+  return pageResult(list, a, (d) => [
     `${d.id} — ${d.name} [ns ${d.namespace}, ${deploymentMark(d)}; ${who(d)}, ${dateOf(d.updatedAt)}]${
       d.description ? `: ${short(d.description, 150)}` : ''
     }`,

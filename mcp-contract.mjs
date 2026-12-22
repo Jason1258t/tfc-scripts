@@ -287,10 +287,9 @@ try {
   fs.copyFileSync(origItems + '.bak', origItems);
   fs.rmSync(origItems + '.bak', { force: true });
   // после восстановления снова работает
-  const again = await call('tools/call', {
-    name: 'item_get',
-    arguments: { id: 'tfc:metal/ingot/copper' },
-  });
+  process.env.TFC_AGENT_NICK = 'Fixture';
+  await (await import('./mcp/code-contract.mjs')).checkSandbox(temp);
+  const again = await call('tools/call', { name: 'item_get', arguments: { id: 'tfc:metal/ingot/copper' } });
   assert.ok(!again.isError, `после восстановления item_get должен работать: ${contentText(again)}`);
 
   console.log(

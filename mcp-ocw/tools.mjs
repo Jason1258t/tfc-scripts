@@ -164,6 +164,12 @@ function snapshotFreshness(data) {
   return { publishedAt: published, publishedBy: data?.publishedBy, updatedAt: updated, age: ageText, stale };
 }
 
+/** Имя из источника — метаданные, а не идентичность машины MCP-клиента. */
+function sourceHost(value) {
+  const name = typeof value === 'string' ? maskSecret(value) : '';
+  return /^[a-z0-9._-]{1,253}$/i.test(name) ? name : 'неизвестен (источник не передал корректное имя)';
+}
+
 /** Общее состояние воркера: живой ответ → снимок → честный отказ. */
 async function ocwState() {
   const live = await callOcw('GET', '/status');
@@ -172,7 +178,8 @@ async function ocwState() {
     const running = data.running;
     const lines = [
       'Воркер доступен (живой ответ API).',
-      `Хост: ${os.hostname()}`,
+      `Хост воркера (API): ${sourceHost(data.host)}`,
+      `Хост MCP-клиента: ${sourceHost(os.hostname())}`,
       `Связь: живая, обновлена ${day(Date.now())}.`,
       `Пауза: ${data.paused ? 'да' : 'нет'}${data.stopping ? ' (останавливается)' : ''}.`,
       `Ошибка API: ${data.error ?? 'нет'}.`,
@@ -206,7 +213,8 @@ async function ocwState() {
     const cur = snap.current;
     const lines = [
       'Воркер не отвечает напрямую — показан опубликованный снимок состояния (сокращённый).',
-      `Хост: ${snap.host ?? '—'}`,
+      `Хост воркера (снимок): ${sourceHost(snap.host)}`,
+      `Хост MCP-клиента: ${sourceHost(os.hostname())}`,
       `Опубликовано: ${fresh.age}${fresh.stale ? ' — снимок устарел, данные могут быть неточными' : ''}.`,
       `Пауза: ${snap.paused ? 'да' : 'нет'}.`,
       `Ошибка синхронизации снимка: ${snap.syncError ?? 'нет'}.`,
@@ -2150,7 +2158,7 @@ async function ocwControl(args = {}) {
 export const OCW_STATE_TOOL = {
   name: 'ocw_state',
   description:
-    'Overall worker state: link availability and freshness, current task and attempt, progress, pause and its reason, resources, selected model. The live API response takes priority over the published snapshot; an unreachable or stale worker is never reported as idle.',
+    'Worker state from live API, otherwise published snapshot: freshness, current attempt, pause, resources, model. Worker hostname comes only from that source; client hostname is labelled separately. Unreachable or stale never means idle.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   handler: ocwState,
 };

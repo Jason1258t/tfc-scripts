@@ -9,7 +9,7 @@ import { downloadVersionJar, freshnessReport, modChangelog, summary as freshSumm
 import { archiveMods, jarMeta } from '../code-index.mjs';
 import { MODS, WORK, isActive, items, mods, readJson, recipes, tags } from '../data.mjs';
 import { FirestoreError, api, cached, configDocs, listAll } from '../firestore.mjs';
-import { MAX, dateOf, named, norm, page, paging, short, str, words } from '../fmt.mjs';
+import { MAX, dateOf, named, norm, page, pageResult, paging, short, str, words } from '../fmt.mjs';
 import { depContext } from './code.mjs';
 
 // ---------------------------------------------------------------- моды
@@ -47,7 +47,8 @@ function modsList(a) {
     list.sort((x, y) => (c[a.sort].get(y.id) ?? 0) - (c[a.sort].get(x.id) ?? 0));
   else list.sort((x, y) => x.id.localeCompare(y.id));
   const head = `Сборка: ${mods().size} модов, сборка данных ${dateOf(Number(c.manifest.builtAt))}. Числа — предметы и рецепты с id в пространстве мода, до KubeJS (подробно — mod_get).`;
-  return `${head}\n${page(list, a, (m) => [modLine(m, c)], 30)}`;
+  const result = pageResult(list, a, (m) => [modLine(m, c)], 30);
+  return { ...result, text: head + '\n' + result.text };
 }
 
 /** Мод по id, имени jar или части названия: точное совпадение id, иначе единственный по словам */
@@ -145,7 +146,7 @@ async function modGet(a) {
       : `импортированные конфиги (Firestore): ${imported.length ? imported.join(', ') : 'нет'}${imported.length || defs.length ? ' — config_get' : ''}`,
   );
   out.push(`код мода: jar_find с jar="${ns}"`);
-  return out.join('\n');
+  return { text: out.join('\n'), data: { ...m, items: its.length, recipes: rs.length, active: n(isActive), types } };
 }
 
 // ---------------------------------------------------------------- обновления сборки

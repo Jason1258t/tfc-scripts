@@ -50,6 +50,43 @@ jobs:
           node node_modules/@tfc/scripts/mcp-call.mjs tfc-pack item_get --schema >/dev/null
 
   integration:
-    uses: Jason1258t/tfc-plans/.github/workflows/component.yml@main
-    with:
-      component-path: scripts
+    name: Paired site composition
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: component
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Jason1258t/tfc-plans
+          ref: 2b874455b43f34bf37d4032c0e3b1838cdffd637
+          path: integration
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Pair the exact Scripts candidate and site source
+        env:
+          EXPECTED_SCRIPTS_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          git -C integration submodule update --init --recursive server
+          scripts_head=$(git -C component rev-parse HEAD)
+          test "$scripts_head" = "$EXPECTED_SCRIPTS_HEAD"
+          if [ -d integration/scripts ]; then rmdir integration/scripts; fi
+          mv component integration/scripts
+          git -C integration update-index --cacheinfo "160000,$scripts_head,scripts"
+          printf 'SCRIPTS_HEAD=%s\n' "$scripts_head" >> "$GITHUB_ENV"
+      - name: Verify the reviewed lockfile deltas, then ordinary npm ci
+        working-directory: integration
+        run: |
+          node scripts/.github/scripts/paired-site.mjs lock
+          npm ci
+          node scripts/.github/scripts/paired-site.mjs resolve
+      - name: Check the real site composition and offline stand and MCP smoke
+        working-directory: integration
+        run: |
+          npm run mcp:contract
+          npm run check -- --base HEAD --only lint,classes,rules,stand,media,types,bundle,layers,packages,agents,format

@@ -58,3 +58,59 @@ export async function readTasks(srv, pathname, namespace = process.env.OCW_TASK_
     throw new Error('TaskService вернул некорректную очередь');
   return { tasks: data.tasks.map(convert) };
 }
+
+// Снимок ограничен историей издателя. Строки разных разделов не объединяются по devId или номеру попытки.
+export async function readDirectRecords(legacy, args = {}, errorsOnly = false) {
+  const snapshot = await readSnapshot(legacy);
+  if (!snapshot) throw Error('Снимок OCW недоступен или не опубликован. Локальный демон и Pack не запрашивались.');
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  if (args.id !== undefined && (typeof args.id !== 'string' || !uuid.test(args.id)))
+    throw Error('Нужен UUID записи Worker. TaskRef и номер карточки не являются QueueId.');
+  const rows = [];
+  const add = (source, row) => {
+    if (!row || typeof row.queueId !== 'string' || !uuid.test(row.queueId)) return;
+    if (args.id && row.queueId !== args.id) return;
+    if (args.devId && row.devId !== args.devId) return;
+    if (
+      args.project &&
+      (typeof row.project !== 'string' || !row.project.toLowerCase().includes(args.project.toLowerCase()))
+    )
+      return;
+    if (args.status && row.status !== args.status) return;
+    const outcome = row.outcome ?? row.attempt?.outcome;
+    const reason = row.reason ?? row.attempt?.reason;
+    if (args.outcome && outcome !== args.outcome && reason !== args.outcome) return;
+    if (
+      errorsOnly &&
+      !['failed', 'cancelled', 'blocked'].includes(row.status) &&
+      !['failed', 'cancelled'].includes(outcome) &&
+      !row.error
+    )
+      return;
+    const item = {
+      source,
+      queueId: row.queueId,
+      project: row.project ?? null,
+      devId: row.devId ?? null,
+      status: row.status ?? null,
+      attempt: row.number ?? row.attempt?.number ?? null,
+      outcome: outcome ?? null,
+      reason: reason ?? null,
+    };
+    rows.push(item);
+  };
+  add('current', snapshot.current);
+  for (const [id, row] of Object.entries(snapshot.currentByExecutor ?? {})) add('executor:' + id, row);
+  for (const row of snapshot.waiting ?? []) add('waiting', row);
+  for (const row of snapshot.history ?? []) add('history', row);
+  const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0;
+  const limit = Number.isSafeInteger(args.limit) && args.limit >= 0 ? args.limit : 50;
+  const age = Number.isSafeInteger(snapshot.publishedAt) ? Date.now() - snapshot.publishedAt : null;
+  return [
+    'Источник: опубликованный снимок OCW, без обращения к локальному демону.',
+    'Свежесть: ' + (age === null || age < 0 ? 'неизвестна' : age > 90000 ? 'снимок устарел' : 'в пределах 90 секунд'),
+    'Совпавших строк снимка: ' + rows.length + '; показано: ' + rows.slice(offset, offset + limit).length,
+    JSON.stringify(rows.slice(offset, offset + limit)),
+    'Полная история, активная команда и локальные артефакты недоступны. Отсутствие совпадений не доказывает отсутствия записи или ошибок. Проект без явного поля неизвестен и не выводится из devId. Карточка TaskService здесь не запрашивается.',
+  ].join('\n');
+}

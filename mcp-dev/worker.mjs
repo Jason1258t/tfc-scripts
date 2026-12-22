@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readSnapshot } from '../ocw-read.mjs';
+import { readSnapshot, readServer, readDirectRecords } from '../ocw-read.mjs';
 import { packServer } from '../pack-fetch.mjs';
 
 const DEFAULT_URL = 'http://127.0.0.1:8790';
@@ -125,6 +125,7 @@ function snapshotText(data) {
 }
 
 async function workerDiagnose(a) {
+  if (readServer(packServer)?.direct) return readDirectRecords(packServer, a);
   if (!a.id) throw new Error('Нужен id — идентификатор записи очереди (ocw list)');
   const result = await call('GET', `/tasks/${encodeURIComponent(a.id)}/diagnose`);
   if (result.data) return diagnosisText(result.data);
@@ -191,7 +192,7 @@ export const WORKER_TOOLS = [
   {
     name: 'worker_diagnose',
     description:
-      'Диагностика записи очереди worker: все попытки с причинами, последний полезный шаг, активная команда, длительность, проверяемые артефакты, состояние dev-задачи, повтор одного шага без прогресса. id — идентификатор очереди (ocw list).',
+      'В прямом режиме OCW_API_URL/TOKEN только строки опубликованного снимка по точному UUID, без демона и Pack. Без прямого режима диагностика записи очереди worker: все попытки с причинами, последний полезный шаг, активная команда, длительность, проверяемые артефакты, состояние dev-задачи, повтор одного шага без прогресса. id — идентификатор очереди (ocw list).',
     inputSchema: { type: 'object', properties: { id: str('идентификатор записи очереди') }, required: ['id'] },
     handler: workerDiagnose,
   },

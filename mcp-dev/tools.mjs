@@ -627,7 +627,7 @@ export const TOOLS = [
   {
     name: 'worktree_add',
     description:
-      'Create a worktree .claude/worktrees/<name> + branch <type>/<name> from main (refuses if main is dirty or not on main). Links the @tfc/* workspace packages to the worktree code.',
+      'Create a worktree .claude/worktrees/<name> + branch <type>/<name> from main (refuses if main is dirty or not on main). Links only declared source workspaces; released packages require npm ci in that worktree.',
     inputSchema: {
       type: 'object',
       properties: {

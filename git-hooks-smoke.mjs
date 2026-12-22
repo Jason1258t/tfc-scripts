@@ -205,10 +205,24 @@ async function scenarios({ temp, decoy }) {
   }
   const deps = path.join(dependencies, 'node_modules');
   const split = !fs.existsSync(path.join(ROOT, 'scripts', 'package.json'));
-  const fixtureModules = path.join(clone, 'node_modules');
-  const fixtureScripts = path.join(fixtureModules, '@tfc', 'scripts');
   const entry = (where, file) =>
     split ? path.join(where, 'node_modules/@tfc/scripts', file) : path.join(where, 'scripts', file);
+  function fixtureDeps(where) {
+    const modules = path.join(where, 'node_modules');
+    if (!split) return fs.symlinkSync(deps, modules);
+    // Каждый checkout имеет собственный физический Scripts package: строгий launcher не должен идти за ним в соседний worktree.
+    fs.mkdirSync(path.join(modules, '@tfc'), { recursive: true });
+    for (const name of fs.readdirSync(deps)) {
+      if (name !== '@tfc') fs.symlinkSync(path.join(deps, name), path.join(modules, name));
+    }
+    for (const name of fs.readdirSync(path.join(deps, '@tfc'))) {
+      if (name !== 'scripts') fs.symlinkSync(path.join(deps, '@tfc', name), path.join(modules, '@tfc', name));
+    }
+    fs.cpSync(packageRoot(import.meta.url), path.join(modules, '@tfc', 'scripts'), {
+      recursive: true,
+      filter: (file) => !['node_modules', '.git'].includes(path.basename(file)),
+    });
+  }
 
   await step('Окружение', 'Временный bare remote и клон репозитория', () => {
     assert.ok(
@@ -263,21 +277,7 @@ async function scenarios({ temp, decoy }) {
       git(clone, '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'Смоук: текущее состояние');
     // База для push: только временный bare remote, живой origin не участвует.
     git(clone, 'push', '--quiet', 'origin', 'HEAD:refs/heads/main');
-    if (split) {
-      // Изолированный пакет: адаптер быстрых проверок не должен изменять установленный оригинал.
-      fs.mkdirSync(path.join(fixtureModules, '@tfc'), { recursive: true });
-      for (const name of fs.readdirSync(deps)) {
-        if (name !== '@tfc') fs.symlinkSync(path.join(deps, name), path.join(fixtureModules, name));
-      }
-      for (const name of fs.readdirSync(path.join(deps, '@tfc'))) {
-        if (name !== 'scripts') fs.symlinkSync(path.join(deps, '@tfc', name), path.join(fixtureModules, '@tfc', name));
-      }
-      const source = packageRoot(import.meta.url);
-      fs.cpSync(source, fixtureScripts, {
-        recursive: true,
-        filter: (file) => !['node_modules', '.git'].includes(path.basename(file)),
-      });
-    } else fs.symlinkSync(deps, fixtureModules);
+    fixtureDeps(clone);
     return `remote ${path.basename(remote)}, клон на ${git(clone, 'rev-parse', '--short', 'HEAD')}`;
   });
 
@@ -295,7 +295,7 @@ async function scenarios({ temp, decoy }) {
     );
     git(clone, 'worktree', 'add', '--quiet', worktree, '-b', 'smoke/hooks');
     localSubmodules(worktree, clone);
-    fs.symlinkSync(split ? fixtureModules : deps, path.join(worktree, 'node_modules'));
+    fixtureDeps(worktree);
     assert.equal(
       git(worktree, 'config', '--get', 'core.hooksPath'),
       hooksPath,
@@ -311,26 +311,28 @@ async function scenarios({ temp, decoy }) {
 
   await step('Окружение', 'Проверки в клоне ограничены быстрым набором', () => {
     // Полный набор (стенд, медиа, типы) проверяет CI; смоуку нужны линт и формат.
-    const real = entry(clone, 'quality-check.mjs');
-    const full = entry(clone, 'quality-check-full.mjs');
-    fs.renameSync(real, full);
-    fs.writeFileSync(
-      real,
-      `#!/usr/bin/env node
-/** Адаптер смоука Git hooks: полный набор проверок здесь не нужен — его проверяет CI. */
-import { spawnSync } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+    for (const where of split ? [clone, worktree] : [clone]) {
+      const real = entry(where, 'quality-check.mjs');
+      const full = entry(where, 'quality-check-full.mjs');
+      fs.renameSync(real, full);
+      fs.writeFileSync(
+        real,
+        `#!/usr/bin/env node
+  /** Адаптер смоука Git hooks: полный набор проверок здесь не нужен — его проверяет CI. */
+  import { spawnSync } from 'node:child_process';
+  import path from 'node:path';
+  import { fileURLToPath } from 'node:url';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const result = spawnSync(
-  process.execPath,
-  [path.join(here, 'quality-check-full.mjs'), '--only', 'lint,format', ...process.argv.slice(2)],
-  { stdio: 'inherit' },
-);
-process.exit(result.status ?? 1);
-`,
-    );
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const result = spawnSync(
+    process.execPath,
+    [path.join(here, 'quality-check-full.mjs'), '--only', 'lint,format', ...process.argv.slice(2)],
+    { stdio: 'inherit' },
+  );
+  process.exit(result.status ?? 1);
+  `,
+      );
+    }
     return 'в клоне: lint, формат';
   });
 

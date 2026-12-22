@@ -64,7 +64,7 @@ jobs:
     name: Paired clean site consumer
     runs-on: ubuntu-latest
     env:
-      EXPECTED_SITE_HEAD: 7ef92535b8d3f4c4e752551535a4302d902e8d57
+      EXPECTED_SITE_HEAD: 83fe38c1271a8017773a094583101f1e45e0ee15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -101,6 +101,7 @@ jobs:
         working-directory: integration
         run: |
           npm run mcp:contract
+          node --test --test-name-pattern 'launcher|legacy weekly|шлюзы' test/separation-artifacts.test.mjs
           for server in tfc-pack-read tfc-pack-write tfc-plans-dev tfc-plans-ocw; do
             node scripts/mcp-call.mjs "$server" >/dev/null
           done

@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const core = 'https://github.com/Jason1258t/tfc-core/releases/download/v0.1.1/tfc-core-0.1.1.tgz';
-const pack = 'https://raw.githubusercontent.com/Jason1258t/tfc-scripts/0e2c0b0cac70a2f9ea45b1b1fa910c4bc0e1624a/vendor/pack-server-1.1.2.tgz';
+const pack =
+  'https://raw.githubusercontent.com/Jason1258t/tfc-scripts/0e2c0b0cac70a2f9ea45b1b1fa910c4bc0e1624a/vendor/pack-server-1.1.2.tgz';
 const integrity = 'sha512-Iswh0HjEHG3QO1w/w2vZJr9A9oeuK9HR657bVnjHfm+8S1TW8lh3NgtQO8xFVc/8yAuAyAfihkYz9i5eAKbL8Q==';
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -36,7 +37,9 @@ if (process.argv[2] === 'lock') {
     integrity,
     engines: { node: '>=22' },
   };
-  execFileSync('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { stdio: 'inherit' });
+  execFileSync('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {
+    stdio: 'inherit',
+  });
   assert.deepEqual(json(lockPath), expected, 'Unexpected site lock change outside reviewed Scripts scope');
   console.log('Site lock differs only by the two reviewed specs, Node engine metadata and canonical Pack resolution.');
 } else if (process.argv[2] === 'resolve') {

@@ -27,6 +27,11 @@ jobs:
           npm run package -- --pack-destination "$RUNNER_TEMP"
           archive=$(ls "$RUNNER_TEMP"/tfc-scripts-*.tgz)
           sha256sum "$archive"
+          tar -tzf "$archive" > "$RUNNER_TEMP/tfc-scripts-manifest.txt"
+          if grep -Fqx "package/vendor/pack-server-1.1.2.tgz" "$RUNNER_TEMP/tfc-scripts-manifest.txt"; then
+            echo "Pack Server is a pinned dependency, not a nested archive"
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/consumer"
           cd "$RUNNER_TEMP/consumer"
           npm init -y >/dev/null
@@ -43,3 +48,8 @@ jobs:
           "
           node node_modules/@tfc/scripts/ui/classes.mjs --help >/dev/null
           node node_modules/@tfc/scripts/mcp-call.mjs tfc-pack item_get --schema >/dev/null
+
+  integration:
+    uses: Jason1258t/tfc-plans/.github/workflows/component.yml@main
+    with:
+      component-path: scripts

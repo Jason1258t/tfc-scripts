@@ -17,9 +17,13 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import { defaultRoot } from './repo-root.mjs';
+import { pathToFileURL } from 'node:url';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = defaultRoot(import.meta.url);
+const fromConsumer = createRequire(path.join(root, 'package.json'));
+const packServerRoot = path.resolve(path.dirname(fromConsumer.resolve('@tfc/pack-server/datapacks')), '..');
 
 let createFileAccess;
 try {
@@ -56,9 +60,21 @@ async function step(group, name, fn) {
   const started = Date.now();
   try {
     const detail = await fn();
-    results.push({ group, name, ok: true, ms: Date.now() - started, detail: detail ?? '' });
+    results.push({
+      group,
+      name,
+      ok: true,
+      ms: Date.now() - started,
+      detail: detail ?? '',
+    });
   } catch (e) {
-    results.push({ group, name, ok: false, ms: Date.now() - started, detail: e?.message ?? String(e) });
+    results.push({
+      group,
+      name,
+      ok: false,
+      ms: Date.now() - started,
+      detail: e?.message ?? String(e),
+    });
   }
 }
 
@@ -111,14 +127,10 @@ function freePort() {
 
 /** Временный ключ; сам ключ печатается один раз — забираем из вывода cli.mjs. */
 function addKey(dataDir, name, role) {
-  const out = spawnSync(
-    process.execPath,
-    [path.join(root, 'server/pack-server/cli.mjs'), 'key', 'add', name, '--role', role],
-    {
-      env: { ...process.env, DATA_DIR: dataDir },
-      encoding: 'utf8',
-    },
-  );
+  const out = spawnSync(process.execPath, [path.join(packServerRoot, 'cli.mjs'), 'key', 'add', name, '--role', role], {
+    env: { ...process.env, DATA_DIR: dataDir },
+    encoding: 'utf8',
+  });
   if (out.status !== 0) throw new Error(`ключ ${role}: ${out.stderr || out.stdout}`);
   const key = /tfc_[A-Za-z0-9_-]+/.exec(out.stdout)?.[0];
   if (!key) throw new Error(`ключ ${role}: не найден в выводе cli.mjs`);
@@ -150,7 +162,7 @@ async function startServer() {
   };
   // Firestore из окружения не достаём: проверка живёт без него.
   delete env.GOOGLE_APPLICATION_CREDENTIALS;
-  child = spawn(process.execPath, [path.join(root, 'server/pack-server/server.mjs')], {
+  child = spawn(process.execPath, [path.join(packServerRoot, 'server.mjs')], {
     cwd: root,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -296,12 +308,14 @@ const record = (id, name, bytes, extra = {}) => ({
 // ------------------------------------------------------------------ прогон
 
 const startedAt = new Date().toISOString();
-const commit = spawnSync('git', ['-C', root, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+const commit = spawnSync('git', ['-C', root, 'rev-parse', '--short', 'HEAD'], {
+  encoding: 'utf8',
+}).stdout.trim();
 let keys;
 try {
   // Проверяем именно тот выпуск ядра, что установлен в этой копии репозитория.
   const coreUrl = import.meta.resolve('@tfc/core/fileAccess');
-  const expected = pathToFileURL(path.join(root, 'node_modules/@tfc/core/dist/fileAccess.js')).href;
+  const expected = pathToFileURL(fromConsumer.resolve('@tfc/core/fileAccess')).href;
   assert.equal(coreUrl, expected, `ядро загружено не из этой копии: ${coreUrl}`);
   await startServer();
   keys = {
@@ -317,7 +331,9 @@ try {
     return r.json?.error ?? '';
   });
   await step('Доступ', 'Неверный ключ — 401', async () => {
-    const r = await api('GET', '/files', { key: 'tfc_00000000000000000000000000000000' });
+    const r = await api('GET', '/files', {
+      key: 'tfc_00000000000000000000000000000000',
+    });
     assert.equal(r.status, 401);
     return r.json?.error ?? '';
   });
@@ -333,7 +349,11 @@ try {
     return 'чтение разрешено';
   });
   await step('Доступ', 'Ключ исполнителя не пишет — 403', async () => {
-    const r = await upload('/files', { key: keys.worker, name: 'worker.txt', bytes: Buffer.from('worker') });
+    const r = await upload('/files', {
+      key: keys.worker,
+      name: 'worker.txt',
+      bytes: Buffer.from('worker'),
+    });
     assert.equal(r.status, 403);
     return r.json?.error ?? '';
   });
@@ -345,14 +365,18 @@ try {
 
   // --- CORS
   await step('CORS', 'Свой origin — заголовки есть', async () => {
-    const r = await api('OPTIONS', '/files', { headers: { Origin: 'http://localhost:5176' } });
+    const r = await api('OPTIONS', '/files', {
+      headers: { Origin: 'http://localhost:5176' },
+    });
     assert.equal(r.status, 204);
     assert.equal(r.headers.get('access-control-allow-origin'), 'http://localhost:5176');
     assert.match(r.headers.get('access-control-allow-headers') ?? '', /X-File-Sha256/);
     return '204 + Access-Control-Allow-Origin';
   });
   await step('CORS', 'Чужой origin — заголовков нет', async () => {
-    const r = await api('OPTIONS', '/files', { headers: { Origin: 'https://example.invalid' } });
+    const r = await api('OPTIONS', '/files', {
+      headers: { Origin: 'https://example.invalid' },
+    });
     assert.equal(r.status, 204);
     assert.equal(r.headers.get('access-control-allow-origin'), null);
     return '204 без Access-Control-Allow-Origin';
@@ -362,7 +386,12 @@ try {
   const text = Buffer.from('Медиа smoke: проверка файла\n');
   let media;
   await step('Медиа', 'Загрузка файла — 201', async () => {
-    const r = await upload('/files', { key: keys.player, name: 'проверка.txt', bytes: text, meta: author });
+    const r = await upload('/files', {
+      key: keys.player,
+      name: 'проверка.txt',
+      bytes: text,
+      meta: author,
+    });
     assert.equal(r.status, 201);
     const body = r.json;
     assert.equal(body.name, 'проверка.txt');
@@ -386,7 +415,10 @@ try {
     return `sha256 ${r.json.sha256.slice(0, 12)}…`;
   });
   await step('Медиа', 'Содержимое и ETag', async () => {
-    const r = await api('GET', `/files/${media.id}/content`, { key: keys.player, raw: true });
+    const r = await api('GET', `/files/${media.id}/content`, {
+      key: keys.player,
+      raw: true,
+    });
     assert.equal(r.status, 200);
     assert.equal(r.bytes.toString('utf8'), text.toString('utf8'));
     assert.equal(r.headers.get('etag'), `"${media.sha256}"`);
@@ -394,7 +426,10 @@ try {
     return `${r.bytes.length} Б, ETag совпал`;
   });
   await step('Медиа', 'HEAD без тела', async () => {
-    const r = await api('HEAD', `/files/${media.id}/content`, { key: keys.player, raw: true });
+    const r = await api('HEAD', `/files/${media.id}/content`, {
+      key: keys.player,
+      raw: true,
+    });
     assert.equal(r.status, 200);
     assert.equal(r.bytes.length, 0);
     assert.equal(r.headers.get('content-length'), String(text.length));
@@ -416,7 +451,12 @@ try {
       const snapshot = await stream.wait('snapshot');
       assert.ok(Array.isArray(snapshot), 'снимок — массив');
       const bytes = Buffer.from('sse file');
-      const up = await upload('/files', { key: keys.player, name: 'sse.txt', bytes, meta: author });
+      const up = await upload('/files', {
+        key: keys.player,
+        name: 'sse.txt',
+        bytes,
+        meta: author,
+      });
       assert.equal(up.status, 201);
       const id = up.json.id;
       const put = await stream.wait('put', (d) => d.id === id);
@@ -435,7 +475,10 @@ try {
   await step('SHA256', 'Нет заголовка — 400', async () => {
     const r = await api('POST', '/files', {
       key: keys.player,
-      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': 'no-sha.txt' },
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-File-Name': 'no-sha.txt',
+      },
       body: text,
       raw: true,
     });
@@ -467,17 +510,32 @@ try {
 
   // --- ошибки
   await step('Ошибки', 'Слишком длинное имя — 400', async () => {
-    const r = await upload('/files', { key: keys.player, name: `${'я'.repeat(210)}.txt`, bytes: text, meta: author });
+    const r = await upload('/files', {
+      key: keys.player,
+      name: `${'я'.repeat(210)}.txt`,
+      bytes: text,
+      meta: author,
+    });
     assert.equal(r.status, 400);
     return r.json?.error ?? '';
   });
   await step('Ошибки', 'Недопустимый тип — 415', async () => {
-    const r = await upload('/files', { key: keys.player, name: 'program.exe', bytes: text, meta: author });
+    const r = await upload('/files', {
+      key: keys.player,
+      name: 'program.exe',
+      bytes: text,
+      meta: author,
+    });
     assert.equal(r.status, 415);
     return r.json?.error ?? '';
   });
   await step('Ошибки', 'Без автора — 400', async () => {
-    const r = await upload('/files', { key: keys.player, name: 'no-author.txt', bytes: text, meta: { taskId: null } });
+    const r = await upload('/files', {
+      key: keys.player,
+      name: 'no-author.txt',
+      bytes: text,
+      meta: { taskId: null },
+    });
     assert.equal(r.status, 400);
     return r.json?.error ?? '';
   });
@@ -509,7 +567,12 @@ try {
     const r = await api('POST', '/dev/tasks', {
       key: keys.player,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Smoke: медиа', body: 'временная задача проверки', kind: 'idea', area: 'mcp' }),
+      body: JSON.stringify({
+        title: 'Smoke: медиа',
+        body: 'временная задача проверки',
+        kind: 'idea',
+        area: 'mcp',
+      }),
     });
     assert.equal(r.status, 201);
     taskId = r.json.task.id;
@@ -530,7 +593,9 @@ try {
     return `id ${body.file.id}, ${body.file.size} Б`;
   });
   await step('Dev-вложения', 'Список вложений задачи', async () => {
-    const r = await api('GET', `/dev/tasks/${taskId}/files`, { key: keys.player });
+    const r = await api('GET', `/dev/tasks/${taskId}/files`, {
+      key: keys.player,
+    });
     assert.equal(r.status, 200);
     assert.ok(
       r.json.files.some((f) => f.id === attachment.id),
@@ -539,7 +604,10 @@ try {
     return `${r.json.files.length} вложений`;
   });
   await step('Dev-вложения', 'Старый адрес /dev/files/:id/content', async () => {
-    const r = await api('GET', `/dev/files/${attachment.id}/content`, { key: keys.player, raw: true });
+    const r = await api('GET', `/dev/files/${attachment.id}/content`, {
+      key: keys.player,
+      raw: true,
+    });
     assert.equal(r.status, 200);
     assert.equal(r.bytes.toString('utf8'), text.toString('utf8'));
     return 'содержимое совпало';
@@ -571,9 +639,13 @@ try {
     return r.json?.error ?? '';
   });
   await step('Dev-вложения', 'Удаление вложения', async () => {
-    const r = await api('DELETE', `/dev/files/${attachment.id}`, { key: keys.player });
+    const r = await api('DELETE', `/dev/files/${attachment.id}`, {
+      key: keys.player,
+    });
     assert.equal(r.status, 200);
-    const after = await api('GET', `/dev/files/${attachment.id}`, { key: keys.player });
+    const after = await api('GET', `/dev/files/${attachment.id}`, {
+      key: keys.player,
+    });
     assert.equal(after.status, 404);
     return 'удалено';
   });
@@ -581,10 +653,18 @@ try {
   // --- исходники схем и отчёты
   await step('Схемы', 'Исходник из медиа читается как файл схемы', async () => {
     const bytes = Buffer.from('nbt fixture');
-    const r = await upload('/files', { key: keys.player, name: 'схема.nbt', bytes, meta: author });
+    const r = await upload('/files', {
+      key: keys.player,
+      name: 'схема.nbt',
+      bytes,
+      meta: author,
+    });
     assert.equal(r.status, 201);
     const id = r.json.id;
-    const got = await api('GET', `/site/files/${id}`, { key: keys.player, raw: true });
+    const got = await api('GET', `/site/files/${id}`, {
+      key: keys.player,
+      raw: true,
+    });
     assert.equal(got.status, 200);
     assert.equal(got.bytes.toString('utf8'), bytes.toString('utf8'));
     await api('DELETE', `/files/${id}`, { key: keys.player });
@@ -593,7 +673,14 @@ try {
   await step('Отчёты', 'Отчёт загружается и читается', async () => {
     const bytes = Buffer.from('отчёт smoke\n');
     const meta = encodeURIComponent(
-      JSON.stringify({ name: 'smoke.log', kind: 'log', type: 'game-log', label: 'Smoke', note: '', files: [] }),
+      JSON.stringify({
+        name: 'smoke.log',
+        kind: 'log',
+        type: 'game-log',
+        label: 'Smoke',
+        note: '',
+        files: [],
+      }),
     );
     const up = await api('POST', '/site/reports', {
       key: keys.player,
@@ -608,7 +695,10 @@ try {
       list.json.reports.some((r) => r.id === id),
       'отчёта нет в списке',
     );
-    const content = await api('GET', `/reports/${id}/content`, { key: keys.player, raw: true });
+    const content = await api('GET', `/reports/${id}/content`, {
+      key: keys.player,
+      raw: true,
+    });
     assert.equal(content.bytes.toString('utf8'), bytes.toString('utf8'));
     const del = await api('DELETE', `/reports/${id}`, { key: keys.player });
     assert.equal(del.status, 200);
@@ -668,7 +758,13 @@ try {
     const files = new Map([
       ['slow', { record: record('slow', 'slow.txt', slow), blob: new Blob([slow]) }],
       ['big', { record: record('big', 'big.txt', big), blob: new Blob([big]) }],
-      ['small', { record: record('small', 'small.txt', small), blob: new Blob([small]) }],
+      [
+        'small',
+        {
+          record: record('small', 'small.txt', small),
+          blob: new Blob([small]),
+        },
+      ],
     ]);
     let open;
     const gate = new Promise((r) => {
@@ -745,7 +841,12 @@ try {
   });
   await step('Контракт', 'Чтение через изолированный сервер', async () => {
     const bytes = Buffer.from('из сервера');
-    const up = await upload('/files', { key: keys.player, name: 'contract.txt', bytes, meta: author });
+    const up = await upload('/files', {
+      key: keys.player,
+      name: 'contract.txt',
+      bytes,
+      meta: author,
+    });
     assert.equal(up.status, 201);
     const rec = up.json;
     const access = createFileAccess({
@@ -760,7 +861,10 @@ try {
       },
       async remove() {},
       async read(r) {
-        const got = await api('GET', `/files/${r.id}/content`, { key: keys.player, raw: true });
+        const got = await api('GET', `/files/${r.id}/content`, {
+          key: keys.player,
+          raw: true,
+        });
         return new Blob([got.bytes]);
       },
     });
@@ -773,7 +877,12 @@ try {
   // --- лимиты и квота (последними: квота общая для всех файлов)
   await step('Лимиты', 'Файл больше лимита — 413', async () => {
     const big = Buffer.alloc(MAX_FILE + 1, 7);
-    const r = await upload('/files', { key: keys.player, name: 'big.txt', bytes: big, meta: author });
+    const r = await upload('/files', {
+      key: keys.player,
+      name: 'big.txt',
+      bytes: big,
+      meta: author,
+    });
     assert.equal(r.status, 413);
     return r.json?.error ?? '';
   });
@@ -783,11 +892,21 @@ try {
     const chunk = Buffer.alloc(MAX_FILE, 9);
     let filled = 0;
     for (let i = 0; i < MAX_TOTAL / MAX_FILE; i++) {
-      const r = await upload('/files', { key: keys.player, name: `quota-${i}.txt`, bytes: chunk, meta: author });
+      const r = await upload('/files', {
+        key: keys.player,
+        name: `quota-${i}.txt`,
+        bytes: chunk,
+        meta: author,
+      });
       assert.equal(r.status, 201, `файл ${i} принят`);
       filled++;
     }
-    const over = await upload('/files', { key: keys.player, name: 'quota-over.txt', bytes: chunk, meta: author });
+    const over = await upload('/files', {
+      key: keys.player,
+      name: 'quota-over.txt',
+      bytes: chunk,
+      meta: author,
+    });
     assert.equal(over.status, 507);
     return `${filled} файлов по ${MAX_FILE} Б, дальше ${over.json?.error ?? ''}`;
   });
@@ -797,7 +916,12 @@ try {
     const chunk = Buffer.alloc(MAX_FILE, 4);
     const answers = await Promise.all(
       Array.from({ length: MAX_TOTAL / MAX_FILE + 1 }, (_, i) =>
-        upload('/files', { key: keys.player, name: `race-${i}.txt`, bytes: chunk, meta: author }),
+        upload('/files', {
+          key: keys.player,
+          name: `race-${i}.txt`,
+          bytes: chunk,
+          meta: author,
+        }),
       ),
     );
     const ok = answers.filter((r) => r.status === 201);

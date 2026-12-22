@@ -38,18 +38,24 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installCode, freezeCode, describeInputs, verifyCode } from './stand-code.mjs';
-import { compositionRoot, packageRoot } from './repo-root.mjs';
+import { defaultRoot } from './repo-root.mjs';
+import { installedStandRelease } from './stand-installed-release.mjs';
 import { selectSnapshot, verifySnapshot } from './stand-snapshot.mjs';
 import { requestTarget } from '@tfc/minecraft-stand/transport';
-import { runtimeStatus, requireCurrentRuntime, updateRuntime } from './stand-runtime.mjs';
+import { runtimeStatus, requireCurrentRuntime, updateRuntime, queueWorker } from './stand-runtime.mjs';
 import { legacyPassport, digest } from '@tfc/minecraft-stand/passport';
 import { createResult } from '@tfc/minecraft-stand/contract';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PKG_ROOT = packageRoot(import.meta.url);
 /** Корень исходников для runtime: композиция сайта или самостоятельный пакет @tfc/scripts. */
-const CODE_ROOT = compositionRoot(PKG_ROOT) ?? PKG_ROOT;
+const CODE_ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_QUEUE_CODE_ROOT'],
+});
 /** Файл стенда в runtime: в композиции runtime/scripts, в самостоятельном пакете — корень runtime. */
+const RELEASE = process.env.TFC_QUEUE_SCRIPTS_DIR ? installedStandRelease(CODE_ROOT, HERE) : null;
+if (RELEASE && fs.realpathSync(process.env.TFC_QUEUE_SCRIPTS_DIR) !== HERE)
+  throw new Error('TFC_QUEUE_SCRIPTS_DIR не совпадает с запущенным пакетом');
+const installedFrontend = HERE.endsWith('/node_modules/@tfc/scripts');
 const runtimeScript = (dir, file) => {
   const nested = path.join(dir, 'scripts', file);
   return fs.existsSync(nested) ? nested : path.join(dir, file);
@@ -135,19 +141,38 @@ function events(id, since = 0) {
 }
 
 /** SHA процесса исполнителя отдельно от HEAD checkout: git pull сам по себе код процесса не меняет. */
-const LOADED_RUNTIME = process.env.TFC_STAND_PROFILE ? { head: 'standalone' } : runtimeStatus(CODE_ROOT);
+const LOADED_RUNTIME =
+  process.env.TFC_STAND_PROFILE || installedFrontend ? { head: 'standalone' } : runtimeStatus(CODE_ROOT);
 async function queueRuntime(refresh = false) {
+  if (installedFrontend && (!RELEASE || !process.env.TFC_STAND_PROFILE))
+    return {
+      ok: false,
+      standalone: true,
+      error: 'Установленный runtime требует TFC_QUEUE_SCRIPTS_DIR и TFC_QUEUE_CODE_ROOT',
+    };
   if (process.env.TFC_STAND_PROFILE) {
     try {
       const { standaloneProfile, checkStandalone } = await import('./stand-execute.mjs');
       const profile = await standaloneProfile();
       await checkStandalone(profile);
+      const worker = readJson(path.join(QUEUE, 'worker.json'));
+      if (RELEASE) {
+        const running = queueWorker(QUEUE);
+        if (
+          !running ||
+          !running.cmd.includes(path.join(HERE, 'stand-queue.mjs')) ||
+          running.scriptsRelease?.integrity !== RELEASE.integrity ||
+          running.scriptsRelease?.version !== RELEASE.version
+        )
+          throw new Error('Исполнитель очереди ещё не запущен на точном закреплённом Scripts release');
+      }
       return {
         ok: true,
         standalone: true,
         head: 'standalone',
         identity: profile.identity,
-        worker: readJson(path.join(QUEUE, 'worker.json')),
+        worker,
+        ...(RELEASE ? { scriptsRelease: RELEASE } : {}),
       };
     } catch (error) {
       return { ok: false, standalone: true, error: error.message };
@@ -924,6 +949,12 @@ function codeChanged() {
 }
 
 async function serve({ noPrint = false, noPull = false }) {
+  if (installedFrontend && (!RELEASE || !process.env.TFC_STAND_PROFILE))
+    throw new Error('Установленный runtime запускается только закреплённым launcher и TFC_STAND_PROFILE');
+  if (RELEASE) {
+    const { standaloneProfile, checkStandalone } = await import('./stand-execute.mjs');
+    await checkStandalone(await standaloneProfile());
+  }
   if (process.env.TFC_STAND_PROFILE) noPull = true;
   fs.mkdirSync(JOBS, { recursive: true });
   // Прошлый исполнитель упал посреди прогона (cron держит одного, flock) — задание не завершится само
@@ -939,6 +970,7 @@ async function serve({ noPrint = false, noPull = false }) {
   writeJson(path.join(QUEUE, 'worker.json'), {
     pid: process.pid,
     head: LOADED_RUNTIME.head,
+    ...(RELEASE ? { scriptsRelease: RELEASE } : {}),
     startedAt: now(),
   });
   log(`исполнитель запущен (${QUEUE})`);
@@ -1008,12 +1040,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
         noPull: argv.includes('--no-pull'),
       }),
     runtime: async () => out(await queueRuntime(true)),
-    'update-runtime': async () =>
-      out(
-        updateRuntime(CODE_ROOT, QUEUE, {
-          waitSec: argv.includes('--no-wait') ? 0 : 180,
-        }),
-      ),
+    'update-runtime': async () => {
+      if (installedFrontend)
+        throw new Error('Установленный Scripts обновляет только владелец, закреплённым релизом; Git pull запрещён');
+      out(updateRuntime(CODE_ROOT, QUEUE, { waitSec: argv.includes('--no-wait') ? 0 : 180 }));
+    },
     add: async () => out(await add(JSON.parse(fs.readFileSync(0, 'utf8')))),
     wait: async () =>
       out(

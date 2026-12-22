@@ -22,7 +22,7 @@ function layoutOf(repo) {
 
 const codePath = (name, standalone) =>
   standalone
-    ? !name.startsWith('.git/') && name !== '.git' && !name.startsWith('node_modules/')
+    ? !name.startsWith('.git/') && name !== '.git' && name !== 'node_modules' && !name.startsWith('node_modules/')
     : CODE_PATHS.some((part) => name === part || name.startsWith(`${part}/`));
 
 /** Подмодули исходников должны быть заполнены, иначе git ls-files пропустит их без ошибки. */
@@ -70,6 +70,9 @@ const repositoryState = ({ path: rel, dir }, standalone) => ({
 export function freezeCode(repo) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tfc-stand-code-'));
   try {
+    const actual = execFileSync('git', ['-C', repo, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+    if (fs.realpathSync(actual) !== fs.realpathSync(repo))
+      throw new Error('Runtime должен замораживаться от Git-корня проекта');
     const { standalone } = layoutOf(repo);
     const repositories = codeRepositories(repo, standalone);
     const states = repositories.map((r) => repositoryState(r, standalone));
@@ -93,15 +96,41 @@ export function freezeCode(repo) {
         .map((name) => (rel ? `${rel}/${name}` : name))
         .filter((name) => codePath(name, standalone)),
     );
-    const files = [...tracked, ...untracked];
+    // После удаления gitlink используем точный установленный выпуск Scripts.
+    // В runtime он сохраняется в прежней раскладке scripts/ вместе с хешами,
+    // а lock потребителя фиксирует все зависимости. Никаких ссылок на старый checkout.
+    const sources = new Map([...tracked, ...untracked].map((name) => [name, path.join(repo, name)]));
+    const installedScripts = path.join(repo, 'node_modules', '@tfc', 'scripts');
+    const legacyWorkspace = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')).workspaces?.includes(
+      'scripts',
+    );
+    if (!standalone && !legacyWorkspace && !fs.existsSync(path.join(repo, 'scripts', 'package.json'))) {
+      const pkg = JSON.parse(fs.readFileSync(path.join(installedScripts, 'package.json'), 'utf8'));
+      const lock = JSON.parse(fs.readFileSync(path.join(repo, 'package-lock.json'), 'utf8'));
+      const pin = lock.packages?.['node_modules/@tfc/scripts'];
+      if (pkg.name !== '@tfc/scripts' || !pin?.integrity || pin.version !== pkg.version || pin.link)
+        throw new Error('Выпуск Scripts не закреплён в lock потребителя');
+      // Шимы сайта scripts/ не являются исходниками пакета.
+      for (const name of sources.keys()) if (name.startsWith('scripts/')) sources.delete(name);
+      const walk = (dir, prefix = '') => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (entry.name === 'node_modules' || entry.name === '.git') continue;
+          const rel = prefix ? prefix + '/' + entry.name : entry.name;
+          const file = path.join(dir, entry.name);
+          if (entry.isDirectory()) walk(file, rel);
+          else if (entry.isFile()) sources.set('scripts/' + rel, file);
+          else throw new Error(`Недопустимый файл установленного Scripts: ${rel}`);
+        }
+      };
+      walk(installedScripts);
+    }
     const manifest = {
       layout: standalone ? 'standalone' : 'composition',
       head: states[0].head,
       repositories: states,
       files: [],
     };
-    for (const name of [...new Set(files)].sort()) {
-      const from = path.join(repo, name);
+    for (const [name, from] of [...sources].sort(([a], [b]) => a.localeCompare(b))) {
       if (!fs.existsSync(from)) continue;
       if (!fs.lstatSync(from).isFile()) throw new Error(`Исходник не обычный файл: ${name}`);
       const to = path.join(dir, name);
@@ -110,7 +139,7 @@ export function freezeCode(repo) {
       manifest.files.push({ path: name, sha256: hash(to) });
     }
     for (const entry of manifest.files)
-      if (hash(path.join(repo, entry.path)) !== entry.sha256)
+      if (hash(sources.get(entry.path)) !== entry.sha256)
         throw new Error('Исходники менялись при подготовке runtime; повторите постановку');
     if (JSON.stringify(repositories.map((r) => repositoryState(r, standalone))) !== JSON.stringify(states))
       throw new Error('Состояние репозиториев менялось при подготовке runtime; повторите постановку');

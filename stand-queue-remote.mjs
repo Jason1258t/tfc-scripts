@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freezeCode } from './stand-code.mjs';
-import { compositionRoot, packageRoot } from './repo-root.mjs';
+import { defaultRoot } from './repo-root.mjs';
 import { requireCurrentRuntime } from './stand-runtime.mjs';
 import { HOST, OPT, SSH, q, rsync, ssh, worldKeyword } from './client-stand-remote.mjs';
 
@@ -61,7 +61,7 @@ const STATE_RU = {
 };
 
 const hostCmd = (args) =>
-  `set -a && . ${ENV_FILE} && set +a && export PATH=${OPT}/node/bin:$PATH TFC_STAND_QUEUE=~/${REMOTE_QUEUE} && cd ${REPO} && entry=${q(ENTRY)} && if [ ! -f "$entry" ]; then entry=stand-queue.mjs; fi && exec node "$entry" ${args.map(q).join(' ')}`;
+  `set -a && . ${ENV_FILE} && set +a && export PATH=${OPT}/node/bin:$PATH && export TFC_STAND_QUEUE="\${TFC_STAND_QUEUE:-$HOME/${REMOTE_QUEUE}}" && if [ -n "\${TFC_QUEUE_SCRIPTS_DIR:-}" ]; then test -n "\${TFC_QUEUE_CODE_ROOT:-}" && test -n "\${TFC_STAND_PROFILE:-}" && cd "$TFC_QUEUE_CODE_ROOT" && entry=$(realpath "$TFC_QUEUE_SCRIPTS_DIR/stand-queue.mjs"); else cd ${REPO} && entry=${q(ENTRY)} && if [ ! -f "$entry" ]; then entry=stand-queue.mjs; fi; fi && exec node "$entry" ${args.map(q).join(' ')}`;
 
 /** Команда stand-queue.mjs на хосте без блокировки процесса (MCP-сервер в это время отвечает другим) → JSON */
 function hostAsync(args, { timeoutSec = 120 } = {}) {
@@ -157,8 +157,8 @@ export async function submit(
     });
   requireCurrentRuntime(await hostAsync(['runtime']));
   if (!['main', 'worktree'].includes(runtime)) throw new Error('runtime: main | worktree');
-  const pkg = packageRoot(import.meta.url);
-  const frozen = runtime === 'worktree' ? freezeCode(compositionRoot(pkg) ?? pkg) : null;
+  const frozen =
+    runtime === 'worktree' ? freezeCode(defaultRoot(import.meta.url, { envKeys: ['TFC_QUEUE_CODE_ROOT'] })) : null;
   let uploaded;
   try {
     uploaded = pushInputs(kind, [...argv, ...(frozen ? ['--runtime-code', frozen.dir] : [])]);

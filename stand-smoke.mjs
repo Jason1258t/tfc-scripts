@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 import { createServer, request } from 'node:http';
+import { defaultRoot, packageRoot } from './repo-root.mjs';
 import { fetchPack } from './pack-fetch.mjs';
 import { createHash } from 'node:crypto';
 import { selectSnapshot, verifySnapshot, manifestHash } from './stand-snapshot.mjs';
@@ -38,7 +38,8 @@ import { serveQueue } from '@tfc/minecraft-stand/queue';
 import { workerRequest } from '@tfc/minecraft-stand/queue-client';
 import { ArtifactStore } from '@tfc/minecraft-stand/store';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = defaultRoot(import.meta.url);
+const scriptRoot = packageRoot(import.meta.url);
 // Сокеты моста — путь до 100 байт (проверяет serveQueue); во временном каталоге macOS он длиннее — тогда /tmp
 const socket = (dir) => path.join(dir, 'tfc-stand-smoke-XXXXXX', 'bridge-stack', 'worker.sock');
 const tempRoots = [os.tmpdir(), '/tmp'];
@@ -56,7 +57,7 @@ try {
   for (const name of ['submit', 'waitJob', 'listJobs', 'cancelJob']) assert.equal(typeof remote[name], 'function');
   assert.equal(typeof badShotPrefixes, 'function');
   fs.writeFileSync(path.join(temp, 'items.json'), JSON.stringify([{ i: 'minecraft:stone', r: 'Камень', e: 'Stone' }]));
-  child = spawn(process.execPath, ['scripts/mcp/server.mjs'], {
+  child = spawn(process.execPath, [path.join(scriptRoot, 'mcp/server.mjs')], {
     cwd: root,
     env: { ...process.env, TFC_PUBLIC_DIR: temp },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -98,7 +99,10 @@ try {
       `Нет инструмента ${name}`,
     );
   assert.ok(tools.find((t) => t.name === 'addon_stand').inputSchema.properties.retry);
-  const item = await call('tools/call', { name: 'item_get', arguments: { id: 'minecraft:stone' } });
+  const item = await call('tools/call', {
+    name: 'item_get',
+    arguments: { id: 'minecraft:stone' },
+  });
   assert.ok(!item.isError && item.content[0].text.includes('Камень'), JSON.stringify(item));
   child.kill();
 
@@ -106,7 +110,12 @@ try {
     chains: {
       demo: {
         steps: [
-          { name: 'build', kind: 'server', save: true, levelType: 'tfc:overworld' },
+          {
+            name: 'build',
+            kind: 'server',
+            save: true,
+            levelType: 'tfc:overworld',
+          },
           { name: 'photo', kind: 'client', world: 'build', scene: 'demo' },
         ],
       },
@@ -153,7 +162,13 @@ try {
     JSON.stringify({ enabled: true, section_render_distance: 32 }),
   );
   const game = path.join(temp, 'game');
-  const profile = buildProfile({ game, cache, mods: [], exclude: [], copyMods: true });
+  const profile = buildProfile({
+    game,
+    cache,
+    mods: [],
+    exclude: [],
+    copyMods: true,
+  });
   assert.deepEqual(profile.compatibility, [opticore]);
   assert.equal(profile.visualProfile.voxyEnabled, false);
   assert.equal(JSON.parse(fs.readFileSync(path.join(game, 'config', 'voxy-config.json'))).section_render_distance, 32);
@@ -247,7 +262,13 @@ try {
     {
       timeout: 0,
       wait: async (id) => ({
-        view: { reason: 'final', job: { state: id === failedJob ? 'error' : 'done', ok: id !== failedJob } },
+        view: {
+          reason: 'final',
+          job: {
+            state: id === failedJob ? 'error' : 'done',
+            ok: id !== failedJob,
+          },
+        },
         local: id === failedJob ? temp : accepted,
       }),
     },
@@ -258,7 +279,10 @@ try {
   assert.ok(fs.existsSync(path.join(combined.evidence, 'build/world/level.dat')));
 
   const git = (cwd, ...args) =>
-    execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    execFileSync('git', ['-C', cwd, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
   const upstream = path.join(temp, 'upstream.git');
   const checkout = path.join(temp, 'checkout');
   git(temp, 'init', '--bare', upstream);
@@ -271,13 +295,15 @@ try {
     'stand-queue.mjs',
     'repo-root.mjs',
     'stand-runtime.mjs',
+    'stand-installed-release.mjs',
     'stand-snapshot.mjs',
     'stand-code.mjs',
     'repo-submodules.mjs',
   ])
-    fs.copyFileSync(path.join(root, 'scripts', file), path.join(checkout, 'scripts', file));
+    fs.copyFileSync(path.join(scriptRoot, file), path.join(checkout, 'scripts', file));
   for (const file of ['package-lock.json', 'package.json', '.gitignore'])
     fs.copyFileSync(path.join(root, file), path.join(checkout, file));
+  fs.appendFileSync(path.join(checkout, '.gitignore'), '\n/node_modules\n');
   // Установленные зависимости — из основной копии: в ворктри node_modules может быть свой (ссылки @tfc/*)
   let dependencies = root;
   while (!fs.existsSync(path.join(dependencies, 'node_modules', '@tfc', 'minecraft-stand'))) {
@@ -291,20 +317,33 @@ try {
   git(checkout, 'push', '-u', 'origin', 'main');
   assert.equal(runtimeStatus(checkout, { refresh: true }).ok, true);
   const queueDir = path.join(temp, 'queue');
-  fs.mkdirSync(path.join(queueDir, 'jobs', '20260101-000000-abcd'), { recursive: true });
+  fs.mkdirSync(path.join(queueDir, 'jobs', '20260101-000000-abcd'), {
+    recursive: true,
+  });
   const bytes = Buffer.from('pack fixture');
   const manifest = {
     id: 'snapshot-A',
-    files: [{ path: 'mods/a.jar', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }],
+    files: [
+      {
+        path: 'mods/a.jar',
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      },
+    ],
   };
   const pinned = { id: manifest.id, manifest, sha256: manifestHash(manifest) };
   fs.writeFileSync(
     path.join(queueDir, 'jobs/20260101-000000-abcd/job.json'),
-    JSON.stringify({ id: '20260101-000000-abcd', state: 'done', ok: true, snapshot: pinned }),
+    JSON.stringify({
+      id: '20260101-000000-abcd',
+      state: 'done',
+      ok: true,
+      snapshot: pinned,
+    }),
   );
   const queueCall = (cmd, data) =>
     spawnSync(process.execPath, [path.join(checkout, 'scripts/stand-queue.mjs'), cmd], {
-      env: { ...process.env, TFC_STAND_QUEUE: queueDir },
+      env: { ...process.env, TFC_STAND_QUEUE: queueDir, TFC_QUEUE_CODE_ROOT: checkout },
       input: JSON.stringify({ after: '20260101-000000-abcd', ...data }),
       encoding: 'utf8',
     });
@@ -362,7 +401,9 @@ try {
     (error) => /занята/.test(error.message) || blockedByGit(error),
   );
   fs.writeFileSync(path.join(queueDir, 'current.json'), 'null');
-  const activeGit = spawn('git', ['-C', clean, 'hash-object', '--stdin'], { stdio: ['pipe', 'ignore', 'ignore'] });
+  const activeGit = spawn('git', ['-C', clean, 'hash-object', '--stdin'], {
+    stdio: ['pipe', 'ignore', 'ignore'],
+  });
   try {
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.ok(indexLockStatus(clean).gitProcesses.some((p) => p.pid === activeGit.pid));
@@ -381,7 +422,10 @@ try {
     assert.ok(fs.existsSync(path.join(clean, '.git/index.lock')));
   }
 
-  const snapshots = { 'snapshot-A': manifest, 'snapshot-B': { ...manifest, id: 'snapshot-B' } };
+  const snapshots = {
+    'snapshot-A': manifest,
+    'snapshot-B': { ...manifest, id: 'snapshot-B' },
+  };
   let currentSnapshot = 'snapshot-A';
   const apiServer = createServer((req, res) => {
     if (req.url.startsWith('/blobs/')) {
@@ -394,7 +438,10 @@ try {
   });
   await new Promise((resolve) => apiServer.listen(0, '127.0.0.1', resolve));
   try {
-    const srv = { url: `http://127.0.0.1:${apiServer.address().port}`, token: 'fixture' };
+    const srv = {
+      url: `http://127.0.0.1:${apiServer.address().port}`,
+      token: 'fixture',
+    };
     const server = { TFC_PACK_URL: srv.url, TFC_PACK_TOKEN: srv.token };
     const atSubmit = await selectSnapshot([], null, server);
     currentSnapshot = 'snapshot-B';
@@ -468,8 +515,9 @@ try {
     fs.mkdirSync(deps);
     fs.writeFileSync(path.join(deps, 'package-lock.json'), 'changed');
     assert.throws(() => verifyCode(installed, info, deps), /Зависимости стенда изменились/);
-    assert.ok(fs.existsSync(path.join(installed, 'scripts/client-stand.mjs')));
-    fs.appendFileSync(path.join(codeBundle.dir, 'scripts/client-stand.mjs'), '//changed');
+    const codeFile = codeBundle.manifest.layout === 'standalone' ? 'client-stand.mjs' : 'scripts/client-stand.mjs';
+    assert.ok(fs.existsSync(path.join(installed, codeFile)));
+    fs.appendFileSync(path.join(codeBundle.dir, codeFile), '//changed');
     assert.throws(() => installCode(codeBundle.dir, path.join(temp, 'bad-runtime'), root), /Изменились исходники/);
   } finally {
     fs.rmSync(codeBundle.dir, { recursive: true, force: true });
@@ -498,7 +546,9 @@ try {
     JSON.stringify({
       storeRoot: target.storeRoot,
       outputRoot: path.join(home, 'tfc-stand/queue/standalone'),
-      environment: { java: { version: '21', distribution: { sha256: 'a'.repeat(64) } } },
+      environment: {
+        java: { version: '21', distribution: { sha256: 'a'.repeat(64) } },
+      },
       runnerRoot: '/old/release',
       identity: { version: '0.0.1', sha256: 'c'.repeat(64) },
     }),
@@ -542,7 +592,13 @@ try {
   assert.equal(installManifest.profile.identity, true);
   assert.equal(installManifest.target.values.socket, target.socket);
   await assert.rejects(
-    buildManifest({ profile: profileFile, target: targetFile, archive, sha256: 'не-hex', java: false }),
+    buildManifest({
+      profile: profileFile,
+      target: targetFile,
+      archive,
+      sha256: 'не-hex',
+      java: false,
+    }),
     /--sha256/,
   );
 
@@ -584,7 +640,14 @@ try {
   // Ответ самостоятельного worker: свой job, чужое занятие стенда и недоступный worker (мост без worker).
   const workerIdentity = { version: '0.10.0', sha256: 'd'.repeat(64) };
   assert.match(declarationsText({ identity: workerIdentity, jobs: [] }), /Стенд свободен/);
-  assert.match(declarationsText({ identity: workerIdentity, current: 'stand-1', jobs: [] }), /Идёт stand-1/);
+  assert.match(
+    declarationsText({
+      identity: workerIdentity,
+      current: 'stand-1',
+      jobs: [],
+    }),
+    /Идёт stand-1/,
+  );
   assert.match(declarationsText({ identity: workerIdentity, busy: true, jobs: [] }), /Стенд занят другим заданием/);
   assert.match(declarationsText({ identity: null, jobs: [] }), /недоступен/);
 
@@ -622,27 +685,55 @@ try {
       worker: { memoryMiB: 128, capabilities: [] },
       signal: workerController.signal,
     });
-    services.push({ controller: workerController, promise: workerPromise, socket: workerSocket });
+    services.push({
+      controller: workerController,
+      promise: workerPromise,
+      socket: workerSocket,
+    });
     await waitFor(async () => (await workerRequest(workerSocket, { path: '/health' })).ready);
     const bridgeController = new AbortController();
     const bridgePromise = serveBridge({
       root: path.join(stack, 'bridge'),
       socket: bridgeSocket,
       workerSocket,
-      peers: { ocworker: { token: bridgeToken }, other: { token: otherBridgeToken } },
+      peers: {
+        ocworker: { token: bridgeToken },
+        other: { token: otherBridgeToken },
+      },
       signal: bridgeController.signal,
     });
-    services.push({ controller: bridgeController, promise: bridgePromise, socket: bridgeSocket });
+    services.push({
+      controller: bridgeController,
+      promise: bridgePromise,
+      socket: bridgeSocket,
+    });
     await waitFor(
-      async () => (await bridgeRequest(bridgeSocket, { path: '/bridge/health', token: bridgeToken })).protocolVersion,
+      async () =>
+        (
+          await bridgeRequest(bridgeSocket, {
+            path: '/bridge/health',
+            token: bridgeToken,
+          })
+        ).protocolVersion,
     );
 
     const targetFile = path.join(stack, 'target.json');
-    fs.writeFileSync(targetFile, JSON.stringify({ kind: 'bridge', socket: bridgeSocket, token: bridgeToken }));
+    fs.writeFileSync(
+      targetFile,
+      JSON.stringify({
+        kind: 'bridge',
+        socket: bridgeSocket,
+        token: bridgeToken,
+      }),
+    );
     const otherTargetFile = path.join(stack, 'target-other.json');
     fs.writeFileSync(
       otherTargetFile,
-      JSON.stringify({ kind: 'bridge', socket: bridgeSocket, token: otherBridgeToken }),
+      JSON.stringify({
+        kind: 'bridge',
+        socket: bridgeSocket,
+        token: otherBridgeToken,
+      }),
     );
     process.env.TFC_STAND_TARGET = targetFile;
     process.env.TFC_STAND_CACHE = path.join(stack, 'cache');
@@ -669,7 +760,10 @@ try {
         environment: {
           minecraft: { version: 'fixture', distribution: tree },
           loader: { version: 'fixture', distribution: tree },
-          java: { version: 'fixture', distribution: { directory: path.join(fixture, 'java') } },
+          java: {
+            version: 'fixture',
+            distribution: { directory: path.join(fixture, 'java') },
+          },
         },
         resources: { memoryMiB: 64, capabilities: [] },
         limits: { prepareSeconds: 30, totalSeconds: 60 },
@@ -688,7 +782,10 @@ try {
       }),
     );
 
-    const submitted = await submitDeclaration(specFile, { key: 'smoke-bridge', by: 'OpenCode' });
+    const submitted = await submitDeclaration(specFile, {
+      key: 'smoke-bridge',
+      by: 'OpenCode',
+    });
     assert.match(submitted.id, /^stand-/);
     const final = await waitDeclaration(submitted.id, { timeout: 30 });
     assert.equal(final.view.reason, 'final');
@@ -771,7 +868,15 @@ try {
               launch: { args: [] },
               checks: [{ id: 'exit', type: 'process-exit' }],
               artifacts: ['logs', 'world'],
-              ...(worldSource ? { world: { input: { directory: path.join(results, worldSource, 'world') } } } : {}),
+              ...(worldSource
+                ? {
+                    world: {
+                      input: {
+                        directory: path.join(results, worldSource, 'world'),
+                      },
+                    },
+                  }
+                : {}),
             },
           ],
         },
@@ -815,9 +920,18 @@ try {
         path.join(stack, 'stand-bridge-profile.json'),
         JSON.stringify({
           environment: {
-            java: { version: 'fixture', distribution: { sha256: 'a'.repeat(64) } },
-            minecraft: { version: 'fixture', distribution: { sha256: 'b'.repeat(64) } },
-            loader: { version: 'fixture', distribution: { sha256: 'c'.repeat(64) } },
+            java: {
+              version: 'fixture',
+              distribution: { sha256: 'a'.repeat(64) },
+            },
+            minecraft: {
+              version: 'fixture',
+              distribution: { sha256: 'b'.repeat(64) },
+            },
+            loader: {
+              version: 'fixture',
+              distribution: { sha256: 'c'.repeat(64) },
+            },
           },
         }),
       );
@@ -826,7 +940,10 @@ try {
       assert.match(remote.runtimeText(ready), /Стенд через мост отправителя: worker .+: готов/);
 
       // Поставилось через мост, дождались, результаты — в прежнем виде
-      const first = await bridge.recordJob('server', [], { note: 'режим моста', by: 'OpenCode' });
+      const first = await bridge.recordJob('server', [], {
+        note: 'режим моста',
+        by: 'OpenCode',
+      });
       await freezeFixture(first.id);
       const done = await remote.waitJob(first.id, { timeout: 60 });
       assert.equal(done.view.reason, 'final');
@@ -849,7 +966,14 @@ try {
       // Второй wait обязан найти его по исходному ключу без новой отправки.
       const relaySocket = path.join(stack, 'relay.sock');
       const relayTarget = path.join(stack, 'relay.json');
-      fs.writeFileSync(relayTarget, JSON.stringify({ kind: 'bridge', socket: relaySocket, token: bridgeToken }));
+      fs.writeFileSync(
+        relayTarget,
+        JSON.stringify({
+          kind: 'bridge',
+          socket: relaySocket,
+          token: bridgeToken,
+        }),
+      );
       let onHealth;
       let posts = 0,
         hidden = true;
@@ -861,7 +985,13 @@ try {
         const submit = req.method === 'POST' && req.url === '/bridge/jobs';
         if (submit) posts++;
         const forward = request(
-          { socketPath: bridgeSocket, path: req.url, headers: req.headers, method: req.method, agent: false },
+          {
+            socketPath: bridgeSocket,
+            path: req.url,
+            headers: req.headers,
+            method: req.method,
+            agent: false,
+          },
           (up) => {
             if (submit) {
               up.resume();
@@ -890,7 +1020,10 @@ try {
       await new Promise((resolve) => relay.listen(relaySocket, resolve));
       try {
         process.env.TFC_STAND_TARGET = relayTarget;
-        const raced = await bridge.recordJob('server', [], { note: 'отмена во время подготовки', by: 'OpenCode' });
+        const raced = await bridge.recordJob('server', [], {
+          note: 'отмена во время подготовки',
+          by: 'OpenCode',
+        });
         await freezeFixture(raced.id);
         let cancellation;
         onHealth = async () => {
@@ -902,7 +1035,10 @@ try {
         assert.equal(stopped.view.job.state, 'cancelled');
         assert.equal(stopped.view.job.standaloneId, null);
         assert.equal(posts, 0);
-        const lost = await bridge.recordJob('server', [], { note: 'потерянный ответ', by: 'OpenCode' });
+        const lost = await bridge.recordJob('server', [], {
+          note: 'потерянный ответ',
+          by: 'OpenCode',
+        });
         await freezeFixture(lost.id);
         await assert.rejects(bridge.waitJob(lost.id, { timeout: 0 }), /постановка не подтверждена/);
         assert.equal(posts, 1);
@@ -911,7 +1047,10 @@ try {
         hidden = false;
         const recovered = await bridge.waitJob(lost.id, { timeout: 60 });
         assert.equal(recovered.view.job.ok, true);
-        const owned = await bridgeRequest(bridgeSocket, { path: '/bridge/jobs', token: bridgeToken });
+        const owned = await bridgeRequest(bridgeSocket, {
+          path: '/bridge/jobs',
+          token: bridgeToken,
+        });
         assert.deepEqual(
           owned.jobs.filter((j) => j.note === 'потерянный ответ').map((j) => j.id),
           [recovered.view.job.standaloneId],
@@ -923,13 +1062,20 @@ try {
       }
 
       // Идущее задание: ожидание без итога отвечает ходом (результатов ещё нет), а шаг после него — держится
-      const slow = await bridge.recordJob('server', [], { note: 'медленное', by: 'OpenCode' });
+      const slow = await bridge.recordJob('server', [], {
+        note: 'медленное',
+        by: 'OpenCode',
+      });
       await freezeFixture(slow.id, { java: slowJava });
       const running = await remote.waitJob(slow.id, { timeout: 0 });
       assert.equal(running.view.reason, 'timeout');
       assert.equal(running.local, null);
       assert.match(remote.viewText(running), /Ждать дальше: stand_wait id=/);
-      const held = await bridge.recordJob('server', [], { after: slow.id, note: 'после медленного', by: 'OpenCode' });
+      const held = await bridge.recordJob('server', [], {
+        after: slow.id,
+        note: 'после медленного',
+        by: 'OpenCode',
+      });
       const waitingStep = await remote.waitJob(held.id, { timeout: 0 });
       assert.equal(waitingStep.view.reason, 'timeout');
       assert.equal(waitingStep.view.job.standaloneId, null);
@@ -949,12 +1095,19 @@ try {
       assert.match(summary(restarted), new RegExp(`мир: копия ${first.id}`));
 
       // Непринятое прошлое задание снимает следующий шаг без постановки в worker
-      const failed = await bridge.recordJob('server', [], { note: 'провальный', by: 'OpenCode' });
+      const failed = await bridge.recordJob('server', [], {
+        note: 'провальный',
+        by: 'OpenCode',
+      });
       await freezeFixture(failed.id, { java: failJava });
       const bad = await remote.waitJob(failed.id, { timeout: 60 });
       assert.equal(bad.view.job.state, 'done');
       assert.equal(bad.view.job.ok, false);
-      const next = await remote.submit('server', [], { after: failed.id, note: 'после провала', by: 'OpenCode' });
+      const next = await remote.submit('server', [], {
+        after: failed.id,
+        note: 'после провала',
+        by: 'OpenCode',
+      });
       const dropped = await remote.waitJob(next.id, { timeout: 30 });
       assert.equal(dropped.view.job.state, 'cancelled');
       assert.match(dropped.view.job.error, new RegExp(`предыдущее задание ${failed.id} не прошло \\(done, код 1\\)`));
@@ -966,7 +1119,11 @@ try {
       const unreachable = path.join(stack, 'target-unreachable.json');
       fs.writeFileSync(
         unreachable,
-        JSON.stringify({ kind: 'bridge', socket: path.join(stack, 'нет.sock'), token: bridgeToken }),
+        JSON.stringify({
+          kind: 'bridge',
+          socket: path.join(stack, 'нет.sock'),
+          token: bridgeToken,
+        }),
       );
       process.env.TFC_STAND_TARGET = unreachable;
       const away = await remote.runtimeStatusRemote();
@@ -989,7 +1146,11 @@ try {
     const missingTarget = path.join(stack, 'target-missing.json');
     fs.writeFileSync(
       missingTarget,
-      JSON.stringify({ kind: 'bridge', socket: path.join(stack, 'нет.sock'), token: bridgeToken }),
+      JSON.stringify({
+        kind: 'bridge',
+        socket: path.join(stack, 'нет.sock'),
+        token: bridgeToken,
+      }),
     );
     process.env.TFC_STAND_TARGET = missingTarget;
     await assert.rejects(() => listDeclarations(), /Мост отправителя недоступен/);

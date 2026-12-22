@@ -11,6 +11,7 @@ import { builtinModules } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defaultRoot } from './repo-root.mjs';
 
 const readJson = (file) => {
   try {
@@ -24,11 +25,7 @@ const readJson = (file) => {
  *  - в композиции tfc-plans скрипт лежит в `<root>/scripts/` — корень родитель папки со скриптом;
  *  - в самостоятельном клоне `@tfc/scripts` скрипт лежит в корне — корень совпадает с папкой скрипта.
  *  Явный параметр `--root <каталог>` важнее определения по умолчанию. */
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PARENT = path.dirname(HERE);
-const parentManifest = readJson(path.join(PARENT, 'package.json'));
-const compositionDefault = Array.isArray(parentManifest?.workspaces) && parentManifest.workspaces.includes('scripts');
-let ROOT = compositionDefault ? PARENT : HERE;
+let ROOT = defaultRoot(import.meta.url);
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--root' && args[i + 1]) {
@@ -42,11 +39,20 @@ for (let i = 0; i < args.length; i++) {
  *  после перехода (#904) может не содержать исходников scripts. */
 const rootName = readJson(path.join(ROOT, 'package.json'))?.name;
 const standalone = rootName === '@tfc/scripts' && !fs.existsSync(path.join(ROOT, 'scripts', 'package.json'));
+const scriptsSource = fs.existsSync(path.join(ROOT, 'scripts', 'package.json'));
 const RAW_PACKAGES = [
-  { name: 'сайт', dirs: ['src', 'vite.config.ts'], pkg: '.' },
+  {
+    name: 'сайт',
+    dirs: ['src', 'vite.config.ts', ...(!standalone && !scriptsSource ? ['scripts'] : [])],
+    pkg: '.',
+  },
   standalone
     ? { name: '@tfc/scripts', dirs: ['.'], pkg: '.' }
-    : { name: '@tfc/scripts', dirs: ['scripts'], pkg: 'scripts' },
+    : {
+        name: '@tfc/scripts',
+        dirs: scriptsSource ? ['scripts'] : [],
+        pkg: 'scripts',
+      },
   {
     name: '@tfc/pack-server',
     dirs: ['server/pack-server'],

@@ -145,6 +145,7 @@ export function indexLockStatus(repo) {
 
 /** Вызывается только под flock очереди; подозрительную или занятую блокировку не трогаем. */
 export function recoverIndexLock(repo, queue) {
+  if (process.env.TFC_QUEUE_SCRIPTS_DIR) throw new Error('Для установленного Scripts Git recovery не применяется');
   const status = runtimeStatus(repo, { refresh: true });
   const lock = status.indexLock;
   if (!lock || lock.error || !lock.regular || lock.size !== 0 || lock.ageSeconds < 3600 || lock.gitProcesses.length)
@@ -262,6 +263,7 @@ function withQueueLock(repo, queue) {
  * Ни одного reset --hard и ни одного удаления локальной работы.
  */
 export function updateRuntimeLocked(repo, queue) {
+  if (process.env.TFC_QUEUE_SCRIPTS_DIR) throw new Error('Для установленного Scripts Git update запрещён');
   const status = runtimeStatus(repo, { refresh: true });
   if (status.error) throw new Error(`Не удалось проверить checkout: ${status.error}`);
   if (status.indexLock)
@@ -360,6 +362,8 @@ function waitWorker(queue, upstream, sinceIso, waitSec) {
  * дождаться нового worker.head. Если cron успел поднять исполнителя раньше нас — повторяем круг.
  */
 export function updateRuntime(repo, queue, { waitSec = 180, attempts = 4, stopTimeoutSec = 15 } = {}) {
+  if (process.env.TFC_QUEUE_SCRIPTS_DIR)
+    throw new Error('Установленный Scripts обновляет только владелец, закреплённым релизом');
   fs.mkdirSync(queue, { recursive: true });
   const startedAt = new Date().toISOString();
   if (
@@ -425,6 +429,8 @@ export function updateRuntime(repo, queue, { waitSec = 180, attempts = 4, stopTi
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const argv = process.argv.slice(2);
+  if (SELF.includes('/node_modules/@tfc/scripts/'))
+    throw new Error('Для установленного Scripts используйте stand-queue runtime; Git update/recovery запрещён');
   const repo = process.cwd();
   const queue = process.env.TFC_STAND_QUEUE ?? path.join(process.env.HOME, 'tfc-stand/queue');
   try {

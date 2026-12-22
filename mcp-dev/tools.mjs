@@ -4,6 +4,7 @@
  * с confirm=true. Ответ — короткий русский текст.
  */
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import { cacheDirectory } from '../cache-directory.mjs';
@@ -32,12 +33,43 @@ function repoRoot() {
   }
 }
 
-/** Файл инструмента в корне репозитория: scripts/<name> в композиции или <name> в самостоятельном пакете. */
+/** Источник инструмента определяется манифестом и lock именно целевого checkout. */
 function repoFile(root, name) {
-  const composed = path.join(root, 'scripts', name);
-  if (fs.existsSync(composed)) return composed;
-  const standalone = path.join(root, name);
-  return fs.existsSync(standalone) ? standalone : null;
+  const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  try {
+    const localRoot = fs.realpathSync(root);
+    const manifestFile = path.join(localRoot, 'package.json');
+    const manifest = json(manifestFile);
+    const ws = Array.isArray(manifest.workspaces) ? manifest.workspaces : (manifest.workspaces?.packages ?? []);
+    if (manifest.name === '@tfc/scripts') {
+      const file = path.join(localRoot, name);
+      return fs.existsSync(file) && fs.realpathSync(file) === file ? file : null;
+    }
+    if (ws.includes('scripts')) {
+      const composed = path.join(localRoot, 'scripts', name);
+      if (json(path.join(localRoot, 'scripts/package.json')).name !== '@tfc/scripts') return null;
+      return fs.existsSync(composed) && fs.realpathSync(composed) === composed ? composed : null;
+    }
+    const spec = manifest.dependencies?.['@tfc/scripts'] ?? manifest.devDependencies?.['@tfc/scripts'];
+    if (!spec) {
+      const owned = path.join(localRoot, name);
+      return fs.existsSync(owned) && fs.realpathSync(owned) === owned ? owned : null;
+    }
+    const lock = json(path.join(localRoot, 'package-lock.json'));
+    const pkgDir = path.join(localRoot, 'node_modules/@tfc/scripts');
+    // Не используем поиск в родительской папке и чужой node_modules; npm ci ставится в данном worktree.
+    if (fs.realpathSync(pkgDir) !== pkgDir) return null;
+    const pkg = json(path.join(pkgDir, 'package.json'));
+    const pin = lock.packages?.['node_modules/@tfc/scripts'];
+    const rootPin =
+      lock.packages?.['']?.dependencies?.['@tfc/scripts'] ?? lock.packages?.['']?.devDependencies?.['@tfc/scripts'];
+    if (rootPin !== spec || pkg.name !== '@tfc/scripts' || pin?.version !== pkg.version || !pin.integrity || pin.link)
+      return null;
+    const entry = fs.realpathSync(createRequire(manifestFile).resolve(`@tfc/scripts/${name.replace(/\.mjs$/, '')}`));
+    return entry.startsWith(pkgDir + path.sep) ? entry : null;
+  } catch {
+    return null;
+  }
 }
 
 function git(args, cwd) {
@@ -86,7 +118,7 @@ function lintGate(root, wt, branch, gate) {
   const base = gate === 'commit' ? { ok: true, out: 'HEAD' } : git(['merge-base', 'main', branch], root);
   if (!base.ok) return ['Не удалось определить базу проверок'];
   const runner = repoFile(wt, 'quality-check.mjs');
-  if (!runner) return ['Нет quality-check.mjs — обновите ветку из main'];
+  if (!runner) return ['Нет точного quality-check.mjs — выполните npm ci в данном ворктри или обновите ветку из main'];
   const r = runBin(process.execPath, [runner, '--base', base.out, '--gate', gate], wt);
   return r.ok ? [] : [`Проверки CI:\n${r.out}\n${r.err}`];
 }
@@ -221,7 +253,8 @@ function worktreeAdd(a) {
     `Создано: ворктри .claude/worktrees/${name}, ветка ${branch}. Работай только в нём.`,
     previewHint(root, worktreeDir(root, name), name),
     sub,
-    linkWorkspaces(worktreeDir(root, name)),
+    linkWorkspaces(worktreeDir(root, name)) ||
+      'Workspace-ссылки не нужны: установите зависимости npm ci в данном ворктри.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -348,6 +381,26 @@ function convertedSubmodulePaths(root, before, candidate, wt) {
   });
 }
 
+/** Снятие gitlink не должно смешивать новый каталог с прежней рабочей копией. */
+function retiredSubmoduleProblem(root, candidate) {
+  const tree = git(['ls-tree', '-r', '-z', 'HEAD'], root);
+  if (!tree.ok) return 'Не удалось прочитать текущие gitlink перед слиянием';
+  const paths = tree.out.split('\0').flatMap((entry) => {
+    const match = /^160000 commit [a-f0-9]+\t(.+)$/s.exec(entry);
+    return match ? [match[1]] : [];
+  });
+  for (const rel of paths) {
+    const entry = git(['--literal-pathspecs', 'ls-tree', '-z', candidate, '--', rel], root);
+    if (!entry.ok) return `Не удалось проверить снятие gitlink ${rel}`;
+    if (/^160000 commit /.test(entry.out)) continue;
+    const old = path.join(root, rel);
+    const stat = fs.lstatSync(old, { throwIfNoEntry: false });
+    if (stat && (!stat.isDirectory() || fs.readdirSync(old).length))
+      return `${rel}: прежний checkout/данные ещё существуют. Сохраните их и используйте отдельную чистую копию для миграции gitlink.`;
+  }
+  return '';
+}
+
 /** Только rename: даже неизвестные файлы и .git не теряются при переходе и при неудачном init. */
 function archiveConvertedFolders(root, converted, stage, backups) {
   let batch;
@@ -388,7 +441,12 @@ function ship(a) {
   const lint = lintGate(root, wt, branch, 'ci');
   if (!git(['merge-base', '--is-ancestor', 'main', branch], root).ok)
     lint.push('Ветка отстала от main — влейте main в ворктри и повторите проверки до сдачи');
-  for (const p of [submodulesPointerProblem(root, wt, branch), submodulesLocalProblem(wt)]) if (p) lint.push(p);
+  for (const p of [
+    submodulesPointerProblem(root, wt, branch),
+    submodulesLocalProblem(wt),
+    retiredSubmoduleProblem(root, branch),
+  ])
+    if (p) lint.push(p);
   const plan = [
     `Сдача ворктри ${wtName} (ветка ${branch}):`,
     `  1) git merge --no-ff ${branch} -m "Слияние ${branch}: ${subj}"`,
@@ -539,7 +597,8 @@ function hooksSmoke(a) {
   if (name && !validName(name)) throw new Error('worktree — kebab-case');
   if (name && !fs.existsSync(from)) throw new Error(`Ворктри ${name} нет`);
   const runner = repoFile(from, 'git-hooks-smoke.mjs');
-  if (!runner) throw new Error('Нет git-hooks-smoke.mjs — обновите ветку из main');
+  if (!runner)
+    throw new Error('Нет точного git-hooks-smoke.mjs — выполните npm ci в данном ворктри или обновите ветку из main');
   const dir = cacheDirectory('hooks');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `protocol-${new Date().toISOString().replace(/[:.]/g, '-')}.md`);
@@ -568,7 +627,7 @@ export const TOOLS = [
   {
     name: 'worktree_add',
     description:
-      'Create a worktree .claude/worktrees/<name> + branch <type>/<name> from main (refuses if main is dirty or not on main). Links the @tfc/* workspace packages to the worktree code.',
+      'Create a worktree .claude/worktrees/<name> + branch <type>/<name> from main (refuses if main is dirty or not on main). Links only declared source workspaces; released packages require npm ci in that worktree.',
     inputSchema: {
       type: 'object',
       properties: {

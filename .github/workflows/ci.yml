@@ -34,8 +34,8 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/consumer"
           cd "$RUNNER_TEMP/consumer"
-          npm init -y >/dev/null
-          npm install --no-audit --no-fund "$archive"
+          printf '%s\n' '{"name":"tfc-scripts-runtime","version":"0.0.0","private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund "$archive"
           node --input-type=module -e "
             const pkg = await import('@tfc/scripts/cache-directory');
             if (typeof pkg.cacheDirectory !== 'function') throw new Error('cacheDirectory не загрузился');
@@ -48,6 +48,17 @@ jobs:
           "
           node node_modules/@tfc/scripts/ui/classes.mjs --help >/dev/null
           node node_modules/@tfc/scripts/mcp-call.mjs tfc-pack item_get --schema >/dev/null
+          node "$GITHUB_WORKSPACE/.github/scripts/runtime-manifest.mjs" "$archive" "$PWD" "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          sha256sum tfc-scripts-*.tgz tfc-scripts-runtime-package*.json > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: scripts-candidate
+          path: |
+            ${{ runner.temp }}/tfc-scripts-*.tgz
+            ${{ runner.temp }}/tfc-scripts-runtime-package*.json
+            ${{ runner.temp }}/SHA256SUMS
+          if-no-files-found: error
 
   integration:
     name: Paired clean site consumer

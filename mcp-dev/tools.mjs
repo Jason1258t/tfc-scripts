@@ -128,7 +128,17 @@ function registeredWorktrees(root) {
  */
 function resolveWorktree(root, name, worktreePath) {
   const wt = registeredWorktrees(root);
-  const byPath = new Map(wt.map((w) => [fs.realpathSync(w.path), w]));
+  const byPath = new Map(
+    wt.map((w) => {
+      try {
+        return [fs.realpathSync(w.path), w];
+      } catch (error) {
+        // Пропавшая чужая запись остаётся в Git; её путь не нужно разыменовывать.
+        if (error.code !== 'ENOENT') throw error;
+        return [path.resolve(w.path), w];
+      }
+    }),
+  );
   const byBasename = new Map(wt.map((w) => [path.basename(w.path), w]));
   const byBranch = new Map(wt.map((w) => [w.branch, w]));
 
@@ -141,7 +151,7 @@ function resolveWorktree(root, name, worktreePath) {
   }
 
   const standard = worktreeDir(root, name);
-  if (fs.existsSync(standard)) return { dir: standard, name };
+  if (fs.existsSync(standard) && byPath.has(fs.realpathSync(standard))) return { dir: standard, name };
 
   if (byBasename.has(name)) return { dir: byBasename.get(name).path, name: path.basename(name) };
   const branchName = [...BRANCH_TYPES, ''].map((t) => (t ? `${t}/${name}` : name)).find((b) => byBranch.has(b));
@@ -498,6 +508,10 @@ function worktreeRemove(a) {
         `Сначала перенеси сессию в основную папку (session.move в ${root}), затем повтори worktree_remove.`,
     );
   const branch = currentBranch(wt);
+  const status = git(['status', '--porcelain'], wt);
+  if (!status.ok || status.out) throw new Error(`Ворктри ${wtName} содержит незакоммиченное`);
+  if (!branch || !git(['merge-base', '--is-ancestor', 'HEAD', 'main'], wt).ok)
+    throw new Error(`Ворктри ${wtName} не слит в main`);
   releaseSubmodules(wt);
   const r = git(['worktree', 'remove', wt], root);
   if (!r.ok) throw new Error(r.err || r.out);

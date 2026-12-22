@@ -7,15 +7,32 @@ import { createHash } from 'node:crypto';
 import { readSubmodules } from './repo-submodules.mjs';
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const CODE_PATHS = ['scripts', 'packages', 'server', 'package.json', 'package-lock.json'];
-const codePath = (name) => CODE_PATHS.some((part) => name === part || name.startsWith(`${part}/`));
+
+/** Раскладка исходников: композиция сайта (scripts/, server/, packages/) или самостоятельный пакет @tfc/scripts. */
+function layoutOf(repo) {
+  let pkg;
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
+  } catch {
+    pkg = null;
+  }
+  const standalone = pkg?.name === '@tfc/scripts' && !fs.existsSync(path.join(repo, 'scripts', 'package.json'));
+  return { standalone };
+}
+
+const codePath = (name, standalone) =>
+  standalone
+    ? !name.startsWith('.git/') && name !== '.git' && !name.startsWith('node_modules/')
+    : CODE_PATHS.some((part) => name === part || name.startsWith(`${part}/`));
 
 /** Подмодули исходников должны быть заполнены, иначе git ls-files пропустит их без ошибки. */
-function codeRepositories(repo) {
+function codeRepositories(repo, standalone) {
   const found = [{ path: '', dir: repo }];
+  if (standalone) return found;
   const walk = (root, prefix = '') => {
     for (const sub of readSubmodules(root)) {
       const rel = prefix ? `${prefix}/${sub.path}` : sub.path;
-      if (!codePath(rel)) continue;
+      if (!codePath(rel, false)) continue;
       const dir = path.join(root, sub.path);
       let actual;
       try {
@@ -36,12 +53,14 @@ function codeRepositories(repo) {
   return found;
 }
 
-const repositoryState = ({ path: rel, dir }) => ({
+const repositoryState = ({ path: rel, dir }, standalone) => ({
   path: rel,
-  head: execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  head: execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], {
+    encoding: 'utf8',
+  }).trim(),
   status: execFileSync(
     'git',
-    ['-C', dir, 'status', '--porcelain', '--untracked-files=all', '--', ...(!rel ? CODE_PATHS : [])],
+    ['-C', dir, 'status', '--porcelain', '--untracked-files=all', '--', ...(!rel && !standalone ? CODE_PATHS : [])],
     {
       encoding: 'utf8',
     },
@@ -51,19 +70,20 @@ const repositoryState = ({ path: rel, dir }) => ({
 export function freezeCode(repo) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tfc-stand-code-'));
   try {
-    const repositories = codeRepositories(repo);
-    const states = repositories.map(repositoryState);
+    const { standalone } = layoutOf(repo);
+    const repositories = codeRepositories(repo, standalone);
+    const states = repositories.map((r) => repositoryState(r, standalone));
     // Tracked-файлы берём по каждому репозиторию кода: `ls-files --recurse-submodules` по составному репозиторию
     // с pathspec не разворачивает подмодули и выдаёт их gitlink-записи (scripts, server, …), которые не файлы.
     const subPaths = new Set(repositories.map(({ path: rel }) => rel).filter(Boolean));
     const tracked = repositories.flatMap(({ path: rel, dir: root }) =>
-      execFileSync('git', ['-C', root, 'ls-files', '-z', '--cached', ...(!rel ? CODE_PATHS : [])], {
+      execFileSync('git', ['-C', root, 'ls-files', '-z', '--cached', ...(!rel && !standalone ? CODE_PATHS : [])], {
         encoding: 'utf8',
       })
         .split('\0')
         .filter(Boolean)
         .map((name) => (rel ? `${rel}/${name}` : name))
-        .filter((name) => codePath(name) && !subPaths.has(name)),
+        .filter((name) => codePath(name, standalone) && !subPaths.has(name)),
     );
     // --recurse-submodules нельзя совмещать с --others: незакоммиченные файлы читаем отдельно в каждом репозитории.
     const untracked = repositories.flatMap(({ path: rel, dir: root }) =>
@@ -71,10 +91,11 @@ export function freezeCode(repo) {
         .split('\0')
         .filter(Boolean)
         .map((name) => (rel ? `${rel}/${name}` : name))
-        .filter(codePath),
+        .filter((name) => codePath(name, standalone)),
     );
     const files = [...tracked, ...untracked];
     const manifest = {
+      layout: standalone ? 'standalone' : 'composition',
       head: states[0].head,
       repositories: states,
       files: [],
@@ -91,7 +112,7 @@ export function freezeCode(repo) {
     for (const entry of manifest.files)
       if (hash(path.join(repo, entry.path)) !== entry.sha256)
         throw new Error('Исходники менялись при подготовке runtime; повторите постановку');
-    if (JSON.stringify(repositories.map(repositoryState)) !== JSON.stringify(states))
+    if (JSON.stringify(repositories.map((r) => repositoryState(r, standalone))) !== JSON.stringify(states))
       throw new Error('Состояние репозиториев менялось при подготовке runtime; повторите постановку');
     fs.writeFileSync(path.join(dir, 'stand-code.json'), JSON.stringify(manifest));
     return { dir, manifest };
@@ -102,10 +123,13 @@ export function freezeCode(repo) {
 }
 export function installCode(source, dest, repo) {
   const manifest = JSON.parse(fs.readFileSync(path.join(source, 'stand-code.json')));
+  const standalone = manifest.layout === 'standalone';
   for (const file of manifest.files) {
     if (
-      !/^(scripts|packages|server)\/|^package(?:-lock)?\.json$/.test(file.path) ||
-      file.path.split('/').includes('..')
+      file.path.startsWith('/') ||
+      file.path.startsWith('\\') ||
+      file.path.split('/').some((part) => !part || part === '.' || part === '..') ||
+      (!standalone && !/^(scripts|packages|server)\/|^package(?:-lock)?\.json$/.test(file.path))
     )
       throw new Error('Недопустимый путь исходника');
     const from = path.join(source, file.path);
@@ -135,7 +159,7 @@ export function installCode(source, dest, repo) {
     scripts: 'scripts',
     'pack-server': 'server/pack-server',
   })) {
-    const local = path.join(dest, folder);
+    const local = standalone && name === 'scripts' ? dest : path.join(dest, folder);
     const source = fs.existsSync(local)
       ? local
       : fs.realpathSync(path.join(dependencies, 'node_modules', '@tfc', name));
@@ -152,7 +176,11 @@ export function installCode(source, dest, repo) {
     fs.realpathSync(path.join(dependencies, 'node_modules/@tfc/minecraft-stand')),
     path.join(modules, '@tfc', 'minecraft-stand'),
   );
-  return { head: manifest.head, sha256: hash(path.join(dest, 'stand-code.json')), source: 'worktree' };
+  return {
+    head: manifest.head,
+    sha256: hash(path.join(dest, 'stand-code.json')),
+    source: 'worktree',
+  };
 }
 
 /** Полный список байтов пользовательских JAR, overlay и входного мира. */

@@ -41,6 +41,7 @@ import { PARTIAL_NAMESPACES, writeBlockModels } from './mods/block-models.mjs';
 import { MC_VERSION, platformAssets } from './mods/platform-assets.mjs';
 import { MODS as MCP_MODS } from './mcp/data.mjs';
 import { PACK_MODS } from './pack-cache.mjs';
+import { defaultRoot } from './repo-root.mjs';
 import { platform, setPlatformAssets } from './mcp/jars.mjs';
 import { hiddenItems } from './mods/visibility/index.mjs';
 import { openJar } from './mods/zipfile.mjs';
@@ -80,7 +81,9 @@ const UI_TEXTURES = [
   'minecraft:item/chest_minecart',
 ];
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_PACK_ROOT', 'TFC_SITE_ROOT'],
+});
 export const DEFAULT_MODS = PACK_MODS;
 export const DEFAULT_OUT = path.join(ROOT, 'public');
 export const DEFAULT_CACHE = path.join(ROOT, '.cache');
@@ -687,10 +690,22 @@ export async function buildMods({
   // сразу после ванили. Версия — из снимка сборки, локально — из NeoForge platform аддонов.
   const loader = neoforge ?? platform()?.version ?? null;
   const loaderJar = loader
-    ? (await platformAssets({ cacheDir, mc: MC_VERSION, neoforge: loader, minecraft: false, log })).neoforge
+    ? (
+        await platformAssets({
+          cacheDir,
+          mc: MC_VERSION,
+          neoforge: loader,
+          minecraft: false,
+          log,
+        })
+      ).neoforge
     : null;
   const loaderData = loaderJar && prepareJar(loaderJar);
-  if (loaderData) dataDirs.push({ dir: loaderData.data, source: path.basename(loaderJar, '.jar') });
+  if (loaderData)
+    dataDirs.push({
+      dir: loaderData.data,
+      source: path.basename(loaderJar, '.jar'),
+    });
   else log('теги NeoForge (c:*) не прочитаны: версия загрузчика неизвестна или jar не скачался');
   // Сначала сам jar, за ним вложенные в него моды; один и тот же вложенный jar из разных бандлов — один раз
   const nestedSeen = new Set();
@@ -736,7 +751,11 @@ export async function buildMods({
     log(`  объёмные иконки: jar для генератора — из ${MCP_MODS}, а сборка — из ${MODS_DIR} (задайте TFC_MODS_DIR)`);
   // Ресурсы Minecraft и NeoForge без сборки аддона (сервер сборки) — скачать
   if (!platform()) setPlatformAssets(await platformAssets({ cacheDir, mc: MC_VERSION, neoforge, log }));
-  const icons3d = makeRenderer({ findAsset, outIcons: OUT_ICONS, cacheDir: CACHE });
+  const icons3d = makeRenderer({
+    findAsset,
+    outIcons: OUT_ICONS,
+    cacheDir: CACHE,
+  });
   const items = [];
   const seen = new Set();
 
@@ -980,7 +999,12 @@ export async function buildMods({
   return {
     items: items.length,
     icons: copied.size,
-    render: { drawn: st.drawn, cached: st.cached, failed: st.failed, code: st.code },
+    render: {
+      drawn: st.drawn,
+      cached: st.cached,
+      failed: st.failed,
+      code: st.code,
+    },
   };
 }
 

@@ -9,13 +9,16 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { mergeLiquidFuels } from '@tfc/core/liquidFuel';
 import { matchFilter } from '@tfc/core/recipeFilter';
 import { collectRefs } from '@tfc/core/recipeRefs';
 import { PACK_MODS } from '../pack-cache.mjs';
+import { defaultRoot } from '../repo-root.mjs';
 
-export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+/** Корень проекта/пакета: TFC_PACK_ROOT, композиция tfc-plans, установленный пакет или самостоятельный клон. */
+export const ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_PACK_ROOT', 'TFC_SITE_ROOT'],
+});
 
 /** Корень основной копии репозитория, если мы в git worktree (там нет собранного public/), иначе ROOT */
 function packRoot() {
@@ -30,7 +33,7 @@ function packRoot() {
   }
 }
 
-const BASE = process.env.TFC_PACK_ROOT ?? packRoot();
+const BASE = packRoot();
 /** Данные сайта (npm run mods / kubejs); на сервере сборки — свои папки через переменные */
 export const PUBLIC = process.env.TFC_PUBLIC_DIR ?? path.join(BASE, 'public');
 /** Jar сборки — копия снимка вне репозитория (npm run pack:fetch, scripts/pack-cache.mjs) или TFC_MODS_DIR */
@@ -142,13 +145,21 @@ export const tags = () =>
       ops.set(key, [...(ops.get(key) ?? []), o]);
     }
     const byKey = new Map();
-    for (const t of raw?.tags ?? []) byKey.set(tagKey(t.k, t.i), { ...t, ops: ops.get(tagKey(t.k, t.i)) ?? [] });
+    for (const t of raw?.tags ?? [])
+      byKey.set(tagKey(t.k, t.i), {
+        ...t,
+        ops: ops.get(tagKey(t.k, t.i)) ?? [],
+      });
     for (const [key, list] of ops) {
       if (byKey.has(key)) continue;
       const [k, i] = key.split('|');
       byKey.set(key, { i, k, s: [], ops: list });
     }
-    const cat = { byKey, fluids: new Map((raw?.fluids ?? []).map((f) => [f.i, f])), memberOf: new Map() };
+    const cat = {
+      byKey,
+      fluids: new Map((raw?.fluids ?? []).map((f) => [f.i, f])),
+      memberOf: new Map(),
+    };
     // Обратный индекс: значение (с раскрытием вложенных тегов) → теги, где оно состоит
     for (const t of byKey.values())
       for (const v of flattenTag(cat, t.k, directMembers(t))) {
@@ -234,7 +245,11 @@ export function datapackRecipe(file, text) {
     return null;
   }
   if (!j || typeof j !== 'object') return null;
-  return { i: `${m[1]}:${m[2]}`, t: typeof j.type === 'string' ? j.type : '', j };
+  return {
+    i: `${m[1]}:${m[2]}`,
+    t: typeof j.type === 'string' ? j.type : '',
+    j,
+  };
 }
 
 /**
@@ -272,7 +287,14 @@ export const recipes = (site = null) =>
         list.push(rec);
         indexRecipe(rec, byOutput, byInput);
       }
-      return { list, byId: new Map(list.map((r) => [r.i, r])), byOutput, byInput, rules, kubejs };
+      return {
+        list,
+        byId: new Map(list.map((r) => [r.i, r])),
+        byOutput,
+        byInput,
+        rules,
+        kubejs,
+      };
     },
     [site],
   );

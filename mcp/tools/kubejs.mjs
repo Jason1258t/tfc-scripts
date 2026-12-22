@@ -24,7 +24,8 @@ function packRoot() {
 }
 
 export const KUBEJS =
-  process.env.TFC_KUBEJS_DIR ?? path.join(process.env.TFC_PACK_ROOT ?? packRoot(), 'instance', 'kubejs');
+  process.env.TFC_KUBEJS_DIR ??
+  path.join(process.env.TFC_PACK_ROOT ?? process.env.TFC_SITE_ROOT ?? packRoot(), 'instance', 'kubejs');
 
 const FOLDERS = ['server_scripts', 'startup_scripts', 'client_scripts', 'data', 'assets'];
 const SCRIPT_FOLDERS = new Set(['server_scripts', 'startup_scripts', 'client_scripts']);
@@ -108,7 +109,9 @@ function findFile(p) {
   if (exact) return { file: exact };
   const tail = all.filter((f) => f.rel.endsWith(`/${want}`));
   if (tail.length === 1) return { file: tail[0] };
-  return { candidates: tail.length ? tail : all.filter((f) => f.rel.includes(want)) };
+  return {
+    candidates: tail.length ? tail : all.filter((f) => f.rel.includes(want)),
+  };
 }
 
 // ---------------------------------------------------------------- что разобрал kubejs.json
@@ -130,14 +133,23 @@ function parsed() {
   };
   for (const r of k?.rules ?? []) add(r.file, r.line, { group: 'rules', kind: r.kind, text: ruleText(r) });
   for (const r of k?.recipes ?? []) {
-    if (r.k) add(r.k.file, r.k.line, { group: 'recipes', kind: 'recipe', text: `${r.i} [${r.t ?? '?'}]` });
+    if (r.k)
+      add(r.k.file, r.k.line, {
+        group: 'recipes',
+        kind: 'recipe',
+        text: `${r.i} [${r.t ?? '?'}]`,
+      });
     else if (r.s?.startsWith('kubejs/') && r.s.endsWith('/data')) {
       // «kubejs/pack/data» + id «ns:path» → pack/data/ns/recipe(s)/path.json — какая из папок, решаем по диску
       const layer = r.s.split('/')[1];
       const [ns, p] = r.i.split(':');
       const variants = ['recipe', 'recipes'].map((d) => `${layer}/data/${ns}/${d}/${p}.json`);
       const file = variants.find((v) => fs.existsSync(path.join(KUBEJS, v))) ?? variants[0];
-      add(file, 0, { group: 'recipes', kind: 'data', text: `${r.i} [${r.t ?? '?'}]` });
+      add(file, 0, {
+        group: 'recipes',
+        kind: 'data',
+        text: `${r.i} [${r.t ?? '?'}]`,
+      });
     }
   }
   for (const t of k?.tags ?? [])
@@ -147,7 +159,11 @@ function parsed() {
       text: `${t.k} #${t.tag} ${t.op}${t.v?.length ? ` ${short(t.v.join(', '), 120)}` : ''}`,
     });
   for (const it of k?.items ?? [])
-    add(it.file, it.line, { group: 'items', kind: 'item', text: `${it.id}${it.type ? ` [${it.type}]` : ''}` });
+    add(it.file, it.line, {
+      group: 'items',
+      kind: 'item',
+      text: `${it.id}${it.type ? ` [${it.type}]` : ''}`,
+    });
   indexCache = { src: k, value: { k, byFile } };
   return indexCache.value;
 }
@@ -158,7 +174,15 @@ function ruleText(r) {
   return `${r.kind} ${f}: ${r.from ?? '?'} → ${r.to ?? '?'}`;
 }
 
-const MARK = { remove: '−', replaceInput: '~', replaceOutput: '~', recipe: '+', data: '+', tag: '#', item: '@' };
+const MARK = {
+  remove: '−',
+  replaceInput: '~',
+  replaceOutput: '~',
+  recipe: '+',
+  data: '+',
+  tag: '#',
+  item: '@',
+};
 const LEGEND = 'Пометки: − remove, ~ replaceInput/Output, + рецепт, # тег, @ свой предмет (по public/kubejs.json).';
 
 /** Сколько чего разобрано из файла: «правил 3, рецептов 12» */
@@ -389,7 +413,11 @@ export const TOOLS = [
       'Pack KubeJS files with line counts and parsed rules/recipes/tags/items; warns on stale parse. Default scripts; folder/path selects data/assets.',
     inputSchema: {
       type: 'object',
-      properties: { ...where, limit: { type: 'integer' }, offset: paging.offset },
+      properties: {
+        ...where,
+        limit: { type: 'integer' },
+        offset: paging.offset,
+      },
     },
     handler: kubejsFiles,
   },
@@ -401,7 +429,10 @@ export const TOOLS = [
       type: 'object',
       properties: {
         query: str('words (all on one line); «a|b» — any of; regex with regex=true'),
-        regex: { type: 'boolean', description: 'query is a regular expression (case-insensitive)' },
+        regex: {
+          type: 'boolean',
+          description: 'query is a regular expression (case-insensitive)',
+        },
         context: num('neighbouring lines before and after (default 2, max 10)'),
         ...where,
         ...paging,

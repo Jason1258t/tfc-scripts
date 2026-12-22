@@ -40,10 +40,18 @@ export class FirestoreError extends Error {
 }
 
 export async function api(url, init = {}) {
+  if (!DOCS)
+    throw new Error(
+      'Не задан проект Firebase: установите TFC_FIREBASE_PROJECT или положите .firebaserc в корень проекта (TFC_PACK_ROOT/TFC_SITE_ROOT)',
+    );
   const send = async (fresh) =>
     fetch(url, {
       ...init,
-      headers: { Authorization: `Bearer ${await auth(fresh)}`, 'Content-Type': 'application/json', ...init.headers },
+      headers: {
+        Authorization: `Bearer ${await auth(fresh)}`,
+        'Content-Type': 'application/json',
+        ...init.headers,
+      },
     });
   let res = await send(false);
   if (res.status === 401) res = await send(true);
@@ -67,7 +75,11 @@ export async function listAll(collection, mask) {
   do {
     const r = await api(`${DOCS}/${collection}?pageSize=300${m}${pageToken ? `&pageToken=${pageToken}` : ''}`);
     for (const d of r.documents ?? [])
-      out.push({ id: d.name.split('/').pop(), updateTime: d.updateTime, ...fields(d) });
+      out.push({
+        id: d.name.split('/').pop(),
+        updateTime: d.updateTime,
+        ...fields(d),
+      });
     pageToken = r.nextPageToken ?? '';
   } while (pageToken);
   return out;
@@ -115,7 +127,9 @@ export async function writeGuide(id, data, base) {
   const url = `${DOCS}/guides/${id}`;
   const d = await api(`${url}?${pre}`, {
     method: 'PATCH',
-    body: JSON.stringify({ fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, toValue(v)])) }),
+    body: JSON.stringify({
+      fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, toValue(v)])),
+    }),
   });
   const rev = {
     title: data.title,
@@ -126,7 +140,9 @@ export async function writeGuide(id, data, base) {
   };
   await api(`${url}/revisions`, {
     method: 'POST',
-    body: JSON.stringify({ fields: Object.fromEntries(Object.entries(rev).map(([k, v]) => [k, toValue(v)])) }),
+    body: JSON.stringify({
+      fields: Object.fromEntries(Object.entries(rev).map(([k, v]) => [k, toValue(v)])),
+    }),
   });
   guideDocs.reset();
   return d.updateTime;
@@ -136,7 +152,10 @@ const toFields = (data) => Object.fromEntries(Object.entries(data).map(([k, v]) 
 
 /** Новый документ с id от Firestore → { id, updateTime } */
 export async function createDoc(collection, data) {
-  const d = await api(`${DOCS}/${collection}`, { method: 'POST', body: JSON.stringify({ fields: toFields(data) }) });
+  const d = await api(`${DOCS}/${collection}`, {
+    method: 'POST',
+    body: JSON.stringify({ fields: toFields(data) }),
+  });
   return { id: d.name.split('/').pop(), updateTime: d.updateTime };
 }
 

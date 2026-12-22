@@ -38,6 +38,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installCode, freezeCode, describeInputs, verifyCode } from './stand-code.mjs';
+import { compositionRoot, packageRoot } from './repo-root.mjs';
 import { selectSnapshot, verifySnapshot } from './stand-snapshot.mjs';
 import { requestTarget } from '@tfc/minecraft-stand/transport';
 import { runtimeStatus, requireCurrentRuntime, updateRuntime } from './stand-runtime.mjs';
@@ -45,6 +46,14 @@ import { legacyPassport, digest } from '@tfc/minecraft-stand/passport';
 import { createResult } from '@tfc/minecraft-stand/contract';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PKG_ROOT = packageRoot(import.meta.url);
+/** Корень исходников для runtime: композиция сайта или самостоятельный пакет @tfc/scripts. */
+const CODE_ROOT = compositionRoot(PKG_ROOT) ?? PKG_ROOT;
+/** Файл стенда в runtime: в композиции runtime/scripts, в самостоятельном пакете — корень runtime. */
+const runtimeScript = (dir, file) => {
+  const nested = path.join(dir, 'scripts', file);
+  return fs.existsSync(nested) ? nested : path.join(dir, file);
+};
 export const QUEUE = path.resolve(process.env.TFC_STAND_QUEUE ?? path.join(os.homedir(), 'tfc-stand', 'queue'));
 const JOBS = path.join(QUEUE, 'jobs');
 const CURRENT = path.join(QUEUE, 'current.json');
@@ -126,7 +135,7 @@ function events(id, since = 0) {
 }
 
 /** SHA процесса исполнителя отдельно от HEAD checkout: git pull сам по себе код процесса не меняет. */
-const LOADED_RUNTIME = process.env.TFC_STAND_PROFILE ? { head: 'standalone' } : runtimeStatus(path.dirname(HERE));
+const LOADED_RUNTIME = process.env.TFC_STAND_PROFILE ? { head: 'standalone' } : runtimeStatus(CODE_ROOT);
 async function queueRuntime(refresh = false) {
   if (process.env.TFC_STAND_PROFILE) {
     try {
@@ -144,7 +153,7 @@ async function queueRuntime(refresh = false) {
       return { ok: false, standalone: true, error: error.message };
     }
   }
-  const status = runtimeStatus(path.dirname(HERE), { refresh });
+  const status = runtimeStatus(CODE_ROOT, { refresh });
   const worker = readJson(path.join(QUEUE, 'worker.json'));
   let alive = false;
   if (worker?.pid) {
@@ -211,12 +220,12 @@ async function add(spec) {
   if (profile) {
     let frontend =
       !spec.code && sourceJob?.runtime?.frontend
-        ? installCode(path.join(jobDir(sourceJob.id), 'runtime'), path.join(jobDir(id), 'runtime'), path.dirname(HERE))
+        ? installCode(path.join(jobDir(sourceJob.id), 'runtime'), path.join(jobDir(id), 'runtime'), CODE_ROOT)
         : null;
     if (spec.code) {
       const code = fs.realpathSync(spec.code);
       if (!inputs || !code.startsWith(`${fs.realpathSync(inputs)}/`)) throw new Error('Runtime вне входов задания');
-      frontend = installCode(code, path.join(jobDir(id), 'runtime'), path.dirname(HERE));
+      frontend = installCode(code, path.join(jobDir(id), 'runtime'), CODE_ROOT);
     }
     savedRuntime = {
       frontend,
@@ -230,20 +239,16 @@ async function add(spec) {
   } else if (spec.code) {
     const code = fs.realpathSync(spec.code);
     if (!inputs || !code.startsWith(`${fs.realpathSync(inputs)}/`)) throw new Error('Runtime вне входов задания');
-    savedRuntime = installCode(code, path.join(jobDir(id), 'runtime'), path.dirname(HERE));
+    savedRuntime = installCode(code, path.join(jobDir(id), 'runtime'), CODE_ROOT);
   } else {
     const source = spec.retryOf ? readJob(String(spec.retryOf)) : after ? readJob(after) : null;
     if (source?.runtime?.sha256) {
-      savedRuntime = installCode(
-        path.join(jobDir(source.id), 'runtime'),
-        path.join(jobDir(id), 'runtime'),
-        path.dirname(HERE),
-      );
+      savedRuntime = installCode(path.join(jobDir(source.id), 'runtime'), path.join(jobDir(id), 'runtime'), CODE_ROOT);
       savedRuntime.source = source.runtime.source;
     } else {
-      const frozen = freezeCode(path.dirname(HERE));
+      const frozen = freezeCode(CODE_ROOT);
       try {
-        savedRuntime = installCode(frozen.dir, path.join(jobDir(id), 'runtime'), path.dirname(HERE));
+        savedRuntime = installCode(frozen.dir, path.join(jobDir(id), 'runtime'), CODE_ROOT);
       } finally {
         fs.rmSync(frozen.dir, { recursive: true, force: true });
       }
@@ -268,7 +273,10 @@ async function add(spec) {
     createdAt: now(),
     seq: 0,
   });
-  const passport = legacyPassport({ ...saved, workerHead: runtime.worker?.head ?? runtime.head });
+  const passport = legacyPassport({
+    ...saved,
+    workerHead: runtime.worker?.head ?? runtime.head,
+  });
   writeJson(path.join(jobDir(id), 'passport.json'), passport);
   updateJob(id, { passport: { schemaVersion: 1, sha256: digest(passport) } });
   writeJson(path.join(jobDir(id), 'run-inputs.json'), {
@@ -277,7 +285,13 @@ async function add(spec) {
     args: saved.args,
     inputFiles: saved.inputFiles,
   });
-  return { id, position: positionOf(id), current: readJson(CURRENT), runtime: savedRuntime, snapshot: snapshot.id };
+  return {
+    id,
+    position: positionOf(id),
+    current: readJson(CURRENT),
+    runtime: savedRuntime,
+    snapshot: snapshot.id,
+  };
 }
 
 /** Что отдать ожидающему: задание, место, что идёт сейчас, новые события и сводка по окончании */
@@ -317,7 +331,10 @@ async function wait(id, { since = 0, timeout = 600, until = null }) {
     if (!job) throw new Error(`нет задания ${id}`);
     const hit = re && events(id, since).some((e) => re.test(e.text));
     if (FINAL.has(job.state) || hit || Date.now() - t0 >= timeout * 1000)
-      return { ...view(id, since), reason: FINAL.has(job.state) ? 'final' : hit ? 'until' : 'timeout' };
+      return {
+        ...view(id, since),
+        reason: FINAL.has(job.state) ? 'final' : hit ? 'until' : 'timeout',
+      };
     await sleep(1000);
   }
 }
@@ -359,15 +376,15 @@ function jobLog(id, { grep = null, tail = 80, source = 'wrapper' }) {
       stream: source === 'latest' ? 'latest' : 'stdout',
       tail: String(tail),
     });
-    return requestTarget(job.runtime.profile.target, { path: `/jobs/${submitted.job.id}/log?${query}` }).then(
-      (result) => ({
-        ...result,
-        source,
-        available: result.available,
-        total: result.lines.length,
-        lines: grep ? result.lines.filter((line) => new RegExp(grep, 'i').test(line)) : result.lines,
-      }),
-    );
+    return requestTarget(job.runtime.profile.target, {
+      path: `/jobs/${submitted.job.id}/log?${query}`,
+    }).then((result) => ({
+      ...result,
+      source,
+      available: result.available,
+      total: result.lines.length,
+      lines: grep ? result.lines.filter((line) => new RegExp(grep, 'i').test(line)) : result.lines,
+    }));
   }
 
   const roots = [jobDir(id)];
@@ -441,7 +458,13 @@ function jobLog(id, { grep = null, tail = 80, source = 'wrapper' }) {
     rows = rows.filter((l) => re.test(l));
   }
   const n = Math.min(400, Math.max(1, Math.trunc(tail)));
-  return { source, available: true, truncated, total: rows.length, lines: rows.slice(-n).map((l) => l.slice(0, 400)) };
+  return {
+    source,
+    available: true,
+    truncated,
+    total: rows.length,
+    lines: rows.slice(-n).map((l) => l.slice(0, 400)),
+  };
 }
 
 function cancel(id) {
@@ -486,7 +509,12 @@ function finishJob(id, patch) {
         exitCode: Number.isInteger(j.code) ? j.code : null,
         signal: typeof j.code === 'string' && j.code !== 'cancelled' ? j.code : null,
       },
-      checks: [{ name: 'Проверки отдельным протоколом ещё не передаются', status: 'unknown' }],
+      checks: [
+        {
+          name: 'Проверки отдельным протоколом ещё не передаются',
+          status: 'unknown',
+        },
+      ],
       artifacts: [
         { name: 'Паспорт', path: 'passport.json' },
         ...(j.result ? [{ name: 'Результаты прежнего backend', path: j.result }] : []),
@@ -542,7 +570,7 @@ function runChild(id, args, { env = {}, stdinWatch = false, hardSec = 0, onStdou
   const dir = jobDir(id);
   const out = fs.openSync(path.join(dir, 'output.log'), 'a');
   const child = spawn(process.execPath, args, {
-    cwd: path.dirname(HERE),
+    cwd: CODE_ROOT,
     env: { ...process.env, ...env },
     stdio: [stdinWatch ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     detached: true,
@@ -654,9 +682,10 @@ function hardLimit(args) {
 }
 
 async function runStandaloneJob(id, job, cache) {
-  if (job.runtime.frontend) verifyCode(path.join(jobDir(id), 'runtime'), job.runtime.frontend, path.dirname(HERE));
+  if (job.runtime.frontend) verifyCode(path.join(jobDir(id), 'runtime'), job.runtime.frontend, CODE_ROOT);
   const prepare = job.runtime.frontend
-    ? (await import(pathToFileURL(path.join(jobDir(id), 'runtime/scripts/stand-execute.mjs')).href)).prepareStandalone
+    ? (await import(pathToFileURL(runtimeScript(path.join(jobDir(id), 'runtime'), 'stand-execute.mjs')).href))
+        .prepareStandalone
     : (await import('./stand-execute.mjs')).prepareStandalone;
   const previous = job.retryOf ? readJson(path.join(jobDir(job.retryOf), 'standalone/prepared.json')) : null;
   const directory = path.join(jobDir(id), 'standalone');
@@ -667,13 +696,16 @@ async function runStandaloneJob(id, job, cache) {
     const file = path.join(directory, 'prepared.json');
     writeJson(file, prepared);
     const bridge = job.runtime.frontend
-      ? path.join(jobDir(id), 'runtime/scripts/stand-execute.mjs')
+      ? runtimeScript(path.join(jobDir(id), 'runtime'), 'stand-execute.mjs')
       : path.join(HERE, 'stand-execute.mjs');
     prepared.args = [bridge, '--prepared', file];
   } else
     prepared = await prepare({
       kind: job.kind,
-      report: { name: job.note?.slice(0, 200) || `Проверка ${job.kind}`, decision: job.note?.slice(0, 8000) || '' },
+      report: {
+        name: job.note?.slice(0, 200) || `Проверка ${job.kind}`,
+        decision: job.note?.slice(0, 8000) || '',
+      },
       args: resolveArgs(job.args),
       cache,
       profile: job.runtime.profile,
@@ -705,12 +737,13 @@ async function runStandaloneJob(id, job, cache) {
 async function runServer(id, job, cache) {
   const { stageShm } = await import('./stand-shm.mjs');
   const staged = stageShm(SERVER_STAND, { prefix: 'tfc-queue.', cache });
-  const codeRoot = job.runtime?.sha256 ? path.join(jobDir(id), 'runtime/scripts') : HERE;
+  const codeRoot = job.runtime?.sha256 ? path.join(jobDir(id), 'runtime') : HERE;
+  const packStand = job.runtime?.sha256 ? runtimeScript(codeRoot, 'pack-stand.mjs') : path.join(HERE, 'pack-stand.mjs');
   let summary = '';
   updateJob(id, { minecraftRun: path.join(staged.stand, 'run') });
   try {
     if (staged.stand !== SERVER_STAND) event(id, 'снимок и NeoForge скопированы в /dev/shm');
-    const code = await runChild(id, [path.join(codeRoot, 'pack-stand.mjs'), ...resolveArgs(job.args)], {
+    const code = await runChild(id, [packStand, ...resolveArgs(job.args)], {
       env: { TFC_PACK_CACHE: staged.pack, TFC_STAND_DIR: staged.stand },
       hardSec: hardLimit(job.args),
       onStdout: (l) => (summary += `${l}\n`),
@@ -721,7 +754,9 @@ async function runServer(id, job, cache) {
     const rels = ['logs/latest.log', 'logs/debug.log', 'logs/kubejs', 'crash-reports', 'scenario.json'];
     for (const rel of [...rels, 'rcon.txt', 'rcon.json'])
       if (fs.existsSync(path.join(run, rel)))
-        fs.cpSync(path.join(run, rel), path.join(keep, path.basename(rel)), { recursive: true });
+        fs.cpSync(path.join(run, rel), path.join(keep, path.basename(rel)), {
+          recursive: true,
+        });
     // Мир — артефакт задания: из него следующий шаг цепочки (--world-job), его же забирает Mac
     let world = null;
     // Только мир, который стенд сам признал сохранённым: у упавшего сервера в run/world — входной мир
@@ -739,21 +774,24 @@ async function runServer(id, job, cache) {
 async function runClientJob(id, job, cache) {
   let summary = '';
   let result = null;
-  const codeRoot = job.runtime?.sha256 ? path.join(jobDir(id), 'runtime/scripts') : HERE;
-  const code = await runChild(
-    id,
-    [path.join(codeRoot, 'client-stand.mjs'), 'run', ...resolveArgs(job.args), '--stdin-watch'],
-    {
-      stdinWatch: true,
-      env: { ...(job.env ?? {}), TFC_STAND_QUEUE_JOB: id, TFC_PACK_CACHE: cache },
-      hardSec: hardLimit(job.args),
-      onStdout: (l) => {
-        const m = /^RESULT (.+)$/.exec(l);
-        if (m) result = m[1].trim();
-        else summary += `${l}\n`;
-      },
+  const codeRoot = job.runtime?.sha256 ? path.join(jobDir(id), 'runtime') : HERE;
+  const clientStand = job.runtime?.sha256
+    ? runtimeScript(codeRoot, 'client-stand.mjs')
+    : path.join(HERE, 'client-stand.mjs');
+  const code = await runChild(id, [clientStand, 'run', ...resolveArgs(job.args), '--stdin-watch'], {
+    stdinWatch: true,
+    env: {
+      ...(job.env ?? {}),
+      TFC_STAND_QUEUE_JOB: id,
+      TFC_PACK_CACHE: cache,
     },
-  );
+    hardSec: hardLimit(job.args),
+    onStdout: (l) => {
+      const m = /^RESULT (.+)$/.exec(l);
+      if (m) result = m[1].trim();
+      else summary += `${l}\n`;
+    },
+  });
   const world = result && fs.existsSync(path.join(result, 'world', 'level.dat')) ? path.join(result, 'world') : null;
   return { code, summary, result, world };
 }
@@ -763,20 +801,29 @@ async function runJob(job) {
   // Могли отменить, пока задание ждало
   if (readJob(id)?.state !== 'queued') return;
   seqCache.set(id, job.seq ?? 0);
-  writeJson(CURRENT, { kind: 'job', id, jobKind: job.kind, by: job.by, since: now() });
+  writeJson(CURRENT, {
+    kind: 'job',
+    id,
+    jobKind: job.kind,
+    by: job.by,
+    since: now(),
+  });
   updateJob(id, { state: 'running', startedAt: now() });
   log(`задание ${id} (${job.kind}, ${job.by}${job.note ? `: ${job.note}` : ''})`);
   try {
     if (job.passport) {
       const passport = readJson(path.join(jobDir(id), 'passport.json'));
       if (!passport || digest(passport) !== job.passport.sha256) throw new Error('Изменён паспорт задания');
-      const actual = legacyPassport({ ...job, workerHead: LOADED_RUNTIME.head });
+      const actual = legacyPassport({
+        ...job,
+        workerHead: LOADED_RUNTIME.head,
+      });
       // Версия worker фиксируется при постановке; исполнение после обновления требует нового задания.
       if (digest(actual) !== job.passport.sha256) throw new Error('Исполнитель или входы не совпадают с паспортом');
     }
     if (JSON.stringify(describeInputs(job.args)) !== JSON.stringify(job.inputFiles))
       throw new Error('Входы задания изменились после постановки');
-    if (!job.runtime?.standalone) verifyCode(path.join(jobDir(id), 'runtime'), job.runtime, path.dirname(HERE));
+    if (!job.runtime?.standalone) verifyCode(path.join(jobDir(id), 'runtime'), job.runtime, CODE_ROOT);
     const frozenRetry =
       job.runtime?.standalone &&
       job.retryOf &&
@@ -827,7 +874,10 @@ async function runPrint() {
   writeJson(CURRENT, { kind: 'print', since: now() });
   try {
     await new Promise((resolve) => {
-      const child = spawn(process.execPath, [worker, '--once'], { cwd: path.dirname(HERE), stdio: 'inherit' });
+      const child = spawn(process.execPath, [worker, '--once'], {
+        cwd: CODE_ROOT,
+        stdio: 'inherit',
+      });
       child.on('close', resolve);
     });
   } finally {
@@ -856,10 +906,17 @@ function prune() {
 
 function codeChanged() {
   try {
-    const repo = path.dirname(HERE);
-    execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin', 'main'], { stdio: 'ignore', timeout: 60_000 });
-    const head = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    const up = execFileSync('git', ['-C', repo, 'rev-parse', 'origin/main'], { encoding: 'utf8' }).trim();
+    const repo = CODE_ROOT;
+    execFileSync('git', ['-C', repo, 'fetch', '-q', 'origin', 'main'], {
+      stdio: 'ignore',
+      timeout: 60_000,
+    });
+    const head = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+    }).trim();
+    const up = execFileSync('git', ['-C', repo, 'rev-parse', 'origin/main'], {
+      encoding: 'utf8',
+    }).trim();
     return head !== up;
   } catch {
     return false;
@@ -873,17 +930,24 @@ async function serve({ noPrint = false, noPull = false }) {
   for (const j of allJobs().filter((x) => x.state === 'running')) {
     seqCache.set(j.id, j.seq ?? 0);
     event(j.id, 'исполнитель перезапустился посреди прогона');
-    finishJob(j.id, { state: 'error', error: 'исполнитель перезапустился посреди прогона — поставьте заново' });
+    finishJob(j.id, {
+      state: 'error',
+      error: 'исполнитель перезапустился посреди прогона — поставьте заново',
+    });
   }
   writeJson(CURRENT, null);
-  writeJson(path.join(QUEUE, 'worker.json'), { pid: process.pid, head: LOADED_RUNTIME.head, startedAt: now() });
+  writeJson(path.join(QUEUE, 'worker.json'), {
+    pid: process.pid,
+    head: LOADED_RUNTIME.head,
+    startedAt: now(),
+  });
   log(`исполнитель запущен (${QUEUE})`);
   let publishing = false;
   let lastReports = 0;
   let lastPrint = 0;
   let lastPull = Date.now();
   for (;;) {
-    const runtime = noPull ? null : runtimeStatus(path.dirname(HERE));
+    const runtime = noPull ? null : runtimeStatus(CODE_ROOT);
     if (runtime && (!runtime.ok || runtime.head !== LOADED_RUNTIME.head)) {
       log('checkout обновлён — выхожу перед следующим заданием');
       return;
@@ -938,10 +1002,18 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const one = (f) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : undefined);
   const out = (v) => process.stdout.write(JSON.stringify(v) + '\n');
   const run = {
-    serve: () => serve({ noPrint: argv.includes('--no-print'), noPull: argv.includes('--no-pull') }),
+    serve: () =>
+      serve({
+        noPrint: argv.includes('--no-print'),
+        noPull: argv.includes('--no-pull'),
+      }),
     runtime: async () => out(await queueRuntime(true)),
     'update-runtime': async () =>
-      out(updateRuntime(path.dirname(HERE), QUEUE, { waitSec: argv.includes('--no-wait') ? 0 : 180 })),
+      out(
+        updateRuntime(CODE_ROOT, QUEUE, {
+          waitSec: argv.includes('--no-wait') ? 0 : 180,
+        }),
+      ),
     add: async () => out(await add(JSON.parse(fs.readFileSync(0, 'utf8')))),
     wait: async () =>
       out(

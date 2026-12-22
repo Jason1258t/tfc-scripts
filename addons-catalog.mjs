@@ -7,10 +7,12 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { defaultRoot } from './repo-root.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_PACK_ROOT', 'TFC_SITE_ROOT'],
+});
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -258,7 +260,11 @@ function readTarGz(file) {
     const clean = safeRelative(name.replace(/\/$/, ''), 'tar');
     if (seen.has(clean)) throw new Error(`tar: повтор пути ${clean}`);
     seen.add(clean);
-    entries.push({ path: clean, dir: type === '5', data: body.subarray(0, size) });
+    entries.push({
+      path: clean,
+      dir: type === '5',
+      data: body.subarray(0, size),
+    });
   }
   return entries;
 }
@@ -310,7 +316,10 @@ async function ensureArchive(file, config) {
   }
   let response;
   try {
-    response = await fetch(config.archive, { redirect: 'follow', signal: AbortSignal.timeout(120_000) });
+    response = await fetch(config.archive, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(120_000),
+    });
   } catch (e) {
     throw new Error(`не удалось скачать архив каталога ${config.archive}: ${e.message}`);
   }

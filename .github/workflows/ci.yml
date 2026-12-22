@@ -9,16 +9,37 @@ permissions:
   contents: read
 
 jobs:
-  cache-directory:
+  standalone:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: node --test test/cache-directory.test.mjs
-
-  integration:
-    uses: Jason1258t/tfc-plans/.github/workflows/component.yml@main
-    with:
-      component-path: scripts
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: node --test test/*.test.mjs
+      - run: node mcp-contract.mjs
+      - name: Собрать архив выпуска и проверить установку из него
+        run: |
+          set -euo pipefail
+          npm run package -- --pack-destination "$RUNNER_TEMP"
+          archive=$(ls "$RUNNER_TEMP"/tfc-scripts-*.tgz)
+          sha256sum "$archive"
+          mkdir -p "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$archive"
+          node --input-type=module -e "
+            const pkg = await import('@tfc/scripts/cache-directory');
+            if (typeof pkg.cacheDirectory !== 'function') throw new Error('cacheDirectory не загрузился');
+            const root = await import('@tfc/scripts/repo-root');
+            if (typeof root.defaultRoot !== 'function') throw new Error('repo-root не загрузился');
+            const pack = await import('@tfc/scripts/mcp/tools/datapack-pack');
+            if (!pack) throw new Error('datapack-pack не загрузился');
+            const remote = await import('@tfc/scripts/client-stand-remote');
+            if (typeof remote.clientStand !== 'function') throw new Error('client-stand-remote не загрузился');
+          "
+          node node_modules/@tfc/scripts/ui/classes.mjs --help >/dev/null
+          node node_modules/@tfc/scripts/mcp-call.mjs tfc-pack item_get --schema >/dev/null

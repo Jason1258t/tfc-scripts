@@ -43,7 +43,11 @@ npm run package   # -> tfc-scripts-0.2.0.tgz
   родительского `ROOT`.
 - **profile** — профиль стенда задаётся через `TFC_STAND_TARGET` (мост отправителя, kind:bridge); команды
   `addon_stand`, `stand_submit`, `pack_client`, `stand_wait`, `stand_log`, `stand_jobs`, `stand_runtime` идут
-  через мост, без SSH к master.
+  через мост, без SSH к master. Для очереди на хосте `TFC_QUEUE_REPO`, `TFC_QUEUE_ENV` и `TFC_QUEUE_SCRIPT`
+  задают checkout/выпуск, файл ключей и точку входа (`scripts/stand-queue.mjs` в композиции или
+  `stand-queue.mjs` в самостоятельном выпуске — определяется автоматически).
+- **Firebase** — командам и MCP-инструментам Firestore/Hosting нужен проект: `TFC_FIREBASE_PROJECT` или
+  `.firebaserc` в корне проекта; без него вызов завершается понятной ошибкой до сетевого запроса.
 
 ## MCP и утилиты
 
@@ -64,7 +68,8 @@ npm run package   # -> tfc-scripts-0.2.0.tgz
 
 - Действующая композиция `tfc-plans` остаётся рабочей до host-публикации и переключения потребителей (#904).
 - Зависимости `@tfc/core`, `@tfc/cli` и `@tfc/minecraft-stand` закреплены архивами GitHub Release точных версий;
-  `@tfc/pack-server` — закреплённым архивом в `vendor/` (без плавающей ветки). При смене архива обновляются
+  `@tfc/pack-server` — закреплённым архивом `vendor/pack-server-1.1.2.tgz` по неизменяемому commit-URL (без
+  плавающей ветки), чтобы устанавливаться из архива пакета в чистый проект. При смене архива обновляются
   `package.json` и `package-lock.json`; откат — вернуть предыдущие версии/архивы из истории.
 - Изменения коммитятся и отправляются в этот репозиторий; после слияния в `origin/main` обновляется
   потребитель (gitlink или закреплённый релиз).

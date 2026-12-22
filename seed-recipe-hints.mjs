@@ -12,8 +12,16 @@ import { firebaseAuth } from './firestore-rest.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PROJECT = JSON.parse(fs.readFileSync(path.join(ROOT, '.firebaserc'), 'utf8')).projects.default;
+const PACKAGE_ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PROJECT =
+  process.env.TFC_FIREBASE_PROJECT?.trim() ||
+  (() => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, '.firebaserc'), 'utf8')).projects.default;
+    } catch {
+      throw new Error('Не задан TFC_FIREBASE_PROJECT и нет .firebaserc в корне проекта');
+    }
+  })();
 const force = process.argv.includes('--force');
 
 const auth = firebaseAuth();
@@ -29,8 +37,11 @@ async function main() {
   const { access_token } = await auth.getAccessToken(acc.tokens.refresh_token, [
     'https://www.googleapis.com/auth/cloud-platform',
   ]);
-  const headers = { Authorization: `Bearer ${access_token}`, 'Content-Type': 'application/json' };
-  const hints = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/recipe-hints.json'), 'utf8'));
+  const headers = {
+    Authorization: `Bearer ${access_token}`,
+    'Content-Type': 'application/json',
+  };
+  const hints = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, 'recipe-hints.json'), 'utf8'));
   let written = 0;
   let skipped = 0;
   for (const h of hints) {

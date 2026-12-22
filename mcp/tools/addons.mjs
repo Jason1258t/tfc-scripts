@@ -12,10 +12,10 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { addonCards, addonJar } from '../../addons-index.mjs';
 import { catalogPath, ensureCatalogDir } from '../../addons-catalog.mjs';
 import { mainCheckoutRoot } from '../../pack-cache.mjs';
+import { defaultRoot } from '../../repo-root.mjs';
 import { packServer } from '../../pack-fetch.mjs';
 import { items } from '../data.mjs';
 import { api, FirestoreError, guideDoc } from '../firestore.mjs';
@@ -34,10 +34,12 @@ import { zipEntries, zipRead } from '../jars.mjs';
 const SITE = 'https://tfc-plans-fd2c.web.app';
 const SIDES = ['both', 'client', 'server'];
 const guideId = (id) => `addon-${id.replace(/_/g, '-')}`;
-const SELF_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const DEFAULT_ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_PACK_ROOT'],
+});
 
-/** Корень репозитория со снимком: root — путь к git worktree, иначе основная копия */
-const rootOf = (a) => (a.root ? path.resolve(String(a.root)) : (mainCheckoutRoot() ?? SELF_ROOT));
+/** Корень репозитория со снимком: root — путь к git worktree, иначе основная копия/проект */
+const rootOf = (a) => (a.root ? path.resolve(String(a.root)) : (mainCheckoutRoot() ?? DEFAULT_ROOT));
 
 /** Корень клона/ворктри tfc-addons из окружения (TFC_ADDONS_DIR); null — не задан */
 const addonsRoot = () => (process.env.TFC_ADDONS_DIR?.trim() ? path.resolve(process.env.TFC_ADDONS_DIR.trim()) : null);
@@ -132,7 +134,9 @@ function jarInfo(file, ns) {
 /** Что сейчас задеплоено: /addons/index.json сайта; null — сайт не ответил */
 async function siteIndex() {
   try {
-    const r = await fetch(`${SITE}/addons/index.json`, { signal: AbortSignal.timeout(6000) });
+    const r = await fetch(`${SITE}/addons/index.json`, {
+      signal: AbortSignal.timeout(6000),
+    });
     if (!r.ok) return null;
     return new Map(((await r.json()).addons ?? []).map((x) => [x.id, x]));
   } catch {
@@ -237,7 +241,10 @@ async function addonCheck(a) {
     }
     try {
       const cacheDir = path.join(root, '.cache', 'addons');
-      const { bytes, note } = await addonJar(c, { cacheDir, srv: safePackServer() });
+      const { bytes, note } = await addonJar(c, {
+        cacheDir,
+        srv: safePackServer(),
+      });
       if (note) info.push(note);
       if (bytes) {
         const expectedSha = c.sha256 ?? c.catalog?.jar?.sha256 ?? null;
@@ -414,12 +421,23 @@ async function versionDocs(addon) {
     body: JSON.stringify({
       structuredQuery: {
         from: [{ collectionId: 'addonVersions' }],
-        where: { fieldFilter: { field: { fieldPath: 'addon' }, op: 'EQUAL', value: { stringValue: addon } } },
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'addon' },
+            op: 'EQUAL',
+            value: { stringValue: addon },
+          },
+        },
       },
     }),
   });
   return sortVersions(
-    r.filter((x) => x.document).map((x) => ({ updateTime: x.document.updateTime, ...fieldsOf(x.document) })),
+    r
+      .filter((x) => x.document)
+      .map((x) => ({
+        updateTime: x.document.updateTime,
+        ...fieldsOf(x.document),
+      })),
   );
 }
 
@@ -491,7 +509,11 @@ async function addonVersionPut(a) {
     if (info.modId !== c.id) throw new Error(`в jar modId ${info.modId}, а аддон ${c.id}`);
     if (info.version && !info.version.includes('${') && compareVersions(info.version, version) !== 0)
       throw new Error(`в jar версия ${info.version}, а не ${version}`);
-    jar = { file: path.basename(file), sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length };
+    jar = {
+      file: path.basename(file),
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      size: bytes.length,
+    };
   }
   const id = addonVersionId(c.id, version);
   const url = `${DOCS}/addonVersions/${encodeURIComponent(id)}`;
@@ -525,7 +547,10 @@ async function addonVersionPut(a) {
     : `currentDocument.updateTime=${encodeURIComponent(a.baseRevision)}`;
   let d;
   try {
-    d = await api(`${url}?${pre}`, { method: 'PATCH', body: JSON.stringify({ fields: toFields(data) }) });
+    d = await api(`${url}?${pre}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ fields: toFields(data) }),
+    });
   } catch (e) {
     if (e instanceof FirestoreError && (e.status === 400 || e.status === 409))
       throw new Error(
@@ -537,7 +562,9 @@ async function addonVersionPut(a) {
   }
   await api(`${url}/revisions`, {
     method: 'POST',
-    body: JSON.stringify({ fields: toFields({ ...edit, updatedBy: NICK, at: now }) }),
+    body: JSON.stringify({
+      fields: toFields({ ...edit, updatedBy: NICK, at: now }),
+    }),
   });
   return [
     `${isNew ? 'Создана' : 'Сохранена'} версия ${id}: ${versionLine(data)}`,
@@ -554,7 +581,9 @@ export const TOOLS = [
       'Pack addons (snapshot card from the pinned tfc-addons catalog in src/data/addonsCatalog.json): version, folder, side, blocks; flags source/jar/site version mismatches and a missing site page (guide addon-<mod>). Source checks need TFC_ADDONS_DIR. One Firestore read per addon.',
     inputSchema: {
       type: 'object',
-      properties: { root: str('repo root with src/data/addonsCatalog.json (a git worktree); default — main checkout') },
+      properties: {
+        root: str('repo root with src/data/addonsCatalog.json (a git worktree); default — main checkout'),
+      },
     },
     handler: addonsList,
   },
@@ -613,8 +642,16 @@ export const TOOLS = [
         version: str('version, e.g. 2.3.3'),
         baseRevision: str('revision from addon_version_get, or "new"'),
         changelog: str('Markdown, Russian, for players'),
-        status: { type: 'string', enum: STATUSES, description: 'draft / released / withdrawn' },
-        checked: { type: 'string', enum: CHECKS, description: 'how it was checked' },
+        status: {
+          type: 'string',
+          enum: STATUSES,
+          description: 'draft / released / withdrawn',
+        },
+        checked: {
+          type: 'string',
+          enum: CHECKS,
+          description: 'how it was checked',
+        },
         checkedNote: str('how it was checked, what was not'),
         date: str('release date YYYY-MM-DD'),
         jar: str('local jar path of this version'),

@@ -23,10 +23,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { packageRoot } from './repo-root.mjs';
 import { expandHome, interpolateEnv } from './env-value.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** Каталог пакета — его файлы (серверы, помощники) ищутся от него, а не от соседнего checkout сайта. */
+const PKG_ROOT = packageRoot(import.meta.url);
 const DEFAULT_TIMEOUT = 300;
 
 /**
@@ -37,15 +38,39 @@ const DEFAULT_TIMEOUT = 300;
 const BUILTIN_SERVERS = {
   'tfc-pack': {
     command: 'node',
-    args: ['scripts/mcp/server.mjs'],
-    env: { TFC_FIRESTORE_KEY: '${TFC_FIRESTORE_KEY:-~/.config/tfc/mcp-firestore.json}' },
+    args: [path.join(PKG_ROOT, 'mcp', 'server.mjs')],
+    env: {
+      TFC_FIRESTORE_KEY: '${TFC_FIRESTORE_KEY:-~/.config/tfc/mcp-firestore.json}',
+    },
   },
 };
+
+/** Конфиг MCP: явный TFC_MCP_CONFIG, затем .mcp.json в текущем проекте, затем в пакете; нет файла — встроенные. */
+function readConfig() {
+  const explicit = process.env.TFC_MCP_CONFIG?.trim();
+  const candidates = explicit
+    ? [path.resolve(explicit)]
+    : [path.join(process.cwd(), '.mcp.json'), path.join(PKG_ROOT, '.mcp.json')];
+  const file = candidates.find((f) => fs.existsSync(f));
+  if (!file) return {};
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers ?? {};
+  } catch (e) {
+    throw new UsageError(`${file}: не прочитан JSON конфига MCP: ${e.message}`);
+  }
+}
 
 class UsageError extends Error {}
 
 function parseArgs(argv) {
-  const opts = { positional: [], timeout: DEFAULT_TIMEOUT, out: null, json: false, verbose: false, schema: false };
+  const opts = {
+    positional: [],
+    timeout: DEFAULT_TIMEOUT,
+    out: null,
+    json: false,
+    verbose: false,
+    schema: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--timeout') {
@@ -94,7 +119,7 @@ function serverEnv(server) {
 function connect(server, { timeout, verbose }) {
   // Своя переменная важнее записи ${VAR:-default} из .mcp.json; `node` — этот же, в GUI-агенте PATH может быть другим
   const child = spawn(server.command === 'node' ? process.execPath : server.command, server.args ?? [], {
-    cwd: ROOT,
+    cwd: process.cwd(),
     env: { ...serverEnv(server), ...process.env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -185,8 +210,7 @@ function printResult(result, tool, opts) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const { mcpServers = {} } = JSON.parse(fs.readFileSync(path.join(ROOT, '.mcp.json'), 'utf8'));
-  const servers = { ...BUILTIN_SERVERS, ...mcpServers };
+  const servers = { ...BUILTIN_SERVERS, ...readConfig() };
   const [serverName, tool, rawArgs] = opts.positional;
   if (!serverName) {
     console.log(`Серверы: ${Object.keys(servers).join(', ')}`);
@@ -217,7 +241,10 @@ async function main() {
       return;
     }
 
-    const result = await conn.request('tools/call', { name: tool, arguments: args });
+    const result = await conn.request('tools/call', {
+      name: tool,
+      arguments: args,
+    });
     printResult(result, tool, opts);
     if (result.isError) process.exitCode = 1;
   } finally {

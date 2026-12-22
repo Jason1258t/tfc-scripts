@@ -9,7 +9,6 @@ import { createSign } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   ensureFirebaseRuntime,
   firebaseToolsDir,
@@ -17,18 +16,31 @@ import {
 
 export { firebaseToolsDir };
 
-export const ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-);
-let PROJECT;
-try {
-  PROJECT = JSON.parse(fs.readFileSync(path.join(ROOT, ".firebaserc"), "utf8"))
-    .projects.default;
-} catch {
-  // Автономный клон без composed-корня: .firebaserc отсутствует. PROJECT/SITE/DOCS останутся
-  // undefined; модули, которым нужен проект, должны проверить это перед использованием.
-  PROJECT = undefined;
+import { defaultRoot } from "./repo-root.mjs";
+
+export const ROOT = defaultRoot(import.meta.url, {
+  envKeys: ["TFC_PACK_ROOT", "TFC_SITE_ROOT"],
+});
+let PROJECT = process.env.TFC_FIREBASE_PROJECT?.trim() || undefined;
+if (!PROJECT) {
+  try {
+    PROJECT = JSON.parse(
+      fs.readFileSync(path.join(ROOT, ".firebaserc"), "utf8"),
+    ).projects.default;
+  } catch {
+    // Автономный запуск без .firebaserc: PROJECT/SITE/DOCS останутся undefined;
+    // модули, которым нужен проект, должны проверить это или задать TFC_FIREBASE_PROJECT.
+    PROJECT = undefined;
+  }
+}
+
+/** Проект Firebase обязателен для чтения/записи Firestore; иначе — понятная ошибка до сетевого запроса. */
+export function requireProject() {
+  if (!PROJECT || !DOCS)
+    throw new Error(
+      "Не задан проект Firebase: установите TFC_FIREBASE_PROJECT или положите .firebaserc в корень проекта (TFC_PACK_ROOT/TFC_SITE_ROOT)",
+    );
+  return { project: PROJECT, docs: DOCS, site: SITE };
 }
 export { PROJECT };
 export const SITE = PROJECT ? `https://${PROJECT}.web.app` : undefined;
@@ -151,6 +163,7 @@ export async function token({
   keyFile = process.env.TFC_FIRESTORE_KEY ||
     process.env.GOOGLE_APPLICATION_CREDENTIALS,
 } = {}) {
+  requireProject();
   if (keyFile) {
     const file = path.resolve(keyFile);
     if (fresh || !cached.has(file) || cached.get(file).until < Date.now())
@@ -168,6 +181,7 @@ export async function token({
 
 /** Документы config/{id} целиком (PATCH без updateMask — заменяет документ, создаёт, если не было) */
 export async function writeConfigDocs(docs) {
+  requireProject();
   const headers = {
     Authorization: `Bearer ${await token()}`,
     "Content-Type": "application/json",

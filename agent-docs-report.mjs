@@ -11,10 +11,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { measureTools } from './mcp-tools-size.mjs';
+import { defaultRoot } from './repo-root.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_PACK_ROOT', 'TFC_SITE_ROOT'],
+});
 const CI = process.argv.includes('--ci');
 const UPDATE = process.argv.includes('--update-baseline');
 /** Файл сверх бюджета, но уже разбитый по смыслу: порог для CI — его зафиксированный размер (храповик: только не расти) */
@@ -30,8 +32,18 @@ const TOKEN = 3.5; // байт на токен, как в плане #28: ори
  */
 const CLASSES = [
   // tools/list — отдельный расход каждой сессии, не сумма исходных файлов.
-  { name: 'MCP tools/list', budget: 80 * KB, metric: 'bytes', files: ['mcp:tfc-pack/tools/list'] },
-  { name: 'MCP instructions', budget: 4 * KB, metric: 'instructions', files: ['mcp:tfc-pack/instructions'] },
+  {
+    name: 'MCP tools/list',
+    budget: 80 * KB,
+    metric: 'bytes',
+    files: ['mcp:tfc-pack/tools/list'],
+  },
+  {
+    name: 'MCP instructions',
+    budget: 4 * KB,
+    metric: 'instructions',
+    files: ['mcp:tfc-pack/instructions'],
+  },
   // 13 КБ: корневой AGENTS.md после чистки #432 — 12,6 КБ обязательных правил, которые больше нигде не лежат
   // (пакеты, workflow, документация, команды). 12 КБ не влезали на 0,6 КБ; дальше — уже вынос, не сжатие
   {
@@ -47,7 +59,13 @@ const CLASSES = [
     ],
   },
   { name: 'стартовый индекс', budget: 6 * KB, files: ['docs/STATE.md'] },
-  { name: 'скилл', budget: 12 * KB, dir: '.claude/skills', deep: true, ends: '/SKILL.md' },
+  {
+    name: 'скилл',
+    budget: 12 * KB,
+    dir: '.claude/skills',
+    deep: true,
+    ends: '/SKILL.md',
+  },
   {
     name: 'справочник',
     budget: 40 * KB,
@@ -62,7 +80,11 @@ const CLASSES = [
   },
   { name: 'состояние темы', budget: 30 * KB, dir: 'docs/state', ends: '.md' },
   // Инструкции для людей и планы прошлых задач: только размер, без бюджета
-  { name: 'для людей', budget: Infinity, files: ['docs/tfc-app.md', 'docs/pack-server.md'] },
+  {
+    name: 'для людей',
+    budget: Infinity,
+    files: ['docs/tfc-app.md', 'docs/pack-server.md'],
+  },
   { name: 'план', budget: Infinity, dir: 'docs/plans', ends: '.md' },
 ];
 
@@ -87,7 +109,10 @@ const HINT = [
       'i',
     ),
   },
-  { what: 'прошедшее время', re: /\b(добавил|исправил|устранил|реализовал|выпущен|теперь|больше не)\b/i },
+  {
+    what: 'прошедшее время',
+    re: /\b(добавил|исправил|устранил|реализовал|выпущен|теперь|больше не)\b/i,
+  },
   {
     what: 'отчёт о проверке',
     re: /не провер(ено|ял(а)?\b|ялась)|\bnot (?:checked|verified|tested)\b|\bwas not run\b/i,
@@ -142,7 +167,15 @@ for (const c of CLASSES) {
     const tok = Math.round(bytes / TOKEN);
     const pct = Math.round((bytes * 100) / c.budget);
     const allowed = Number.isFinite(c.budget) ? Math.max(c.budget, baseline[rel] ?? 0) : Infinity;
-    rows.push({ cls: c.name, rel, bytes, tok, pct, over: bytes > allowed, allowed });
+    rows.push({
+      cls: c.name,
+      rel,
+      bytes,
+      tok,
+      pct,
+      over: bytes > allowed,
+      allowed,
+    });
     if (bytes > allowed)
       over.push(
         `${rel}: ${fmt(bytes)} > ${fmt(allowed)} (${pct} % бюджета) — класс «${c.name}»${baseline[rel] ? ' (порог из docs/agent-docs.baseline.json)' : ''}`,

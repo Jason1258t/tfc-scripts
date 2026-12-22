@@ -8,7 +8,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { fetchPack } from './pack-fetch.mjs';
 import { createHash } from 'node:crypto';
 import { selectSnapshot, verifySnapshot, manifestHash } from './stand-snapshot.mjs';
@@ -843,6 +843,83 @@ try {
       const listed = remote.listText(await remote.listJobs());
       assert.match(listed, /Стенд через мост отправителя: worker .+: готов/);
       assert.match(listed, new RegExp(`${first.id}\\s+готово\\s+серверный\\s+OpenCode`));
+
+      // Мост принял POST, ответ потерялся, а первая сверка не видит задания.
+      // Второй wait обязан найти его по исходному ключу без новой отправки.
+      const relaySocket = path.join(stack, 'relay.sock');
+      const relayTarget = path.join(stack, 'relay.json');
+      fs.writeFileSync(relayTarget, JSON.stringify({ kind: 'bridge', socket: relaySocket, token: bridgeToken }));
+      let onHealth;
+      let posts = 0,
+        hidden = true;
+      const relay = createServer((req, res) => {
+        if (req.method === 'GET' && req.url === '/bridge/jobs' && hidden) {
+          res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"jobs":[]}');
+          return;
+        }
+        const submit = req.method === 'POST' && req.url === '/bridge/jobs';
+        if (submit) posts++;
+        const forward = request(
+          { socketPath: bridgeSocket, path: req.url, headers: req.headers, method: req.method, agent: false },
+          (up) => {
+            if (submit) {
+              up.resume();
+              up.on('end', () => res.destroy());
+            } else {
+              if (req.url === '/bridge/health' && onHealth) {
+                const release = onHealth;
+                onHealth = null;
+                release().then(
+                  () => {
+                    res.writeHead(up.statusCode, up.headers);
+                    up.pipe(res);
+                  },
+                  () => res.destroy(),
+                );
+                return;
+              }
+              res.writeHead(up.statusCode, up.headers);
+              up.pipe(res);
+            }
+          },
+        );
+        forward.on('error', () => res.destroy());
+        req.pipe(forward);
+      });
+      await new Promise((resolve) => relay.listen(relaySocket, resolve));
+      try {
+        process.env.TFC_STAND_TARGET = relayTarget;
+        const raced = await bridge.recordJob('server', [], { note: 'отмена во время подготовки', by: 'OpenCode' });
+        await freezeFixture(raced.id);
+        let cancellation;
+        onHealth = async () => {
+          fs.writeFileSync(path.join(results, 'jobs', raced.id, 'claim-launch', 'at'), String(Date.now() - 31 * 60000));
+          cancellation = await bridge.cancelJob(raced.id);
+        };
+        const stopped = await bridge.waitJob(raced.id, { timeout: 0 });
+        assert.equal(cancellation?.state, 'cancelled');
+        assert.equal(stopped.view.job.state, 'cancelled');
+        assert.equal(stopped.view.job.standaloneId, null);
+        assert.equal(posts, 0);
+        const lost = await bridge.recordJob('server', [], { note: 'потерянный ответ', by: 'OpenCode' });
+        await freezeFixture(lost.id);
+        await assert.rejects(bridge.waitJob(lost.id, { timeout: 0 }), /постановка не подтверждена/);
+        assert.equal(posts, 1);
+        await assert.rejects(bridge.cancelJob(lost.id), /постановка не подтверждена/);
+        await assert.rejects(bridge.recordJob('server', [], { retryOf: lost.id }), /окончательно/);
+        hidden = false;
+        const recovered = await bridge.waitJob(lost.id, { timeout: 60 });
+        assert.equal(recovered.view.job.ok, true);
+        const owned = await bridgeRequest(bridgeSocket, { path: '/bridge/jobs', token: bridgeToken });
+        assert.deepEqual(
+          owned.jobs.filter((j) => j.note === 'потерянный ответ').map((j) => j.id),
+          [recovered.view.job.standaloneId],
+        );
+        assert.equal(posts, 1);
+      } finally {
+        process.env.TFC_STAND_TARGET = targetFile;
+        await new Promise((resolve) => relay.close(resolve));
+      }
 
       // Идущее задание: ожидание без итога отвечает ходом (результатов ещё нет), а шаг после него — держится
       const slow = await bridge.recordJob('server', [], { note: 'медленное', by: 'OpenCode' });

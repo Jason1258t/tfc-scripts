@@ -23,7 +23,7 @@
     "@tfc/cli": "https://github.com/Jason1258t/tfc-cli/releases/download/1.1.0/tfc-cli-1.1.0.tgz",
     "@tfc/core": "https://github.com/Jason1258t/tfc-core/releases/download/v0.1.1/tfc-core-0.1.1.tgz",
     "@tfc/minecraft-stand": "https://github.com/Jason1258t/minecraft-stand/releases/download/0.13.1/minecraft-stand-0.13.1.tar.gz",
-    "@tfc/pack-server": "https://raw.githubusercontent.com/Jason1258t/tfc-scripts/4cef8b90e6bdd5ba77cad6b7531e80ed211af158/vendor/pack-server-1.1.2.tgz",
+    "@tfc/pack-server": "https://raw.githubusercontent.com/Jason1258t/tfc-scripts/0e2c0b0cac70a2f9ea45b1b1fa910c4bc0e1624a/vendor/pack-server-1.1.2.tgz",
     "adm-zip": "^0.6.1",
     "css-module-audit": "0.1.0",
     "esbuild": "^0.28.2",

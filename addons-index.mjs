@@ -15,8 +15,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { catalogCard, catalogPath, ensureCatalogDir } from './addons-catalog.mjs';
+import { defaultRoot } from './repo-root.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_PACK_ROOT', 'TFC_SITE_ROOT'],
+});
 const DIR = path.join(ROOT, 'public/addons');
 const SNAPSHOT = path.join('src', 'data', 'addonsCatalog.json');
 const SITE = 'https://tfc-plans-fd2c.web.app';
@@ -106,7 +109,11 @@ function writeSnapshot(root, snapshot) {
 export async function addonJar(a, { cacheDir, srv }) {
   const expectedSha = a.sha256 ?? a.catalog?.jar?.sha256 ?? null;
   const expectedSize = a.catalog?.jar?.size ?? null;
-  if (!expectedSha) return { bytes: null, note: `нет ${a.source}/${a.jar} и sha256 в карточке` };
+  if (!expectedSha)
+    return {
+      bytes: null,
+      note: `нет ${a.source}/${a.jar} и sha256 в карточке`,
+    };
   const valid = (b) => sha256(b) === expectedSha && (expectedSize === null || b.length === expectedSize);
   const cached = path.join(cacheDir, `${expectedSha}.jar`);
   if (fs.existsSync(cached)) {
@@ -129,7 +136,10 @@ export async function addonJar(a, { cacheDir, srv }) {
   const fails = [];
   for (const t of tries) {
     try {
-      const r = await fetch(t.url, { headers: t.headers, signal: AbortSignal.timeout(60_000) });
+      const r = await fetch(t.url, {
+        headers: t.headers,
+        signal: AbortSignal.timeout(60_000),
+      });
       if (!r.ok) throw new Error(String(r.status));
       const b = Buffer.from(await r.arrayBuffer());
       if (!valid(b))
@@ -232,7 +242,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     );
   } else {
     const { packServer } = await import('./pack-fetch.mjs');
-    const { addons, missing, warnings } = await addonsIndex(ROOT, DIR, { srv: packServer(), catalogInfo: info });
+    const { addons, missing, warnings } = await addonsIndex(ROOT, DIR, {
+      srv: packServer(),
+      catalogInfo: info,
+    });
     for (const w of warnings) console.warn(`[addons] ${w}`);
     if (missing.length) console.warn(`[addons] нет jar: ${missing.join(', ')} — в index.json их не будет`);
     if (fs.existsSync(DIR) || addons.length) {

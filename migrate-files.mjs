@@ -10,13 +10,8 @@
  *   node scripts/migrate-files.mjs             — перезалить
  */
 import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import { firebaseAuth } from './firestore-rest.mjs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PROJECT = JSON.parse(fs.readFileSync(path.join(ROOT, '.firebaserc'), 'utf8')).projects.default;
+import { firebaseAuth, PROJECT } from './firestore-rest.mjs';
+if (!PROJECT) throw new Error('Не задан TFC_FIREBASE_PROJECT и нет .firebaserc в корне проекта');
 const COLLECTION = 'files';
 const CHUNKS = 'chunks';
 const CHUNK_SIZE = 700 * 1024; // как в @tfc/core/files.config
@@ -28,7 +23,11 @@ const DOCS = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/
 let headers;
 
 async function api(method, url, body) {
-  const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(url, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
   const text = await r.text();
   if (!r.ok) throw new Error(`${method} ${url} → ${r.status}: ${text.slice(0, 300)}`);
   return text ? JSON.parse(text) : {};
@@ -51,7 +50,10 @@ const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 async function readContent(id) {
   const chunks = await listAll(`${DOCS}/${COLLECTION}/${id}/${CHUNKS}`);
   const parts = chunks
-    .map((c) => ({ i: Number(c.fields.i.integerValue), data: Buffer.from(c.fields.data.bytesValue ?? '', 'base64') }))
+    .map((c) => ({
+      i: Number(c.fields.i.integerValue),
+      data: Buffer.from(c.fields.data.bytesValue ?? '', 'base64'),
+    }))
     .sort((a, b) => a.i - b.i);
   return { count: parts.length, buf: Buffer.concat(parts.map((p) => p.data)) };
 }
@@ -62,7 +64,10 @@ async function main() {
   const { access_token } = await auth.getAccessToken(acc.tokens.refresh_token, [
     'https://www.googleapis.com/auth/cloud-platform',
   ]);
-  headers = { Authorization: `Bearer ${access_token}`, 'Content-Type': 'application/json' };
+  headers = {
+    Authorization: `Bearer ${access_token}`,
+    'Content-Type': 'application/json',
+  };
 
   const files = await listAll(`${DOCS}/${COLLECTION}`);
   const todo = files.filter((d) => !d.fields.sha256 && d.fields.complete?.booleanValue);
@@ -104,7 +109,10 @@ async function main() {
       for (let i = 0; i < chunks; i++) {
         const part = buf.subarray(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
         await api('PATCH', `${DOCS}/${COLLECTION}/${newId}/${CHUNKS}/${i}`, {
-          fields: { i: { integerValue: String(i) }, data: { bytesValue: part.toString('base64') } },
+          fields: {
+            i: { integerValue: String(i) },
+            data: { bytesValue: part.toString('base64') },
+          },
         });
       }
       await api('PATCH', `${DOCS}/${COLLECTION}/${newId}?updateMask.fieldPaths=complete`, {

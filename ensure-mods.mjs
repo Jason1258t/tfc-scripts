@@ -15,8 +15,13 @@ import { fileURLToPath } from 'node:url';
 import { mainCheckoutRoot } from './pack-cache.mjs';
 import { fetchData, packServer } from './pack-fetch.mjs';
 import { DATA_ROOTS, MODS_OUTPUTS as MODS_LIST } from './data-roots.mjs';
+import { defaultRoot } from './repo-root.mjs';
 
-const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
+const ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_PACK_ROOT', 'TFC_SITE_ROOT'],
+});
+const PACKAGE_ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(ROOT, 'public');
 const keepMods = !!process.env.TFC_KEEP_MODS;
 const siteOnly = !!process.env.TFC_SITE_ONLY;
 /** Что в public/ собирает npm run mods; остальное неотслеживаемое (kubejs, аддоны, ресурспаки) — из других мест */
@@ -50,7 +55,7 @@ if (mainRoot) {
     copied.push(name);
   }
   // Настройки Firebase: без них сайт собирается в запасном режиме на localStorage, без общей базы
-  const env = fileURLToPath(new URL('../.env.local', import.meta.url));
+  const env = path.join(ROOT, '.env.local');
   if (!fs.existsSync(env) && fs.existsSync(path.join(mainRoot, '.env.local'))) {
     fs.copyFileSync(path.join(mainRoot, '.env.local'), env);
     copied.push('../.env.local');
@@ -117,12 +122,11 @@ if (missing.length) {
 }
 
 // Скрипты KubeJS импортированы (instance/kubejs), а разбора нет — пересобрать public/kubejs.json
-const kubejsJson = fileURLToPath(new URL('../public/kubejs.json', import.meta.url));
-const kubejsData = fileURLToPath(new URL('../public/kubejs-data.json', import.meta.url));
-if (
-  fs.existsSync(fileURLToPath(new URL('../instance/kubejs', import.meta.url))) &&
-  !(fs.existsSync(kubejsJson) && fs.existsSync(kubejsData))
-) {
+const kubejsJson = path.join(PUBLIC, 'kubejs.json');
+const kubejsData = path.join(PUBLIC, 'kubejs-data.json');
+if (fs.existsSync(path.join(ROOT, 'instance/kubejs')) && !(fs.existsSync(kubejsJson) && fs.existsSync(kubejsData))) {
   console.log('[kubejs] разбор скриптов не найден — собираю…');
-  execFileSync(process.execPath, [fileURLToPath(new URL('./kubejs.mjs', import.meta.url))], { stdio: 'inherit' });
+  execFileSync(process.execPath, [path.join(PACKAGE_ROOT, 'kubejs.mjs')], {
+    stdio: 'inherit',
+  });
 }

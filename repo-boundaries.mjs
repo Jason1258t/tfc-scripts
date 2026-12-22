@@ -12,18 +12,62 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const readJson = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+};
 
-/** Пакеты: папка → package.json; сайт — корень, его код — src/ и конфиги в корне */
-const PACKAGES = [
+/** Каталог репозитория по умолчанию:
+ *  - в композиции tfc-plans скрипт лежит в `<root>/scripts/` — корень родитель папки со скриптом;
+ *  - в самостоятельном клоне `@tfc/scripts` скрипт лежит в корне — корень совпадает с папкой скрипта.
+ *  Явный параметр `--root <каталог>` важнее определения по умолчанию. */
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PARENT = path.dirname(HERE);
+const parentManifest = readJson(path.join(PARENT, 'package.json'));
+const compositionDefault = Array.isArray(parentManifest?.workspaces) && parentManifest.workspaces.includes('scripts');
+let ROOT = compositionDefault ? PARENT : HERE;
+const args = process.argv.slice(2);
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--root' && args[i + 1]) {
+    ROOT = path.resolve(args[++i]);
+  }
+}
+
+/** Пакеты: папка → package.json; сайт — корень, его код — src/ и конфиги в корне.
+ *  В самостоятельном клоне @tfc/scripts лежит в корне (catch-all `dirs: ['.']`); в композиции — в `scripts/`.
+ *  Каталоги, которых нет под ROOT, пропускаются: standalone-клон не содержит сайт и pack-server, а композиция
+ *  после перехода (#904) может не содержать исходников scripts. */
+const rootName = readJson(path.join(ROOT, 'package.json'))?.name;
+const standalone = rootName === '@tfc/scripts' && !fs.existsSync(path.join(ROOT, 'scripts', 'package.json'));
+const RAW_PACKAGES = [
   { name: 'сайт', dirs: ['src', 'vite.config.ts'], pkg: '.' },
-  { name: '@tfc/scripts', dirs: ['scripts'], pkg: 'scripts' },
-  { name: '@tfc/pack-server', dirs: ['server/pack-server'], pkg: 'server/pack-server' },
+  standalone
+    ? { name: '@tfc/scripts', dirs: ['.'], pkg: '.' }
+    : { name: '@tfc/scripts', dirs: ['scripts'], pkg: 'scripts' },
+  {
+    name: '@tfc/pack-server',
+    dirs: ['server/pack-server'],
+    pkg: 'server/pack-server',
+  },
 ];
+const PACKAGES = RAW_PACKAGES.filter((p) =>
+  p.dirs.some((d) => (d === '.' ? standalone : fs.existsSync(path.join(ROOT, d)))),
+);
 const SKIP = new Set(['node_modules', 'dist', 'data', '.cache', 'build']);
 const BUILTIN = new Set(builtinModules);
 
-const ownerOf = (rel) => PACKAGES.find((p) => p.dirs.some((d) => rel === d || rel.startsWith(`${d}/`)));
+const ownerOf = (rel) => {
+  for (const p of PACKAGES) {
+    for (const d of p.dirs) {
+      if (d === '.') continue; // catch-all — берём последним
+      if (rel === d || rel.startsWith(`${d}/`)) return p;
+    }
+  }
+  return PACKAGES.find((p) => p.dirs.includes('.')) || null;
+};
 
 function declared(p) {
   const j = JSON.parse(fs.readFileSync(path.join(ROOT, p.pkg, 'package.json'), 'utf8'));

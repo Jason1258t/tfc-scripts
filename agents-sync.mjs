@@ -16,8 +16,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defaultRoot } from './repo-root.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_PACK_ROOT', 'TFC_SITE_ROOT'],
+});
+const PACKAGE_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const CHECK = process.argv.includes('--check');
 const SRC = path.join(ROOT, 'agents');
 
@@ -28,7 +32,11 @@ const TARGETS = [
     dir: '.zcode/agents',
     how: 'parseAgentProfileFromMarkdown в рантайме читает <проект>/.zcode/agents при старте сессии',
   },
-  { harness: 'Claude Code', dir: '.claude/agents', how: 'общепринятое расположение; локально не проверялось' },
+  {
+    harness: 'Claude Code',
+    dir: '.claude/agents',
+    how: 'общепринятое расположение; локально не проверялось',
+  },
 ];
 /** Имена встроенных инструментов харнессов — не MCP, списком не проверяются */
 const BUILTIN =
@@ -53,7 +61,10 @@ function parseFront(text, file) {
         fail: `${file}: комментарий # внутри frontmatter (строка «${line.trim().slice(0, 40)}») — YAML примешает его к соседнему значению; пояснения — в тело файла`,
       };
     else if (key && /^\s+/.test(line)) fm[key] += ` ${line.trim()}`;
-    else if (line.trim()) return { fail: `${file}: не разобранная строка frontmatter «${line.slice(0, 50)}»` };
+    else if (line.trim())
+      return {
+        fail: `${file}: не разобранная строка frontmatter «${line.slice(0, 50)}»`,
+      };
   }
   return { fm, body: m[2].trim() };
 }
@@ -68,11 +79,20 @@ const splitList = (v) =>
 
 /** Живой список инструментов MCP-сервера из .mcp.json (один запуск сервера на все проверки) */
 function liveTools(server) {
-  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, '.mcp.json'), 'utf8')).mcpServers[server];
+  let config;
+  try {
+    config = JSON.parse(fs.readFileSync(path.join(ROOT, '.mcp.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+  const cfg = config.mcpServers?.[server];
   if (!cfg) return null;
-  const out = execFileSync(process.execPath, [path.join(ROOT, 'scripts/mcp-call.mjs'), server], {
+  const out = execFileSync(process.execPath, [path.join(PACKAGE_ROOT, 'mcp-call.mjs'), server], {
     cwd: ROOT,
-    env: { ...process.env, TFC_AGENT_NICK: process.env.TFC_AGENT_NICK ?? 'agents-sync' },
+    env: {
+      ...process.env,
+      TFC_AGENT_NICK: process.env.TFC_AGENT_NICK ?? 'agents-sync',
+    },
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     timeout: 120_000,
@@ -135,7 +155,12 @@ for (const f of files) {
     if (known === null) failures.push(`${file}: «${t}» — сервер «${m[1]}» не описан в .mcp.json`);
     else if (!known.has(m[2])) failures.push(`${file}: «${t}» — нет такого инструмента на сервере ${m[1]}`);
   }
-  sources.push({ file, name, bytes: Buffer.byteLength(body), tools: tools.length });
+  sources.push({
+    file,
+    name,
+    bytes: Buffer.byteLength(body),
+    tools: tools.length,
+  });
 }
 
 console.log(`Субагенты: ${sources.length} в agents/`);

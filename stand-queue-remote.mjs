@@ -27,6 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freezeCode } from './stand-code.mjs';
+import { compositionRoot, packageRoot } from './repo-root.mjs';
 import { requireCurrentRuntime } from './stand-runtime.mjs';
 import { HOST, OPT, SSH, q, rsync, ssh, worldKeyword } from './client-stand-remote.mjs';
 
@@ -40,6 +41,10 @@ import {
 } from './stand-declaration.mjs';
 import * as bridge from './stand-bridge.mjs';
 const REPO = process.env.TFC_QUEUE_REPO ?? '~/tfc-stand/print-worker/repo';
+/** Файл ключей хоста (TFC_PACK_URL/TFC_PACK_TOKEN) рядом с checkout или свой путь. */
+const ENV_FILE = process.env.TFC_QUEUE_ENV ?? `${REPO}/../env`;
+/** Точка входа очереди на хосте: scripts/stand-queue.mjs в композиции, stand-queue.mjs в самостоятельном выпуске. */
+const ENTRY = process.env.TFC_QUEUE_SCRIPT ?? 'scripts/stand-queue.mjs';
 /** Папка очереди на хосте относительно ~ (как TFC_STAND_QUEUE у stand-queue.mjs) */
 const REMOTE_QUEUE = process.env.TFC_QUEUE_DIR ?? 'tfc-stand/queue';
 /** Результаты заданий — сюда их забираем с хоста; под мостом (stand-bridge.mjs) здесь же и очередь отправителя */
@@ -56,7 +61,7 @@ const STATE_RU = {
 };
 
 const hostCmd = (args) =>
-  `set -a && . ${REPO}/../env && set +a && export PATH=${OPT}/node/bin:$PATH TFC_STAND_QUEUE=~/${REMOTE_QUEUE} && cd ${REPO} && exec node scripts/stand-queue.mjs ${args.map(q).join(' ')}`;
+  `set -a && . ${ENV_FILE} && set +a && export PATH=${OPT}/node/bin:$PATH TFC_STAND_QUEUE=~/${REMOTE_QUEUE} && cd ${REPO} && entry=${q(ENTRY)} && if [ ! -f "$entry" ]; then entry=stand-queue.mjs; fi && exec node "$entry" ${args.map(q).join(' ')}`;
 
 /** Команда stand-queue.mjs на хосте без блокировки процесса (MCP-сервер в это время отвечает другим) → JSON */
 function hostAsync(args, { timeoutSec = 120 } = {}) {
@@ -140,11 +145,20 @@ export async function submit(
 ) {
   if (!KIND_RU[kind]) throw new Error('вид прогона: server | client');
   // Под мостом переводит аргументы сам отправитель: его код и есть исполнение runtime=worktree
-  if (await bridgeConnection()) return bridge.submitJob(kind, argv, { note, by, after, chain, retryOf, snapshot, env });
+  if (await bridgeConnection())
+    return bridge.submitJob(kind, argv, {
+      note,
+      by,
+      after,
+      chain,
+      retryOf,
+      snapshot,
+      env,
+    });
   requireCurrentRuntime(await hostAsync(['runtime']));
   if (!['main', 'worktree'].includes(runtime)) throw new Error('runtime: main | worktree');
-  const frozen =
-    runtime === 'worktree' ? freezeCode(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')) : null;
+  const pkg = packageRoot(import.meta.url);
+  const frozen = runtime === 'worktree' ? freezeCode(compositionRoot(pkg) ?? pkg) : null;
   let uploaded;
   try {
     uploaded = pushInputs(kind, [...argv, ...(frozen ? ['--runtime-code', frozen.dir] : [])]);
@@ -154,7 +168,19 @@ export async function submit(
   const { args, inputs } = uploaded;
   const index = args.indexOf('--runtime-code');
   const code = index >= 0 ? args.splice(index, 2)[1] : null;
-  const spec = JSON.stringify({ kind, args, by, note, inputs, after, chain, retryOf, snapshot, code, env });
+  const spec = JSON.stringify({
+    kind,
+    args,
+    by,
+    note,
+    inputs,
+    after,
+    chain,
+    retryOf,
+    snapshot,
+    code,
+    env,
+  });
   const out = ssh(`${hostCmd(['add'])} <<'TFC_JOB_EOF'\n${spec}\nTFC_JOB_EOF\n`);
   return JSON.parse(out.trim().split('\n').at(-1));
 }
@@ -182,7 +208,11 @@ function pull(view) {
           .sort()
           .map((f) => path.join(dir, f))
       : [];
-  return { local, pngs: png(local), gameShots: png(path.join(local, 'screenshots')) };
+  return {
+    local,
+    pngs: png(local),
+    gameShots: png(path.join(local, 'screenshots')),
+  };
 }
 
 /**
@@ -212,7 +242,9 @@ export const updateRuntimeRemote = async ({ wait = true } = {}) => {
     throw new Error(
       'Под мостом обновлять нечего: checkout очереди ведёт владелец стенда (SSH к home-server), а аргументы переводит код этого checkout.',
     );
-  return hostAsync(['update-runtime', ...(wait ? [] : ['--no-wait'])], { timeoutSec: wait ? 600 : 180 });
+  return hostAsync(['update-runtime', ...(wait ? [] : ['--no-wait'])], {
+    timeoutSec: wait ? 600 : 180,
+  });
 };
 export const jobLog = async (id, { grep = null, tail = 80, source = 'wrapper', step = null } = {}) =>
   declarationId(id)

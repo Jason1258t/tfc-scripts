@@ -30,10 +30,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { packServer } from './pack-fetch.mjs';
-
-const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 /** Статусы задач трекера: открытые и закрытые. */
 const OPEN = new Set(['backlog', 'todo', 'queued', 'doing', 'review']);
@@ -261,7 +258,11 @@ function inspectMain(root, refresh) {
   if (!objects.ok) result.problems.push(`коммиты без refs не проверены: ${objects.err || objects.out}`);
   else {
     const commits = [...objects.out.matchAll(/^unreachable commit ([a-f0-9]+)$/gm)].map((m) => m[1]);
-    result.unreferenced = { count: commits.length, commits: commits.slice(0, 50), truncated: commits.length > 50 };
+    result.unreferenced = {
+      count: commits.length,
+      commits: commits.slice(0, 50),
+      truncated: commits.length > 50,
+    };
   }
   return result;
 }
@@ -278,7 +279,10 @@ function advanceMain(root, report) {
   }
   if (report.unresolved.length || statusEntries(root).length) return;
   if (mainCloneBlockers(root).length || git(root, ['rev-parse', 'HEAD']).out !== report.main.head) {
-    report.unresolved.push({ path: 'main', detail: 'состояние Git изменилось во время проверки — повторите' });
+    report.unresolved.push({
+      path: 'main',
+      detail: 'состояние Git изменилось во время проверки — повторите',
+    });
     return;
   }
   const done = git(
@@ -299,7 +303,10 @@ function advanceMain(root, report) {
     },
   );
   if (!done.ok) {
-    report.unresolved.push({ path: 'main', detail: `fast-forward не выполнен: ${done.err || done.out}` });
+    report.unresolved.push({
+      path: 'main',
+      detail: `fast-forward не выполнен: ${done.err || done.out}`,
+    });
     return;
   }
   report.main.previousHead = report.main.head;
@@ -316,7 +323,10 @@ function advanceMain(root, report) {
       });
   }
   for (const entry of statusEntries(root))
-    report.unresolved.push({ path: entry.path, detail: 'изменение осталось после fast-forward' });
+    report.unresolved.push({
+      path: entry.path,
+      detail: 'изменение осталось после fast-forward',
+    });
 }
 
 /**
@@ -356,7 +366,13 @@ function repairMain(root) {
   const fail = (file, detail) => {
     const item = report.items.find((x) => x.path === file);
     if (item) Object.assign(item, { verdict: 'kept', detail });
-    else report.items.push({ path: file, kind: 'modified', verdict: 'kept', detail });
+    else
+      report.items.push({
+        path: file,
+        kind: 'modified',
+        verdict: 'kept',
+        detail,
+      });
   };
 
   for (const entry of entries) {
@@ -371,7 +387,12 @@ function repairMain(root) {
         });
         continue;
       }
-      report.items.push({ path: file, kind: 'untracked', verdict: 'moved', detail: 'переносится в архив' });
+      report.items.push({
+        path: file,
+        kind: 'untracked',
+        verdict: 'moved',
+        detail: 'переносится в архив',
+      });
       move.push(file);
       continue;
     }
@@ -391,13 +412,24 @@ function repairMain(root) {
       continue;
     }
     if (tooFresh(root, file)) {
-      report.items.push({ path: file, kind: 'modified', verdict: 'skip', detail: 'свежая правка — не трогаю' });
+      report.items.push({
+        path: file,
+        kind: 'modified',
+        verdict: 'skip',
+        detail: 'свежая правка — не трогаю',
+      });
       continue;
     }
     const blob = git(root, ['hash-object', '--', file]);
     const known =
       blob.ok && git(root, ['log', '--all', '--max-count=1', '--format=%H', `--find-object=${blob.out}`]).out;
-    if (!blob.ok) report.items.push({ path: file, kind: 'modified', verdict: 'kept', detail: blob.err || blob.out });
+    if (!blob.ok)
+      report.items.push({
+        path: file,
+        kind: 'modified',
+        verdict: 'kept',
+        detail: blob.err || blob.out,
+      });
     else if (known) {
       report.items.push({
         path: file,
@@ -428,7 +460,16 @@ function repairMain(root) {
     );
     fs.writeFileSync(
       path.join(dir, 'manifest.json'),
-      JSON.stringify({ createdAt: new Date().toISOString(), ref, main: report.main, items: report.items }, null, 2),
+      JSON.stringify(
+        {
+          createdAt: new Date().toISOString(),
+          ref,
+          main: report.main,
+          items: report.items,
+        },
+        null,
+        2,
+      ),
     );
     for (const file of move) {
       try {
@@ -452,14 +493,20 @@ function repairMain(root) {
 
   for (const item of report.items) {
     if (item.verdict === 'kept' || item.verdict === 'skip')
-      report.unresolved.push({ path: item.path, detail: `${item.kind}: ${item.detail}` });
+      report.unresolved.push({
+        path: item.path,
+        detail: `${item.kind}: ${item.detail}`,
+      });
     else report.resolved += 1;
   }
   advanceMain(root, report);
   if (args.apply) {
     for (const entry of statusEntries(root)) {
       if (!report.unresolved.some((u) => u.path === entry.path))
-        report.unresolved.push({ path: entry.path, detail: 'в клоне после лечения' });
+        report.unresolved.push({
+          path: entry.path,
+          detail: 'в клоне после лечения',
+        });
     }
   }
   return report;
@@ -470,7 +517,10 @@ function mainCloneBlockers(root) {
   const blockers = [];
   const branch = git(root, ['branch', '--show-current']).out;
   if (branch !== 'main')
-    blockers.push({ path: '.', detail: `основной клон на ${branch || 'detached HEAD'}, а нужен main` });
+    blockers.push({
+      path: '.',
+      detail: `основной клон на ${branch || 'detached HEAD'}, а нужен main`,
+    });
   const gitDir = git(root, ['rev-parse', '--path-format=absolute', '--git-dir']);
   const markers = {
     MERGE_HEAD: 'незавершённый merge',
@@ -490,7 +540,11 @@ function mainCloneBlockers(root) {
 
 /** git без обрезки: у porcelain первый символ статуса — значимый пробел. */
 function gitRaw(cwd, argv) {
-  return execFileSync('git', argv, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return execFileSync('git', argv, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
 /** Записи git status: {xy, path}. Пробелы в именах и кириллица — обычное дело, поэтому без trim. */
@@ -526,7 +580,12 @@ function tooFresh(root, file) {
 function submodulePointerItem(root, file) {
   const target = git(root, ['rev-parse', `HEAD:${file}`]);
   if (!target.ok)
-    return { path: file, kind: 'submodule', verdict: 'kept', detail: `указатель HEAD: ${target.err || target.out}` };
+    return {
+      path: file,
+      kind: 'submodule',
+      verdict: 'kept',
+      detail: `указатель HEAD: ${target.err || target.out}`,
+    };
   const index = git(root, ['ls-files', '-s', '-z', '--', file]).out;
   const indexSha = /^160000 ([a-f0-9]+)/.exec(index)?.[1] ?? null;
   const dir = path.join(root, file);
@@ -568,7 +627,12 @@ function submodulePointerItem(root, file) {
       verdict: 'updated',
       detail: `индекс ${indexSha.slice(0, 8)} → указатель HEAD ${target.out.slice(0, 8)}`,
     };
-  return { path: file, kind: 'submodule', verdict: 'kept', detail: 'checkout и индекс совпадают с HEAD' };
+  return {
+    path: file,
+    kind: 'submodule',
+    verdict: 'kept',
+    detail: 'checkout и индекс совпадают с HEAD',
+  };
 }
 
 function renderRepair(report) {
@@ -694,7 +758,12 @@ function repoRoot(given) {
 
 function git(cwd, argv, opts = {}) {
   try {
-    const out = execFileSync('git', argv, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+    const out = execFileSync('git', argv, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      ...opts,
+    });
     return { ok: true, out: out.trim() };
   } catch (e) {
     return {
@@ -839,20 +908,37 @@ function describeWorktree(root, wt, idx, now) {
   };
   if (wt.bare) return { ...item, reason: 'bare-репозиторий', verdict: 'keep' };
   if (!fs.existsSync(wt.path)) {
-    return { ...item, reason: 'каталог отсутствует — можно prune', verdict: 'review' };
+    return {
+      ...item,
+      reason: 'каталог отсутствует — можно prune',
+      verdict: 'review',
+    };
   }
   if (wt.detached || !wt.branch) {
-    return { ...item, reason: 'detached HEAD — удалять только вручную', verdict: 'review' };
+    return {
+      ...item,
+      reason: 'detached HEAD — удалять только вручную',
+      verdict: 'review',
+    };
   }
   item.task = taskFor(wt.branch, idx);
   if (item.task) {
-    item.task = { id: item.task.id, title: item.task.title, status: item.task.status, branch: item.task.branch };
+    item.task = {
+      id: item.task.id,
+      title: item.task.title,
+      status: item.task.status,
+      branch: item.task.branch,
+    };
   }
   item.status = statusOf(item.task);
   item.merged = isMerged(root, wt.branch);
   item.dirty = !isClean(wt.path);
   if (item.status === 'active') {
-    return { ...item, reason: `задача #${item.task.id} в работе (${item.task.status})`, verdict: 'keep' };
+    return {
+      ...item,
+      reason: `задача #${item.task.id} в работе (${item.task.status})`,
+      verdict: 'keep',
+    };
   }
   if (item.dirty) {
     const closed = item.status === 'closed';
@@ -860,23 +946,47 @@ function describeWorktree(root, wt, idx, now) {
       const parts = ['есть незакоммиченное'];
       if (closed) parts.push(`задача #${item.task.id} закрыта`);
       if (item.merged) parts.push('ветка влита в main');
-      return { ...item, reason: `${parts.join(', ')} — разобрать вручную`, verdict: 'review' };
+      return {
+        ...item,
+        reason: `${parts.join(', ')} — разобрать вручную`,
+        verdict: 'review',
+      };
     }
     return { ...item, reason: 'есть незакоммиченное', verdict: 'keep' };
   }
   if (!args.allPaths && !isStandardPath(root, wt.path)) {
-    return { ...item, reason: 'внешний каталог worktree — проверьте вручную', verdict: 'review' };
+    return {
+      ...item,
+      reason: 'внешний каталог worktree — проверьте вручную',
+      verdict: 'review',
+    };
   }
   if (item.merged) {
     if (!olderThan(wt, args.minAgeHours, now)) {
-      return { ...item, reason: `изменён меньше ${args.minAgeHours} ч назад`, verdict: 'keep' };
+      return {
+        ...item,
+        reason: `изменён меньше ${args.minAgeHours} ч назад`,
+        verdict: 'keep',
+      };
     }
-    return { ...item, reason: taskReason(item, 'влит в main'), verdict: 'remove' };
+    return {
+      ...item,
+      reason: taskReason(item, 'влит в main'),
+      verdict: 'remove',
+    };
   }
   if (item.status === 'closed') {
-    return { ...item, reason: taskReason(item, 'задача закрыта, но ветка не влита'), verdict: 'review' };
+    return {
+      ...item,
+      reason: taskReason(item, 'задача закрыта, но ветка не влита'),
+      verdict: 'review',
+    };
   }
-  return { ...item, reason: 'ветка не влита и задачи не найдено', verdict: 'review' };
+  return {
+    ...item,
+    reason: 'ветка не влита и задачи не найдено',
+    verdict: 'review',
+  };
 }
 
 /** Описание локальной или удалённой ветки. */
@@ -893,25 +1003,50 @@ function describeBranch(root, branch, idx, now, ref = branch) {
   };
   item.task = taskFor(branch, idx);
   if (item.task) {
-    item.task = { id: item.task.id, title: item.task.title, status: item.task.status, branch: item.task.branch };
+    item.task = {
+      id: item.task.id,
+      title: item.task.title,
+      status: item.task.status,
+      branch: item.task.branch,
+    };
   }
   item.status = statusOf(item.task);
   item.closed = item.status === 'closed';
   item.merged = isMerged(root, ref);
   if (item.status === 'active') {
-    return { ...item, reason: `задача #${item.task.id} в работе (${item.task.status})`, verdict: 'keep' };
+    return {
+      ...item,
+      reason: `задача #${item.task.id} в работе (${item.task.status})`,
+      verdict: 'keep',
+    };
   }
   if (item.merged) {
     if (!branchOlderThan(root, ref, args.minAgeHours, now)) {
-      return { ...item, reason: `последний коммит моложе ${args.minAgeHours} ч`, verdict: 'keep' };
+      return {
+        ...item,
+        reason: `последний коммит моложе ${args.minAgeHours} ч`,
+        verdict: 'keep',
+      };
     }
-    return { ...item, reason: taskReason(item, 'влита в main'), verdict: 'remove' };
+    return {
+      ...item,
+      reason: taskReason(item, 'влита в main'),
+      verdict: 'remove',
+    };
   }
   if (item.closed && args.allowUnmerged) {
-    return { ...item, reason: taskReason(item, 'задача закрыта, ветка не влита — с архивом'), verdict: 'remove' };
+    return {
+      ...item,
+      reason: taskReason(item, 'задача закрыта, ветка не влита — с архивом'),
+      verdict: 'remove',
+    };
   }
   if (item.closed) {
-    return { ...item, reason: taskReason(item, 'задача закрыта, но ветка не влита'), verdict: 'review' };
+    return {
+      ...item,
+      reason: taskReason(item, 'задача закрыта, но ветка не влита'),
+      verdict: 'review',
+    };
   }
   return { ...item, reason: 'не влита и задачи не найдено', verdict: 'review' };
 }
@@ -968,7 +1103,11 @@ function archiveBranch(root, ref, item) {
   const created = git(root, ['bundle', 'create', file, ref]);
   if (!created.ok) return { ok: false, error: created.err || created.out };
   const verified = git(root, ['bundle', 'verify', file]);
-  if (!verified.ok) return { ok: false, error: `bundle не проверен: ${verified.err || verified.out}` };
+  if (!verified.ok)
+    return {
+      ok: false,
+      error: `bundle не проверен: ${verified.err || verified.out}`,
+    };
   return {
     ok: true,
     entry: {
@@ -999,7 +1138,15 @@ function writeManifest(root, report) {
   const file = path.join(dir, 'manifest.json');
   fs.writeFileSync(
     file,
-    JSON.stringify({ repo: root, createdAt: new Date().toISOString(), archived: report.archived }, null, 2),
+    JSON.stringify(
+      {
+        repo: root,
+        createdAt: new Date().toISOString(),
+        archived: report.archived,
+      },
+      null,
+      2,
+    ),
   );
   return dir;
 }

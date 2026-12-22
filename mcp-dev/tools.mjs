@@ -8,47 +8,66 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { cacheDirectory } from '../cache-directory.mjs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { DEV_TOOLS } from './devtasks.mjs';
 import { forgetGonePreviews, previewHint } from './preview.mjs';
 import { WORKER_TOOLS } from './worker.mjs';
 import { linkWorkspaces } from '../worktree-workspaces.mjs';
 import { readSubmodules } from '../repo-submodules.mjs';
+import { defaultRoot } from '../repo-root.mjs';
 
-const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
+/** База поиска репозитория: композиция, самостоятельный клон или git-корень cwd для установленного пакета. */
+const BASE_ROOT = defaultRoot(import.meta.url);
 
 /** Корень основной копии репозитория (там живут ворктри и main); TFC_PLANS_REPO переопределяет */
 function repoRoot() {
   if (process.env.TFC_PLANS_REPO) return path.resolve(process.env.TFC_PLANS_REPO);
   try {
-    const common = execFileSync(
-      'git',
-      ['-C', path.resolve(HERE, '../..'), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    ).trim();
+    const common = execFileSync('git', ['-C', BASE_ROOT, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
     return path.resolve(path.dirname(common));
   } catch {
     throw new Error('Не удалось определить основной репозиторий; задайте TFC_PLANS_REPO');
   }
 }
 
+/** Файл инструмента в корне репозитория: scripts/<name> в композиции или <name> в самостоятельном пакете. */
+function repoFile(root, name) {
+  const composed = path.join(root, 'scripts', name);
+  if (fs.existsSync(composed)) return composed;
+  const standalone = path.join(root, name);
+  return fs.existsSync(standalone) ? standalone : null;
+}
+
 function git(args, cwd) {
   try {
-    return { ok: true, out: execFileSync('git', args, { cwd, encoding: 'utf8' }).trim() };
+    return {
+      ok: true,
+      out: execFileSync('git', args, { cwd, encoding: 'utf8' }).trim(),
+    };
   } catch (e) {
-    return { ok: false, out: (e.stdout ?? '').toString().trim(), err: (e.stderr ?? '').toString().trim() };
+    return {
+      ok: false,
+      out: (e.stdout ?? '').toString().trim(),
+      err: (e.stderr ?? '').toString().trim(),
+    };
   }
 }
 
 /** Запустить node-скрипт (bin) с аргументами и cwd; вернуть { ok, out, err } */
 function runBin(node, args, cwd) {
   try {
-    return { ok: true, out: execFileSync(node, args, { cwd, encoding: 'utf8' }).trim() };
+    return {
+      ok: true,
+      out: execFileSync(node, args, { cwd, encoding: 'utf8' }).trim(),
+    };
   } catch (e) {
-    return { ok: false, out: (e.stdout ?? '').toString().trim(), err: (e.stderr ?? '').toString().trim() };
+    return {
+      ok: false,
+      out: (e.stdout ?? '').toString().trim(),
+      err: (e.stderr ?? '').toString().trim(),
+    };
   }
 }
 
@@ -66,8 +85,8 @@ function changedFiles(root, branch) {
 function lintGate(root, wt, branch, gate) {
   const base = gate === 'commit' ? { ok: true, out: 'HEAD' } : git(['merge-base', 'main', branch], root);
   if (!base.ok) return ['Не удалось определить базу проверок'];
-  const runner = path.join(wt, 'scripts', 'quality-check.mjs');
-  if (!fs.existsSync(runner)) return ['Нет scripts/quality-check.mjs — обновите ветку из main'];
+  const runner = repoFile(wt, 'quality-check.mjs');
+  if (!runner) return ['Нет quality-check.mjs — обновите ветку из main'];
   const r = runBin(process.execPath, [runner, '--base', base.out, '--gate', gate], wt);
   return r.ok ? [] : [`Проверки CI:\n${r.out}\n${r.err}`];
 }
@@ -505,8 +524,8 @@ function hooksSmoke(a) {
   const from = name ? worktreeDir(root, name) : root;
   if (name && !validName(name)) throw new Error('worktree — kebab-case');
   if (name && !fs.existsSync(from)) throw new Error(`Ворктри ${name} нет`);
-  const runner = path.join(from, 'scripts', 'git-hooks-smoke.mjs');
-  if (!fs.existsSync(runner)) throw new Error('Нет scripts/git-hooks-smoke.mjs — обновите ветку из main');
+  const runner = repoFile(from, 'git-hooks-smoke.mjs');
+  if (!runner) throw new Error('Нет git-hooks-smoke.mjs — обновите ветку из main');
   const dir = cacheDirectory('hooks');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `protocol-${new Date().toISOString().replace(/[:.]/g, '-')}.md`);
@@ -526,7 +545,10 @@ export const TOOLS = [
     name: 'git_state',
     description:
       'Repo state: main branch/cleanliness, main vs origin ahead-behind, worktree list; with worktree — that worktree branch/status.',
-    inputSchema: { type: 'object', properties: { worktree: str('worktree short name (optional)') } },
+    inputSchema: {
+      type: 'object',
+      properties: { worktree: str('worktree short name (optional)') },
+    },
     handler: gitState,
   },
   {
@@ -537,7 +559,11 @@ export const TOOLS = [
       type: 'object',
       properties: {
         name: str('short name, kebab-case'),
-        type: { type: 'string', enum: BRANCH_TYPES, description: 'branch prefix (default feat)' },
+        type: {
+          type: 'string',
+          enum: BRANCH_TYPES,
+          description: 'branch prefix (default feat)',
+        },
       },
       required: ['name'],
     },
@@ -583,7 +609,10 @@ export const TOOLS = [
           'absolute path to a registered worktree of this repository (alternative to the worktree name)',
         ),
         note: str('merge-commit summary (default — last commit subject)'),
-        confirm: { type: 'boolean', description: 'execute (default false = preview only)' },
+        confirm: {
+          type: 'boolean',
+          description: 'execute (default false = preview only)',
+        },
       },
       required: ['worktree'],
     },
@@ -595,7 +624,9 @@ export const TOOLS = [
       'Run the git-hooks smoke (isolated clone + linked worktree + temp bare remote): refusals and successful commit/push, shared hooksPath, git env cleanup. worktree — whose code to check (default: main checkout). Returns the protocol file path for dev_file_put.',
     inputSchema: {
       type: 'object',
-      properties: { worktree: str('worktree short name (optional; default — main checkout)') },
+      properties: {
+        worktree: str('worktree short name (optional; default — main checkout)'),
+      },
     },
     handler: hooksSmoke,
   },

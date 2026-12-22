@@ -21,8 +21,11 @@ import { buildReport, cfFingerprint, STATUS_LABEL, STATUS_ORDER } from '@tfc/cor
 import { addonCards } from './addons-index.mjs';
 import { PACK_MODS, mainCheckoutRoot } from './pack-cache.mjs';
 import { SITE } from './firestore-rest.mjs';
+import { defaultRoot } from './repo-root.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_PACK_ROOT', 'TFC_SITE_ROOT'],
+});
 const log = (...a) => console.log('[freshness]', ...a);
 
 /** Корни, где искать .env.local и public/: эта копия, потом основная (в worktree) */
@@ -55,7 +58,11 @@ function githubToken(root = ROOT) {
     if (!ghToken)
       try {
         ghToken =
-          execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', timeout: 5000, stdio: 'pipe' }).trim() || null;
+          execFileSync('gh', ['auth', 'token'], {
+            encoding: 'utf8',
+            timeout: 5000,
+            stdio: 'pipe',
+          }).trim() || null;
       } catch {
         ghToken = null;
       }
@@ -135,7 +142,11 @@ function cfApi(key) {
 
 const ghHeaders = () => {
   const token = githubToken();
-  return { ...UA, Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  return {
+    ...UA,
+    Accept: 'application/vnd.github+json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
 };
 
 const CF_TYPE = { 1: 'release', 2: 'beta', 3: 'alpha' };
@@ -222,7 +233,9 @@ export async function modChangelog(mod, { beta = false, key = curseforgeKey() } 
  */
 export async function versionJarUrl(mod, v, key = curseforgeKey()) {
   if (mod.source === 'modrinth') {
-    const r = await fetch(`https://api.modrinth.com/v2/version/${v.id}`, { headers: UA });
+    const r = await fetch(`https://api.modrinth.com/v2/version/${v.id}`, {
+      headers: UA,
+    });
     if (!r.ok) throw new Error(`Modrinth ${r.status}`);
     const files = (await r.json()).files ?? [];
     return (files.find((f) => f.primary) ?? files[0])?.url ?? null;
@@ -298,7 +311,9 @@ async function main() {
     // public/ этой машины, который может отставать
     let manifest = null;
     if (process.env.TFC_SITE_ONLY && !opt('--manifest')) {
-      const r = await fetch(`${SITE}/pack-manifest.json`, { cache: 'no-store' });
+      const r = await fetch(`${SITE}/pack-manifest.json`, {
+        cache: 'no-store',
+      });
       if (!r.ok || !(r.headers.get('content-type') ?? '').includes('json'))
         throw new Error(`снимок сборки с сайта не скачался: ${r.status}`);
       manifest = await r.json();

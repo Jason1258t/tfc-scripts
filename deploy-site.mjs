@@ -37,6 +37,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { deployLock } from './deploy-lock.mjs';
 import { ROOT, SITE } from './firestore-rest.mjs';
 import { isDataPath } from './data-roots.mjs';
@@ -53,6 +54,7 @@ import {
   versionFiles,
 } from './hosting-rest.mjs';
 
+const PACKAGE_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const log = (...a) => console.log('[deploy-site]', ...a);
 const argv = process.argv.slice(2);
 const dryRun = argv.includes('--dry-run');
@@ -132,7 +134,9 @@ async function liveCheck({ head, released }) {
 function distFiles() {
   const out = [];
   const walk = (rel) => {
-    for (const e of fs.readdirSync(path.join(DIST, rel), { withFileTypes: true })) {
+    for (const e of fs.readdirSync(path.join(DIST, rel), {
+      withFileTypes: true,
+    })) {
       if (e.name.startsWith('.')) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) walk(r);
@@ -200,7 +204,7 @@ async function main() {
   // Включая --no-build и --dry-run: до сети, сборки и публикации.
   execFileSync(
     process.execPath,
-    [path.join(ROOT, 'scripts/quality-check.mjs'), '--base', 'HEAD^', '--gate', 'deploy'],
+    [path.join(PACKAGE_ROOT, 'quality-check.mjs'), '--base', 'HEAD^', '--gate', 'deploy'],
     {
       cwd: ROOT,
       stdio: 'inherit',
@@ -221,7 +225,10 @@ async function main() {
 async function deploy() {
   const firebase = JSON.parse(fs.readFileSync(path.join(ROOT, 'firebase.json'), 'utf8'));
   const config = hostingConfig(firebase.hosting);
-  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  }).trim();
   await checkPublishedCommit(head); // до сборки: отказ не должен стоить минуты ожидания
 
   if (!noBuild) {
@@ -235,7 +242,7 @@ async function deploy() {
     });
   }
   if (noBuild) fs.cpSync(path.join(ROOT, 'dist'), DIST, { recursive: true });
-  execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'predeploy-check.mjs')], {
+  execFileSync(process.execPath, [path.join(PACKAGE_ROOT, 'predeploy-check.mjs')], {
     stdio: 'inherit',
     env: { ...process.env, TFC_DEPLOY_DIST: DIST },
   });
@@ -295,7 +302,13 @@ async function deployOnto(cur, config, must, own, head, lease) {
   }
   if (!dataKept) throw new Error('в текущем релизе нет данных сборки — выложите их сначала (сервер сборки)');
 
-  const site = { added: [], changed: [], removed: [], skippedData: 0, uploadBytes: 0 };
+  const site = {
+    added: [],
+    changed: [],
+    removed: [],
+    skippedData: 0,
+    uploadBytes: 0,
+  };
   for (const rel of distFiles()) {
     const p = `/${rel}`;
     if (isDataPath(p)) {

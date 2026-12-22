@@ -9,15 +9,39 @@ import { createSign } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { ensureFirebaseRuntime, firebaseToolsDir } from './firebase-runtime.mjs';
 
 export { firebaseToolsDir };
 
-export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const PROJECT = JSON.parse(fs.readFileSync(path.join(ROOT, '.firebaserc'), 'utf8')).projects.default;
-export const SITE = `https://${PROJECT}.web.app`;
-export const DOCS = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
+import { defaultRoot } from './repo-root.mjs';
+
+export const ROOT = defaultRoot(import.meta.url, {
+  envKeys: ['TFC_PACK_ROOT', 'TFC_SITE_ROOT'],
+});
+let PROJECT = process.env.TFC_FIREBASE_PROJECT?.trim() || undefined;
+if (!PROJECT) {
+  try {
+    PROJECT = JSON.parse(fs.readFileSync(path.join(ROOT, '.firebaserc'), 'utf8')).projects.default;
+  } catch {
+    // Автономный запуск без .firebaserc: PROJECT/SITE/DOCS останутся undefined;
+    // модули, которым нужен проект, должны проверить это или задать TFC_FIREBASE_PROJECT.
+    PROJECT = undefined;
+  }
+}
+
+/** Проект Firebase обязателен для чтения/записи Firestore; иначе — понятная ошибка до сетевого запроса. */
+export function requireProject() {
+  if (!PROJECT || !DOCS)
+    throw new Error(
+      'Не задан проект Firebase: установите TFC_FIREBASE_PROJECT или положите .firebaserc в корень проекта (TFC_PACK_ROOT/TFC_SITE_ROOT)',
+    );
+  return { project: PROJECT, docs: DOCS, site: SITE };
+}
+export { PROJECT };
+export const SITE = PROJECT ? `https://${PROJECT}.web.app` : undefined;
+export const DOCS = PROJECT
+  ? `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`
+  : undefined;
 
 export function toValue(v) {
   if (v === null || v === undefined) return { nullValue: null };
@@ -32,7 +56,11 @@ export function toValue(v) {
         values: v.map((x) => (Array.isArray(x) ? { mapValue: { fields: { __array: toValue(x) } } } : toValue(x))),
       },
     };
-  return { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toValue(x)])) } };
+  return {
+    mapValue: {
+      fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toValue(x)])),
+    },
+  };
 }
 
 export function fromValue(v) {
@@ -82,7 +110,10 @@ async function serviceAccountToken(file) {
   });
   if (!r.ok) throw new Error(`сервисный ключ: ${r.status} ${(await r.text()).slice(0, 300)}`);
   const { access_token, expires_in } = await r.json();
-  return { value: access_token, until: Date.now() + (expires_in ?? 3600) * 1000 - 60_000 };
+  return {
+    value: access_token,
+    until: Date.now() + (expires_in ?? 3600) * 1000 - 60_000,
+  };
 }
 
 /**
@@ -101,6 +132,7 @@ export async function token({
   fresh = false,
   keyFile = process.env.TFC_FIRESTORE_KEY || process.env.GOOGLE_APPLICATION_CREDENTIALS,
 } = {}) {
+  requireProject();
   if (keyFile) {
     const file = path.resolve(keyFile);
     if (fresh || !cached.has(file) || cached.get(file).until < Date.now())
@@ -116,7 +148,11 @@ export async function token({
 
 /** Документы config/{id} целиком (PATCH без updateMask — заменяет документ, создаёт, если не было) */
 export async function writeConfigDocs(docs) {
-  const headers = { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' };
+  requireProject();
+  const headers = {
+    Authorization: `Bearer ${await token()}`,
+    'Content-Type': 'application/json',
+  };
   for (const d of docs) {
     const r = await fetch(`${DOCS}/config/${encodeURIComponent(d.id)}`, {
       method: 'PATCH',
@@ -131,7 +167,11 @@ export async function writeConfigDocs(docs) {
 export function deployer(fallback = 'deploy') {
   if (process.env.TFC_NICK) return process.env.TFC_NICK;
   try {
-    return execFileSync('git', ['config', 'user.name'], { encoding: 'utf8' }).trim() || fallback;
+    return (
+      execFileSync('git', ['config', 'user.name'], {
+        encoding: 'utf8',
+      }).trim() || fallback
+    );
   } catch {
     return fallback;
   }

@@ -11,9 +11,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { packageRoot } from './repo-root.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PACKAGE_ROOT = packageRoot(import.meta.url);
+const root = PACKAGE_ROOT;
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tfc-mcp-contract-')));
 let child;
 try {
@@ -92,14 +93,24 @@ try {
     path.join(temp, 'pack-manifest.json'),
     JSON.stringify({
       mods: [
-        { id: 'tfc', name: 'TerraFirmaCraft', version: '1.21.1-1.0.0', jar: 'TFC-1.21.1.jar' },
-        { id: 'minecraft', name: 'Minecraft', version: '1.21.1', jar: 'minecraft.jar' },
+        {
+          id: 'tfc',
+          name: 'TerraFirmaCraft',
+          version: '1.21.1-1.0.0',
+          jar: 'TFC-1.21.1.jar',
+        },
+        {
+          id: 'minecraft',
+          name: 'Minecraft',
+          version: '1.21.1',
+          jar: 'minecraft.jar',
+        },
       ],
     }),
   );
 
   // ---------------------------------------------------------------- сервер MCP
-  child = spawn(process.execPath, ['scripts/mcp/server.mjs'], {
+  child = spawn(process.execPath, [path.join(PACKAGE_ROOT, 'mcp/server.mjs')], {
     cwd: root,
     env: { ...process.env, TFC_PUBLIC_DIR: temp },
     stdio: ['pipe', 'pipe', 'pipe'],

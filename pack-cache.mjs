@@ -11,7 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { defaultRoot } from './repo-root.mjs';
 
 export const PACK_CACHE = path.resolve(
   process.env.TFC_PACK_CACHE ?? path.join(os.homedir(), '.cache', 'tfc-plans', 'pack'),
@@ -19,7 +19,8 @@ export const PACK_CACHE = path.resolve(
 /** Папка jar сборки */
 export const PACK_MODS = path.resolve(process.env.TFC_MODS_DIR ?? path.join(PACK_CACHE, 'mods'));
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** Корень основной копии проекта: композиция, самостоятельный клон или установленный пакет в проекте. */
+const ROOT = defaultRoot(import.meta.url, { envKeys: ['TFC_PACK_ROOT'] });
 
 /** Корень основной копии репозитория, если мы в git worktree (иначе null) */
 export function mainCheckoutRoot() {

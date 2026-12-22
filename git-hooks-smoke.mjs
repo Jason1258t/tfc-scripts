@@ -241,6 +241,15 @@ async function scenarios({ temp, decoy }) {
         fs.rmSync(to, { recursive: true, force: true });
         continue;
       }
+      if (fs.statSync(from).isDirectory()) {
+        // Замена старого gitlink на каталог шимов: снимок содержит удалённый gitlink
+        // и отдельные файлы каталога. Удаляем запись только во временном клоне.
+        if (/^160000 /.test(git(clone, 'ls-files', '--stage', '--', file))) {
+          git(clone, 'rm', '--cached', '-f', '--', file);
+          fs.rmSync(to, { recursive: true, force: true });
+        }
+        continue;
+      }
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(from, to);
       fs.chmodSync(to, fs.statSync(from).mode & 0o777);

@@ -10,10 +10,8 @@
  *   node scripts/migrate-files.mjs             — перезалить
  */
 import { createHash } from 'node:crypto';
-import fs from 'node:fs';
 import { firebaseAuth, PROJECT } from './firestore-rest.mjs';
 if (!PROJECT) throw new Error('Не задан TFC_FIREBASE_PROJECT и нет .firebaserc в корне проекта');
-const path = await import('node:path');
 const COLLECTION = 'files';
 const CHUNKS = 'chunks';
 const CHUNK_SIZE = 700 * 1024; // как в @tfc/core/files.config

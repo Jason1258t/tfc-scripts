@@ -269,6 +269,7 @@ try {
   fs.mkdirSync(path.join(checkout, 'scripts'));
   for (const file of [
     'stand-queue.mjs',
+    'repo-root.mjs',
     'stand-runtime.mjs',
     'stand-snapshot.mjs',
     'stand-code.mjs',

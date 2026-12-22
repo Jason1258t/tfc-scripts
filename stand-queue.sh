@@ -7,15 +7,30 @@
 # ~/tfc-stand/print-worker/env (TFC_PACK_URL, TFC_PACK_TOKEN — ключ роли worker). Установка — docs/state/infra.md.
 set -euo pipefail
 base="$HOME/tfc-stand/print-worker"
-mkdir -p "$HOME/tfc-stand/queue"
-exec 9>"$HOME/tfc-stand/queue/lock"
-flock -n 9 || exit 0
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 export JAVA_HOME="$HOME/.local/opt/tfc-stand/java"
 export PATH="$HOME/.local/opt/tfc-stand/node/bin:$JAVA_HOME/bin:$PATH"
 set -a
-# shellcheck disable=SC1091
-. "$base/env"
+# shellcheck disable=SC1090
+. "${TFC_QUEUE_ENV_FILE:-$base/env}"
 set +a
+export TFC_STAND_QUEUE="${TFC_STAND_QUEUE:-$HOME/tfc-stand/queue}"
+mkdir -p "$TFC_STAND_QUEUE"
+exec 9>"$TFC_STAND_QUEUE/lock"
+flock -n 9 || exit 0
+
+# Установленный выпуск не является Git checkout. Владелец меняет pin и prefix в отдельном окне;
+# cron никогда не тянет исходники или не пересобирает зависимости.
+if [[ -n "${TFC_QUEUE_SCRIPTS_DIR:-}" || "$script_dir" == */node_modules/@tfc/scripts ]]; then
+  export TFC_QUEUE_SCRIPTS_DIR="$(cd -- "${TFC_QUEUE_SCRIPTS_DIR:-$script_dir}" && pwd -P)"
+  export TFC_QUEUE_CODE_ROOT="$(cd -- "${TFC_QUEUE_CODE_ROOT:-$TFC_QUEUE_SCRIPTS_DIR/../../..}" && pwd -P)"
+  [[ -n "${TFC_STAND_PROFILE:-}" ]] || { echo 'Установленный runtime требует TFC_STAND_PROFILE' >&2; exit 1; }
+  cd -- "$TFC_QUEUE_CODE_ROOT"
+  node "$TFC_QUEUE_SCRIPTS_DIR/stand-installed-release.mjs" "$TFC_QUEUE_CODE_ROOT" "$TFC_QUEUE_SCRIPTS_DIR"
+  exec node "$TFC_QUEUE_SCRIPTS_DIR/stand-queue.mjs" serve --no-pull
+fi
+
+# Старый Git-режим сохраняется для незавершённых миграций, без автоматического переключения.
 cd "$base/repo"
 if [[ -f scripts/stand-queue.mjs ]]; then
   entry="scripts/stand-queue.mjs"

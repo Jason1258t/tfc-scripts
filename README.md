@@ -66,10 +66,19 @@ npm run package   # -> tfc-scripts-0.2.1.tgz
 Сборщики на VPS устанавливаются закреплённым выпуском (`tfc-scripts-0.2.1.tgz` с проверкой SHA256) в отдельный
 каталог и не читают код из checkout сайта. Для воспроизводимой установки используются прилагаемые к релизу
 `tfc-scripts-runtime-package.json` и `tfc-scripts-runtime-package-lock.json`: проверить их SHA256, сохранить
-в новом каталоге как `package.json` и `package-lock.json`, выполнить `npm ci --no-audit --no-fund` (Node 24 для полного
+в новом каталоге как `package.json` и `package-lock.json`, выполнить `npm ci --ignore-scripts --no-audit --no-fund` (Node 24 для полного
 набора CLI), проверить версию `node_modules/@tfc/scripts/package.json`. Обновление стендового/пакового сервера выполняется по его
 собственному окну установки с резервной копией текущего каталога; откат — вернуть прежний каталог/указатель
 и перезапустить службу. Публикация данных пака остаётся только на сервере сборки.
+
+Для самостоятельного профиля очереди стенда cron запускает `/opt/tfc-scripts/node_modules/@tfc/scripts/stand-queue.sh`
+(или тот же файл нужного закреплённого prefix), а существующий `~/tfc-stand/print-worker/env` содержит
+`TFC_QUEUE_CODE_ROOT=/opt/tfc-scripts`, `TFC_QUEUE_SCRIPTS_DIR=/opt/tfc-scripts/node_modules/@tfc/scripts`,
+`TFC_STAND_PROFILE` и прежние настройки очереди/доступа. Launcher проверяет canonical URL + integrity consumer lock,
+берёт прежний lock очереди, запускает `serve --no-pull`; Git checkout не требуется. `stand-queue runtime` подтверждает
+`worker.scriptsRelease` по версии и integrity запущенного процесса. Обновление — владельцем через новый prefix после
+завершения активного задания, с сохранением прежнего cron/env/содержимого очереди. Git `stand-runtime --update` для
+установленного выпуска запрещён.
 
 ## Переход и совместимость
 
@@ -89,6 +98,10 @@ npm run package   # -> tfc-scripts-0.2.1.tgz
 подтягивает чистое отставание только через fast-forward. При локальных коммитах на main, divergence или ошибке
 fetch возвращает код 2 и `ready: false`, сохраняя историю. Без `--apply` HEAD и файлы не меняются. Параметры —
 `node workspaces.mjs --help`.
+
+Еженедельный аудит OCW — не этот ручной repair: это собственный callback scheduler, привязанный к единственному
+`weeklyWorkspaceAuditJobId`. Не менять его распознаваемую команду `node scripts/workspaces.mjs --json` на launcher
+пакета и исключить сохранённый legacy `--apply` перед откатом на Worker без соответствующей защиты.
 
 ## Публичные библиотеки
 

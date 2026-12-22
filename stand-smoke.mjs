@@ -295,6 +295,7 @@ try {
     'stand-queue.mjs',
     'repo-root.mjs',
     'stand-runtime.mjs',
+    'stand-installed-release.mjs',
     'stand-snapshot.mjs',
     'stand-code.mjs',
     'repo-submodules.mjs',

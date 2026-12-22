@@ -70,6 +70,9 @@ const repositoryState = ({ path: rel, dir }, standalone) => ({
 export function freezeCode(repo) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tfc-stand-code-'));
   try {
+    const actual = execFileSync('git', ['-C', repo, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+    if (fs.realpathSync(actual) !== fs.realpathSync(repo))
+      throw new Error('Runtime должен замораживаться от Git-корня проекта');
     const { standalone } = layoutOf(repo);
     const repositories = codeRepositories(repo, standalone);
     const states = repositories.map((r) => repositoryState(r, standalone));
@@ -98,7 +101,10 @@ export function freezeCode(repo) {
     // а lock потребителя фиксирует все зависимости. Никаких ссылок на старый checkout.
     const sources = new Map([...tracked, ...untracked].map((name) => [name, path.join(repo, name)]));
     const installedScripts = path.join(repo, 'node_modules', '@tfc', 'scripts');
-    if (!standalone && !fs.existsSync(path.join(repo, 'scripts', 'package.json'))) {
+    const legacyWorkspace = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')).workspaces?.includes(
+      'scripts',
+    );
+    if (!standalone && !legacyWorkspace && !fs.existsSync(path.join(repo, 'scripts', 'package.json'))) {
       const pkg = JSON.parse(fs.readFileSync(path.join(installedScripts, 'package.json'), 'utf8'));
       const lock = JSON.parse(fs.readFileSync(path.join(repo, 'package-lock.json'), 'utf8'));
       const pin = lock.packages?.['node_modules/@tfc/scripts'];

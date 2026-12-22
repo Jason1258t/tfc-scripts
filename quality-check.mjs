@@ -85,7 +85,7 @@ const STEPS = [
     key: 'classes',
     title: 'CSS-классы и модули',
     kind: 'static',
-    paths: ['src/'],
+    paths: ['src/', 'package.json', 'package-lock.json'],
     run: (step) => run(step.title, path.join(PACKAGE_ROOT, 'ui/classes.mjs'), ['--check']),
   },
   {

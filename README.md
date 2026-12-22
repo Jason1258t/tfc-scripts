@@ -4,6 +4,7 @@
 `tfc-pack` и `tfc-plans-dev` и утилиты сборки/деплоя. Репозиторий развивается в собственном клоне, без
 родительского корня `tfc-plans` и без npm workspaces. Пока композиция сайта не переключена (#904), она может
 подключать этот репозиторий как `scripts/`; после переключения потребители ставят закреплённый архив выпуска.
+Каталог `scripts/` в сайте оставляет только совместимые запускающие шимы, не исходники пакета.
 
 ## Установка и запуск
 
@@ -21,11 +22,11 @@ npm run check
 npm run build
 
 # 4. Сборка архива пакета (без публикации в npm)
-npm run package   # -> tfc-scripts-0.2.0.tgz
+npm run package   # -> tfc-scripts-0.2.1.tgz
 ```
 
 Установка выпуска в другой проект или на машину-сборщик — из GitHub Release закреплённым архивом (например,
-`npm pack`/`npm install` из `tfc-scripts-0.2.0.tgz` с проверкой SHA256). `npm publish` не используется:
+`npm pack`/`npm install` из `tfc-scripts-0.2.1.tgz` с проверкой SHA256). `npm publish` не используется:
 пакет распространяется архивом GitHub Release; потребители фиксируют URL архива и целостность в своём
 `package.json`/`package-lock.json`.
 
@@ -33,7 +34,8 @@ npm run package   # -> tfc-scripts-0.2.0.tgz
 
 Все пути — параметры команд или явно задаются окружением; скрытого родительского `ROOT` нет.
 
-- **root** — корень клона/установленного пакета, где лежит `package.json`. Команды `npm run build` и
+- **root** — для исходников автономного пакета его корень; для установленной зависимости — Git-корень текущего проекта
+  или явно указанные `TFC_PACK_ROOT` / `TFC_SITE_ROOT` для данных. Код самих утилит разрешается относительно пакета. Команды `npm run build` и
   `check` передают `repo-boundaries.mjs --root .`; для ручного запуска из другого каталога — `--root <каталог>`.
 - **cache** — `~/.cache/tfc-plans/pack` (ENV `TFC_PACK_CACHE`) для снимков пака и jar; `TFC_MODS_DIR` —
   каталог с jar модами (вне репозитория). Изолированные кэши операций: `TFC_ADDON_STAND_CACHE`,
@@ -45,22 +47,27 @@ npm run package   # -> tfc-scripts-0.2.0.tgz
   `addon_stand`, `stand_submit`, `pack_client`, `stand_wait`, `stand_log`, `stand_jobs`, `stand_runtime` идут
   через мост, без SSH к master. Для очереди на хосте `TFC_QUEUE_REPO`, `TFC_QUEUE_ENV` и `TFC_QUEUE_SCRIPT`
   задают checkout/выпуск, файл ключей и точку входа (`scripts/stand-queue.mjs` в композиции или
-  `stand-queue.mjs` в самостоятельном выпуске — определяется автоматически).
+  `stand-queue.mjs` в самостоятельном клоне или `node_modules/@tfc/scripts/stand-queue.mjs`
+  в установленном выпуске — определяется автоматически). Корень Git-контекста очереди при необходимости задаётся `TFC_QUEUE_CODE_ROOT`.
 - **Firebase** — командам и MCP-инструментам Firestore/Hosting нужен проект: `TFC_FIREBASE_PROJECT` или
   `.firebaserc` в корне проекта; без него вызов завершается понятной ошибкой до сетевого запроса.
 
 ## MCP и утилиты
 
 - MCP-сервер чтения: `node mcp/server-read.mjs`; записи: `node mcp/server-write.mjs`; dev-трекер:
-  `node mcp-dev/server.mjs` — запускать из корня установленного пакета (или передавать абсолютный путь к файлу).
+  `node mcp-dev/server.mjs`, прямой воркер `node mcp-ocw/server.mjs` — запускать из корня клона пакета.
+  В потребителе запустить реальные `node node_modules/@tfc/scripts/...` с cwd проекта или штатный `node scripts/run.mjs <entry>.mjs`.
 - Проверка границ MCP: `node mcp-boundaries.mjs`.
 - Отдельные утилиты (например, `node pack.mjs`, `node stand-runtime.mjs`, `node ui/classes.mjs`) запускаются
   с явными `--root`/входными/выходными путями и не требуют соседнего checkout сайта.
 
 ## Установка на VPS и откат
 
-Сборщики на VPS устанавливаются закреплённым выпуском (`tfc-scripts-0.2.0.tgz` с проверкой SHA256) в отдельный
-каталог и не читают код из checkout сайта. Обновление стендового/пакового сервера выполняется по его
+Сборщики на VPS устанавливаются закреплённым выпуском (`tfc-scripts-0.2.1.tgz` с проверкой SHA256) в отдельный
+каталог и не читают код из checkout сайта. Для воспроизводимой установки используются прилагаемые к релизу
+`tfc-scripts-runtime-package.json` и `tfc-scripts-runtime-package-lock.json`: проверить их SHA256, сохранить
+в новом каталоге как `package.json` и `package-lock.json`, выполнить `npm ci --no-audit --no-fund` (Node 24 для полного
+набора CLI), проверить версию `node_modules/@tfc/scripts/package.json`. Обновление стендового/пакового сервера выполняется по его
 собственному окну установки с резервной копией текущего каталога; откат — вернуть прежний каталог/указатель
 и перезапустить службу. Публикация данных пака остаётся только на сервере сборки.
 
@@ -68,11 +75,11 @@ npm run package   # -> tfc-scripts-0.2.0.tgz
 
 - Действующая композиция `tfc-plans` остаётся рабочей до host-публикации и переключения потребителей (#904).
 - Зависимости `@tfc/core`, `@tfc/cli` и `@tfc/minecraft-stand` закреплены архивами GitHub Release точных версий;
-  `@tfc/pack-server` — закреплённым архивом `vendor/pack-server-1.1.2.tgz` по неизменяемому commit-URL (без
-  плавающей ветки), чтобы устанавливаться из архива пакета в чистый проект. При смене архива обновляются
+  `@tfc/pack-server` — каноническим архивом GitHub Release из самостоятельного `tfc-server`, без
+  плавающей ветки, vendoring или копии checkout сайта. При смене архива обновляются
   `package.json` и `package-lock.json`; откат — вернуть предыдущие версии/архивы из истории.
 - Изменения коммитятся и отправляются в этот репозиторий; после слияния в `origin/main` обновляется
-  потребитель (gitlink или закреплённый релиз).
+  потребитель (закреплённый релиз), с проверкой нового архива в чистом клоне без gitlink.
 
 Правила агентов — [AGENTS.md](AGENTS.md) и [общие инструкции](https://github.com/Jason1258t/tfc-plans/blob/main/AGENTS.md).
 

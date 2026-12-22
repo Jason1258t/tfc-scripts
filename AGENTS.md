@@ -25,7 +25,7 @@ Pipeline overview — [docs/architecture.md](https://github.com/Jason1258t/tfc-p
   freshness, map projection, files config) — `@tfc/core/<module>` (`packages/core`, rules in its `AGENTS.md`):
   `import { matchFilter } from '@tfc/core/recipeFilter'`. Never import `../src/…` from here.
 - This folder is the package `@tfc/scripts`: external dependencies go into `scripts/package.json`; other packages —
-  external `@tfc/cli/<module>`, `@tfc/core/<module>`, local `@tfc/pack-server/<module>`, never `../server/…`
+  external `@tfc/cli/<module>`, `@tfc/core/<module>`, external `@tfc/pack-server/<module>`, never `../server/…`
   (`npm run boundaries`). Others take scripts as `@tfc/scripts/<file>` (`./*.mjs`).
 - What a mod defines in code (enums, constants) — read via `scripts/mods/classfile.mjs`, don't hardcode: site data must
   rebuild from the current pack's jars. Example — `scripts/mods/botany.mjs`.

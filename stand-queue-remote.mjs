@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freezeCode } from './stand-code.mjs';
-import { compositionRoot, packageRoot } from './repo-root.mjs';
+import { defaultRoot } from './repo-root.mjs';
 import { requireCurrentRuntime } from './stand-runtime.mjs';
 import { HOST, OPT, SSH, q, rsync, ssh, worldKeyword } from './client-stand-remote.mjs';
 
@@ -157,8 +157,8 @@ export async function submit(
     });
   requireCurrentRuntime(await hostAsync(['runtime']));
   if (!['main', 'worktree'].includes(runtime)) throw new Error('runtime: main | worktree');
-  const pkg = packageRoot(import.meta.url);
-  const frozen = runtime === 'worktree' ? freezeCode(compositionRoot(pkg) ?? pkg) : null;
+  const frozen =
+    runtime === 'worktree' ? freezeCode(defaultRoot(import.meta.url, { envKeys: ['TFC_QUEUE_CODE_ROOT'] })) : null;
   let uploaded;
   try {
     uploaded = pushInputs(kind, [...argv, ...(frozen ? ['--runtime-code', frozen.dir] : [])]);

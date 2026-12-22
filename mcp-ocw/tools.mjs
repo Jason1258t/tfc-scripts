@@ -162,7 +162,77 @@ function sourceHost(value) {
 }
 
 /** Общее состояние воркера: живой ответ → снимок → честный отказ. */
+async function directState() {
+  const snap = maskSecretsIn(await workerSnapshot());
+  if (!snap) throw Error('Снимок OCW недоступен или не опубликован. Локальная диагностика недоступна в этом режиме.');
+  const fresh = snapshotFreshness(snap);
+  return [
+    'Источник: опубликованный снимок OCW (прямое чтение).',
+    'Хост воркера: ' + sourceHost(snap.host),
+    'Свежесть: ' + fresh.age + (fresh.stale ? ', снимок устарел' : ''),
+    'Пауза: ' + (snap.paused === true ? 'включена' : snap.paused === false ? 'выключена' : 'неизвестна'),
+    'Текущая запись снимка: ' + (snap.current ? JSON.stringify(snap.current) : 'не указана'),
+    'Полные локальные попытки и диагностика демона здесь недоступны. Отсутствие current не подтверждает свободный слот.',
+  ].join('\n');
+}
+async function directQueue(args) {
+  const srv = readServer(packServer);
+  const [tasksResult, snapshot] = await Promise.all([
+    readTasks(srv, 'tasks?status=queued&order=queue').then(
+      (x) => ({ data: x }),
+      (error) => ({ error }),
+    ),
+    workerSnapshot(),
+  ]);
+  const sections = ['Источник: TaskService и опубликованный снимок OCW. Локальный демон не запрашивается.'];
+  if (tasksResult.error)
+    sections.push('Очередь TaskService недоступна: ' + flat(maskSecret(tasksResult.error.message)));
+  else {
+    const rows = maskSecretsIn(tasksResult.data.tasks);
+    const offset = Number.isInteger(args.offset) && args.offset >= 0 ? args.offset : 0;
+    const limit = Number.isInteger(args.limit) && args.limit >= 0 ? args.limit : rows.length;
+    sections.push(
+      'Очередь TaskService (полученная страница, полнота очереди не подтверждена): ' +
+        rows
+          .slice(offset, offset + limit)
+          .map(
+            (t) =>
+              'taskRef=' +
+              JSON.stringify(t.taskRef) +
+              ' project=' +
+              flat(t.project ?? '—') +
+              ' devId=' +
+              t.id +
+              ' status=' +
+              flat(t.status) +
+              ' «' +
+              flat(t.title ?? '') +
+              '»',
+          )
+          .join('; '),
+    );
+  }
+  if (!snapshot) sections.push('Снимок OCW недоступен. Назначения Worker неизвестны.');
+  else {
+    const snap = maskSecretsIn(snapshot),
+      fresh = snapshotFreshness(snap);
+    sections.push(
+      'Снимок Worker (' +
+        fresh.age +
+        (fresh.stale ? ', устарел' : '') +
+        '): current=' +
+        JSON.stringify(snap.current ?? null) +
+        '; waiting=' +
+        JSON.stringify(snap.waiting ?? []),
+    );
+  }
+  sections.push(
+    'TaskRef обозначает карточку сервиса задач. QueueId обозначает запись Worker. Соответствие между ними и расхождения не определены без точной привязки проекта и постановки.',
+  );
+  return sections.join(' | ');
+}
 async function ocwState() {
+  if (readServer(packServer)?.direct) return directState();
   const live = await callOcw('GET', '/status');
   if (live.kind === 'live') {
     const data = maskSecretsIn(live.data);
@@ -283,6 +353,7 @@ function workerEntry(task, liveTasks) {
  * Порядок и позиции всегда берутся из GET /dev/tasks?order=queue.
  */
 async function ocwQueue(args = {}) {
+  if (readServer(packServer)?.direct) return directQueue(args);
   const [trackerResult, liveStatus, liveTasksResult, snapshot] = await Promise.all([
     readPublished('GET', 'tasks?status=queued&order=queue').then(
       (data) => ({ ok: true, data }),
@@ -2151,7 +2222,7 @@ async function ocwControl(args = {}) {
 export const OCW_STATE_TOOL = {
   name: 'ocw_state',
   description:
-    'Worker state from live API, otherwise published snapshot: freshness, current attempt, pause, resources, model. Worker hostname comes only from that source; client hostname is labelled separately. Unreachable or stale never means idle.',
+    'In direct mode reads only the OCW snapshot, without daemon or Pack fallback. Otherwise Worker state from live API, otherwise published snapshot: freshness, current attempt, pause, resources, model. Worker hostname comes only from that source; client hostname is labelled separately. Unreachable or stale never means idle.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   handler: ocwState,
 };
@@ -2160,7 +2231,7 @@ export const OCW_STATE_TOOL = {
 export const OCW_QUEUE_TOOL = {
   name: 'ocw_queue',
   description:
-    'Worker queue from the dev tracker in tracker execution order (order=queue), with position, project, dev task id, worker queue id, title, and enqueue time. Also shows the live worker API response (current and waiting count), the published worker snapshot (current and waiting/blocked with reasons), and mismatches between the tracker and the snapshot.',
+    'In direct mode shows TaskService refs separately from Worker queue IDs, without daemon calls or inferred identity. Otherwise Worker queue from the dev tracker in tracker execution order (order=queue), with position, project, dev task id, worker queue id, title, and enqueue time. Also shows the live worker API response (current and waiting count), the published worker snapshot (current and waiting/blocked with reasons), and mismatches between the tracker and the snapshot.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -2358,4 +2429,4 @@ export const TOOLS = [
   OCW_CONTROL_TOOL,
 ];
 
-export const INSTRUCTIONS = `OCW_API_URL + OCW_API_TOKEN select direct OCW reads without Pack fallback. Удалённый MCP-доступ к данным автономного OpenCode Worker (dev #517) с компьютера агента: через авторизованный сервер сборки (TFC_PACK_URL/TOKEN) и исходящий канал воркера → сервер публикации, без SSH-туннеля и без публикации loopback API (127.0.0.1:8790) в интернет. Источники: живой ответ API воркера (OCW_URL/TOKEN, ~/.config/ocw/client.json), сохранённый результат сервера сборки (трекер, сессии, вложения), сокращённый снимок состояния воркера (GET /dev/worker) — различаются явно. Инструменты: ocw_state (общее состояние), ocw_queue (очередь трекера, живое состояние и снимок с расхождениями), ocw_find (поиск записей воркера по dev-задаче и/или проекту: все попытки каждой записи, живой ответ воркера, снимок и трекер — постранично), ocw_diagnose (подробная диагностика выбранной записи очереди: все поля попыток, сеть, зацикливание, активная команда, worktree, связанная dev-задача), ocw_errors (список неуспешных и заблокированных запусков с фильтрами и пагинацией), ocw_logs (журнал попытки из живого API воркера с курсором: offset/next/size/complete, фильтр-подстрока или /регулярное выражение/, потоки output|journal|tools|system; журналы есть только в живом API, снимок их не содержит), ocw_sessions (сохранённые сессии воркера по dev-задаче: без attempt — список попыток (исход, время, номер, обрезка, число событий), с attempt — транскрипт этой попытки; источник — только сохранённый результат сервера сборки, живой ответ воркера для сессий не нужен), ocw_live (живой канал сессий воркера → сервер публикации через SSE: последние сообщения, действия, прогресс и свежий хвост журнала для dev-задачи, разовое чтение без подписки; статус ok / timeout / worker_offline / no_task / server_error, секреты замаскированы), ocw_diff (сводка изменений выбранной попытки и связанные worktree всех проектов: задача, попытка, репозиторий, ветка, коммит, изменённые файлы и статистика diff; diff есть только в живом API воркера, снимок его не содержит), ocw_export (экспорт артефактов попытки в tar.gz: номер попытки, размер, наличие архива восстановления; путь на воркере — не доставка: файл читается только на том же хосте, и тогда он доставляется агенту — вложением dev-задачи (task) или локальной копией в кеше агента, а с другого хоста честно сказано, что скачать нельзя; содержимое архива не печатается), ocw_control (управление записью очереди: show (диагностика), cancel (отмена), retry (повтор), retry-resume (повтор с продолжением сессии), restore (вернуть worktree отменённой попытки из архива), export (архив артефактов); перед любым изменяющим действием состояние записи читается через живой API воркера и неподходящее действие отклоняется — отменять можно только running/pending/blocked, повторять — только failed/cancelled, зацикливание требует force, восстановление — отменённая попытка с cleanup.archive; изменяющие действия идут только через живой API воркера (он сам обновляет трекер), без связи они отклоняются, а show работает и по снимку; в ответе указан источник данных). Добавляйте инструменты в список TOOLS этого файла и перезапускайте MCP-сервер после правки.`;
+export const INSTRUCTIONS = `OCW_API_URL + OCW_API_TOKEN select direct OCW reads without Pack fallback. ocw_state and ocw_queue never call the daemon in this mode. Full local diagnostics remain explicit ocw_diagnose/ocw_logs operations using OCW_URL/OCW_TOKEN. Удалённый MCP-доступ к данным автономного OpenCode Worker (dev #517) с компьютера агента: через авторизованный сервер сборки (TFC_PACK_URL/TOKEN) и исходящий канал воркера → сервер публикации, без SSH-туннеля и без публикации loopback API (127.0.0.1:8790) в интернет. Источники: живой ответ API воркера (OCW_URL/TOKEN, ~/.config/ocw/client.json), сохранённый результат сервера сборки (трекер, сессии, вложения), сокращённый снимок состояния воркера (GET /dev/worker) — различаются явно. Инструменты: ocw_state (общее состояние), ocw_queue (очередь трекера, живое состояние и снимок с расхождениями), ocw_find (поиск записей воркера по dev-задаче и/или проекту: все попытки каждой записи, живой ответ воркера, снимок и трекер — постранично), ocw_diagnose (подробная диагностика выбранной записи очереди: все поля попыток, сеть, зацикливание, активная команда, worktree, связанная dev-задача), ocw_errors (список неуспешных и заблокированных запусков с фильтрами и пагинацией), ocw_logs (журнал попытки из живого API воркера с курсором: offset/next/size/complete, фильтр-подстрока или /регулярное выражение/, потоки output|journal|tools|system; журналы есть только в живом API, снимок их не содержит), ocw_sessions (сохранённые сессии воркера по dev-задаче: без attempt — список попыток (исход, время, номер, обрезка, число событий), с attempt — транскрипт этой попытки; источник — только сохранённый результат сервера сборки, живой ответ воркера для сессий не нужен), ocw_live (живой канал сессий воркера → сервер публикации через SSE: последние сообщения, действия, прогресс и свежий хвост журнала для dev-задачи, разовое чтение без подписки; статус ok / timeout / worker_offline / no_task / server_error, секреты замаскированы), ocw_diff (сводка изменений выбранной попытки и связанные worktree всех проектов: задача, попытка, репозиторий, ветка, коммит, изменённые файлы и статистика diff; diff есть только в живом API воркера, снимок его не содержит), ocw_export (экспорт артефактов попытки в tar.gz: номер попытки, размер, наличие архива восстановления; путь на воркере — не доставка: файл читается только на том же хосте, и тогда он доставляется агенту — вложением dev-задачи (task) или локальной копией в кеше агента, а с другого хоста честно сказано, что скачать нельзя; содержимое архива не печатается), ocw_control (управление записью очереди: show (диагностика), cancel (отмена), retry (повтор), retry-resume (повтор с продолжением сессии), restore (вернуть worktree отменённой попытки из архива), export (архив артефактов); перед любым изменяющим действием состояние записи читается через живой API воркера и неподходящее действие отклоняется — отменять можно только running/pending/blocked, повторять — только failed/cancelled, зацикливание требует force, восстановление — отменённая попытка с cleanup.archive; изменяющие действия идут только через живой API воркера (он сам обновляет трекер), без связи они отклоняются, а show работает и по снимку; в ответе указан источник данных). Добавляйте инструменты в список TOOLS этого файла и перезапускайте MCP-сервер после правки.`;

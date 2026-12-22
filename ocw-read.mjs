@@ -51,7 +51,7 @@ export async function readTasks(srv, pathname, namespace = process.env.OCW_TASK_
     const id = ref.startsWith(prefix) ? Number(ref.slice(prefix.length)) : NaN;
     if (!Number.isSafeInteger(id) || id < 1 || ref !== prefix + id || (match && id !== Number(match[1])))
       throw new Error('Задача вне пространства devId');
-    return { ...task, id, status: task.state, assignee: task.executor };
+    return { ...task, taskRef: ref, id, status: task.state, assignee: task.executor };
   };
   if (match) return { task: convert(data), notes: data.notes, links: data.links };
   if (!Array.isArray(data.tasks) || data.tasks.some((t) => t.state !== 'queued'))

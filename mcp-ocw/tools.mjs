@@ -16,6 +16,7 @@ import { cacheDirectory } from '../cache-directory.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { NICK } from '../mcp/env.mjs';
+import { readSnapshot, readServer, readTasks } from '../ocw-read.mjs';
 import { packServer } from '../pack-fetch.mjs';
 
 const DEFAULT_OCW_URL = 'http://127.0.0.1:8790';
@@ -95,10 +96,12 @@ async function callOcw(method, route, body) {
 }
 
 /** Запрос к серверу сборки (авторизованный, TFC_PACK_URL/TFC_PACK_TOKEN). */
-async function callPack(method, pathname, body) {
-  const srv = packServer();
+async function readPublished(method, pathname, body) {
+  const srv = readServer(packServer);
   if (!srv) throw new Error('нет адреса сервера сборки: TFC_PACK_URL и TFC_PACK_TOKEN в .env.local или вход в tfc');
+  if (srv.direct && pathname.startsWith('tasks')) return readTasks(srv, pathname);
   const res = await fetch(`${srv.url}/dev/${pathname}`, {
+    redirect: 'error',
     method,
     headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
@@ -109,21 +112,9 @@ async function callPack(method, pathname, body) {
   return out;
 }
 
-/** Снимок воркера с сервера сборки: сокращённый, честно помечается как снимок. */
-async function workerSnapshot() {
-  const srv = packServer();
-  if (!srv) return null;
-  try {
-    const res = await fetch(`${srv.url}/dev/worker`, {
-      headers: { Authorization: `Bearer ${srv.token}` },
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) return null;
-    const out = await res.json();
-    return out?.worker ?? null;
-  } catch {
-    return null;
-  }
+/** Снимок воркера с сервера публикации: сокращённый, честно помечается как снимок. */
+function workerSnapshot() {
+  return readSnapshot(packServer);
 }
 
 const ago = (t) => {
@@ -206,7 +197,7 @@ async function ocwState() {
     lines.push(`Ожидают в очереди: ${typeof data.waiting === 'number' ? data.waiting : waiting}.`);
     return lines.join('\n');
   }
-  // Живой ответ недоступен — снимок на сервере сборки.
+  // Живой ответ недоступен — снимок на сервере публикации.
   const snap = await workerSnapshot();
   if (snap) {
     const fresh = snapshotFreshness(snap);
@@ -236,7 +227,7 @@ async function ocwState() {
     );
     return lines.join('\n');
   }
-  throw new Error(callErrorKind(live) + '. Снимок на сервере сборки тоже не опубликован.');
+  throw new Error(callErrorKind(live) + '. Снимок на сервере публикации тоже не опубликован.');
 }
 
 /** Нормализовать номер dev-задачи из разных форм ответа. */
@@ -293,13 +284,13 @@ function workerEntry(task, liveTasks) {
  */
 async function ocwQueue(args = {}) {
   const [trackerResult, liveStatus, liveTasksResult, snapshot] = await Promise.all([
-    callPack('GET', 'tasks?status=queued&order=queue').then(
+    readPublished('GET', 'tasks?status=queued&order=queue').then(
       (data) => ({ ok: true, data }),
       (error) => ({
         ok: false,
         error:
           error?.name === 'TypeError'
-            ? `сервер сборки недоступен (${error?.message ?? 'сетевая ошибка'})`
+            ? `сервер публикации недоступен (${error?.message ?? 'сетевая ошибка'})`
             : (error?.message ?? String(error)),
       }),
     ),
@@ -337,7 +328,7 @@ async function ocwQueue(args = {}) {
       }`;
     });
     sections.push(
-      `Очередь трекера (сохранённый результат сервера сборки, порядок order=queue): всего=${safeTrackerTasks.length}${
+      `Очередь трекера (сохранённый результат сервиса задач, порядок очереди): всего=${safeTrackerTasks.length}${
         offset || limit !== safeTrackerTasks.length ? ` показано=${page.length} offset=${offset}` : ''
       }${items.length ? `; ${items.join('; ')}` : safeTrackerTasks.length ? '; в запрошенном диапазоне задач нет' : '; очередь пуста'}`,
     );
@@ -447,7 +438,7 @@ function fillEmpty(target, patch) {
  *     полная история записей воркера (не ограничена снимком);
  *   • снимок воркера — завершённые попытки, которых нет в живом ответе, и честный запасной
  *     вариант, когда воркер выключен (ограничение — последние ~30 попыток);
- *   • dev-трекер на сервере сборки — связанная dev-задача (название, статус, исполнитель, ветка).
+ *   • dev-трекер на сервере публикации — связанная dev-задача (название, статус, исполнитель, ветка).
  */
 async function ocwFind(args = {}) {
   const devId = Number.isInteger(args.devId) && args.devId > 0 ? args.devId : null;
@@ -556,13 +547,13 @@ async function ocwFind(args = {}) {
   const devIds = [...new Set(page.map(({ rec }) => rec.devId).filter(Boolean))];
   const devTasks = new Map();
   const devErrors = [];
-  if (!packServer()) {
+  if (!readServer(packServer)) {
     devErrors.push('нет адреса сервера сборки: нужны TFC_PACK_URL и TFC_PACK_TOKEN в .env.local или вход в tfc');
   } else {
     await Promise.all(
       devIds.map(async (id) => {
         try {
-          const data = await callPack('GET', `tasks/${id}?notes=1`);
+          const data = await readPublished('GET', `tasks/${id}?notes=1`);
           if (data?.task) devTasks.set(Number(data.task.id), data.task);
         } catch (e) {
           const message = flat(e?.message ?? String(e));
@@ -596,12 +587,12 @@ async function ocwFind(args = {}) {
       `Снимок воркера (${fresh.age}${fresh.stale ? ', снимок устарел' : ''}): попыток добавлено=${snapshotAttempts}, записей только из снимка=${snapshotOnly.size} — снимок хранит только попытки, поэтому у таких записей статус и проект неизвестны`,
     );
   } else {
-    sections.push('Снимок воркера недоступен: сервер сборки без адреса/ключа или снимок не опубликован');
+    sections.push('Снимок воркера недоступен: сервер публикации без адреса/ключа или снимок не опубликован');
   }
   sections.push(
     devErrors.length
-      ? `Сохранённый результат сервера сборки (dev-трекер): ошибки чтения — ${devErrors.join('; ')}`
-      : `Сохранённый результат сервера сборки (dev-трекер): связанных dev-задач прочитано=${devTasks.size}`,
+      ? `Сохранённый результат сервиса задач: ошибки чтения — ${devErrors.join('; ')}`
+      : `Сохранённый результат сервиса задач: связанных dev-задач прочитано=${devTasks.size}`,
   );
 
   if (!page.length) {
@@ -889,7 +880,7 @@ async function relatedTasks(devId, diagnosis) {
   let links = [];
   let trackerError = null;
   try {
-    const data = await callPack('GET', `tasks/${devId}?notes=20`);
+    const data = await readPublished('GET', `tasks/${devId}?notes=20`);
     notes = Array.isArray(data?.notes) ? data.notes : [];
     links = Array.isArray(data?.links) ? data.links : [];
   } catch (e) {
@@ -1133,13 +1124,13 @@ async function ocwErrors(args = {}) {
   const devErrors = [];
   const devIds = [...new Set(page.map(({ rec }) => rec.devId).filter(Boolean))];
   if (devIds.length) {
-    if (!packServer()) {
+    if (!readServer(packServer)) {
       devErrors.push('нет адреса сервера сборки: нужны TFC_PACK_URL и TFC_PACK_TOKEN в .env.local или вход в tfc');
     } else {
       await Promise.all(
         devIds.map(async (id) => {
           try {
-            const data = await callPack('GET', `tasks/${id}`);
+            const data = await readPublished('GET', `tasks/${id}`);
             if (data?.task) devTasks.set(Number(data.task.id), data.task);
           } catch (e) {
             const message = flat(e?.message ?? String(e));
@@ -1164,7 +1155,7 @@ async function ocwErrors(args = {}) {
       `Снимок воркера (${fresh.age}${fresh.stale ? ', устарел' : ''}): попыток добавлено=${snapshotAttempts}`,
     );
   } else {
-    sections.push('Снимок воркера недоступен: сервер сборки без адреса/ключа или снимок не опубликован');
+    sections.push('Снимок воркера недоступен: сервер публикации без адреса/ключа или снимок не опубликован');
   }
   sections.push(
     `Фильтры: status=${status ?? 'любой'} outcome=${outcome ?? 'любой'} devId=${devId ?? 'любой'} project=${
@@ -1388,12 +1379,12 @@ async function ocwSessions(args = {}) {
   if (attempt !== null && (!Number.isInteger(attempt) || attempt < 1))
     throw new Error('attempt — номер попытки (целое положительное число)');
 
-  const source = 'Источник: Сохранённые результаты сервера сборки';
+  const source = 'Источник: Архив сессий';
   const failure = (reason) => `${source} | dev #${devId} | сессии прочитать не удалось: ${flat(reason)}`;
 
   let list;
   try {
-    const data = await callPack('GET', `sessions/${devId}`);
+    const data = await readPublished('GET', `sessions/${devId}`);
     list = Array.isArray(data?.sessions) ? data.sessions : [];
   } catch (e) {
     const message = e?.message ?? String(e);
@@ -1402,7 +1393,7 @@ async function ocwSessions(args = {}) {
         'нет адреса или ключа сервера сборки: нужны TFC_PACK_URL и TFC_PACK_TOKEN в .env.local или вход в tfc',
       );
     if (/Нет задачи/i.test(message)) return failure(`dev-задачи #${devId} нет в трекере (${message})`);
-    if (e?.name === 'TypeError') return failure(`сервер сборки недоступен (${message})`);
+    if (e?.name === 'TypeError') return failure(`сервер публикации недоступен (${message})`);
     return failure(message);
   }
 
@@ -1430,16 +1421,16 @@ async function ocwSessions(args = {}) {
 
   let detail;
   try {
-    const data = await callPack('GET', `sessions/${devId}/${encodeURIComponent(String(meta.attempt))}?v=2`);
+    const data = await readPublished('GET', `sessions/${devId}/${encodeURIComponent(String(meta.attempt))}?v=2`);
     detail = data?.session ?? null;
   } catch (e) {
     const message = e?.message ?? String(e);
-    if (/Нет такой сессии/i.test(message)) return failure(`сессия попытки ${attempt} не найдена на сервере сборки`);
+    if (/Нет такой сессии/i.test(message)) return failure(`сессия попытки ${attempt} не найдена на сервере публикации`);
     if (/Нет задачи/i.test(message)) return failure(`dev-задачи #${devId} нет в трекере (${message})`);
-    if (e?.name === 'TypeError') return failure(`сервер сборки недоступен (${message})`);
+    if (e?.name === 'TypeError') return failure(`сервер публикации недоступен (${message})`);
     return failure(message);
   }
-  if (!detail) return failure(`сессия попытки ${attempt} не найдена на сервере сборки`);
+  if (!detail) return failure(`сессия попытки ${attempt} не найдена на сервере публикации`);
 
   const events = maskSecretsIn(Array.isArray(detail.events) ? detail.events : []);
   const sections = [
@@ -1474,7 +1465,7 @@ const LIVE_DEFAULT_MAX_EVENTS = 40;
 const LIVE_MIN_MAX_EVENTS = 1;
 const LIVE_MAX_MAX_EVENTS = 200;
 
-const LIVE_SOURCE = 'Источник: Канал сессий воркера → сервер сборки (SSE, разовое чтение, без подписки)';
+const LIVE_SOURCE = 'Источник: Канал сессий воркера → сервер публикации (SSE, разовое чтение, без подписки)';
 
 /** Собрать одно SSE-событие из накопленного блока текста (разделитель — пустая строка). */
 const parseSseBlock = (block) => {
@@ -1500,7 +1491,7 @@ async function ocwLive(args = {}) {
   if (!Number.isFinite(maxEvents) || maxEvents < LIVE_MIN_MAX_EVENTS || maxEvents > LIVE_MAX_MAX_EVENTS)
     throw new Error(`maxEvents — сколько событий собрать (от ${LIVE_MIN_MAX_EVENTS} до ${LIVE_MAX_MAX_EVENTS})`);
 
-  const srv = packServer();
+  const srv = readServer(packServer);
   if (!srv) {
     return `${LIVE_SOURCE}\nСтатус: server_error\nНет адреса или ключа сервера сборки: нужны TFC_PACK_URL и TFC_PACK_TOKEN в .env.local или вход в tfc`;
   }
@@ -1509,6 +1500,7 @@ async function ocwLive(args = {}) {
   let response;
   try {
     response = await fetch(url, {
+      redirect: 'error',
       headers: {
         Authorization: `Bearer ${srv.token}`,
         Accept: 'text/event-stream',
@@ -1516,7 +1508,7 @@ async function ocwLive(args = {}) {
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
-    return `${LIVE_SOURCE}\nСтатус: server_error\nСервер сборки недостижим: ${e.message}`;
+    return `${LIVE_SOURCE}\nСтатус: server_error\nСервер публикации недостижим: ${e.message}`;
   }
 
   if (!response.ok) {
@@ -1527,9 +1519,9 @@ async function ocwLive(args = {}) {
       /* отмену не отменяем */
     }
     if (status === 404 || status === 400) {
-      return `${LIVE_SOURCE}\nСтатус: no_task\nDev-задачи #${devId} нет в трекере сервера сборки (HTTP ${status})`;
+      return `${LIVE_SOURCE}\nСтатус: no_task\nDev-задачи #${devId} нет в сервисе задач (HTTP ${status})`;
     }
-    return `${LIVE_SOURCE}\nСтатус: server_error\nСервер сборки ответил ошибкой HTTP ${status}`;
+    return `${LIVE_SOURCE}\nСтатус: server_error\nСервер публикации ответил ошибкой HTTP ${status}`;
   }
 
   let snapshot = null;
@@ -1633,7 +1625,7 @@ async function ocwLive(args = {}) {
 
   // Сервер сборки недоступен / нет снимка
   if (snapshot === null && status === 'ok') {
-    return `${LIVE_SOURCE}\nСтатус: server_error\nСнимок сессии не получен от сервера сборки.`;
+    return `${LIVE_SOURCE}\nСтатус: server_error\nСнимок сессии не получен от сервера публикации.`;
   }
 
   // Воркер не в канале
@@ -1746,6 +1738,7 @@ const EXPORT_CACHE = cacheDirectory('workerExport');
  * а имя, хеш и подпись идут в заголовках X-File-*. Готовый файл забирают через dev_file_get.
  */
 async function attachToTask(task, name, bytes) {
+  if (readServer(packServer)?.direct) throw new Error('В прямом режиме прикрепление архива через Pack отключено');
   const srv = packServer();
   if (!srv)
     throw new Error('нет адреса сервера сборки: нужны TFC_PACK_URL и TFC_PACK_TOKEN в .env.local или вход в tfc');
@@ -2365,4 +2358,4 @@ export const TOOLS = [
   OCW_CONTROL_TOOL,
 ];
 
-export const INSTRUCTIONS = `Udalённый MCP-доступ к данным автономного OpenCode Worker (dev #517) с компьютера агента: через авторизованный сервер сборки (TFC_PACK_URL/TOKEN) и исходящий канал воркера → сервер сборки, без SSH-туннеля и без публикации loopback API (127.0.0.1:8790) в интернет. Источники: живой ответ API воркера (OCW_URL/TOKEN, ~/.config/ocw/client.json), сохранённый результат сервера сборки (трекер, сессии, вложения), сокращённый снимок состояния воркера (GET /dev/worker) — различаются явно. Инструменты: ocw_state (общее состояние), ocw_queue (очередь трекера, живое состояние и снимок с расхождениями), ocw_find (поиск записей воркера по dev-задаче и/или проекту: все попытки каждой записи, живой ответ воркера, снимок и трекер — постранично), ocw_diagnose (подробная диагностика выбранной записи очереди: все поля попыток, сеть, зацикливание, активная команда, worktree, связанная dev-задача), ocw_errors (список неуспешных и заблокированных запусков с фильтрами и пагинацией), ocw_logs (журнал попытки из живого API воркера с курсором: offset/next/size/complete, фильтр-подстрока или /регулярное выражение/, потоки output|journal|tools|system; журналы есть только в живом API, снимок их не содержит), ocw_sessions (сохранённые сессии воркера по dev-задаче: без attempt — список попыток (исход, время, номер, обрезка, число событий), с attempt — транскрипт этой попытки; источник — только сохранённый результат сервера сборки, живой ответ воркера для сессий не нужен), ocw_live (живой канал сессий воркера → сервер сборки через SSE: последние сообщения, действия, прогресс и свежий хвост журнала для dev-задачи, разовое чтение без подписки; статус ok / timeout / worker_offline / no_task / server_error, секреты замаскированы), ocw_diff (сводка изменений выбранной попытки и связанные worktree всех проектов: задача, попытка, репозиторий, ветка, коммит, изменённые файлы и статистика diff; diff есть только в живом API воркера, снимок его не содержит), ocw_export (экспорт артефактов попытки в tar.gz: номер попытки, размер, наличие архива восстановления; путь на воркере — не доставка: файл читается только на том же хосте, и тогда он доставляется агенту — вложением dev-задачи (task) или локальной копией в кеше агента, а с другого хоста честно сказано, что скачать нельзя; содержимое архива не печатается), ocw_control (управление записью очереди: show (диагностика), cancel (отмена), retry (повтор), retry-resume (повтор с продолжением сессии), restore (вернуть worktree отменённой попытки из архива), export (архив артефактов); перед любым изменяющим действием состояние записи читается через живой API воркера и неподходящее действие отклоняется — отменять можно только running/pending/blocked, повторять — только failed/cancelled, зацикливание требует force, восстановление — отменённая попытка с cleanup.archive; изменяющие действия идут только через живой API воркера (он сам обновляет трекер), без связи они отклоняются, а show работает и по снимку; в ответе указан источник данных). Добавляйте инструменты в список TOOLS этого файла и перезапускайте MCP-сервер после правки.`;
+export const INSTRUCTIONS = `OCW_API_URL + OCW_API_TOKEN select direct OCW reads without Pack fallback. Удалённый MCP-доступ к данным автономного OpenCode Worker (dev #517) с компьютера агента: через авторизованный сервер сборки (TFC_PACK_URL/TOKEN) и исходящий канал воркера → сервер публикации, без SSH-туннеля и без публикации loopback API (127.0.0.1:8790) в интернет. Источники: живой ответ API воркера (OCW_URL/TOKEN, ~/.config/ocw/client.json), сохранённый результат сервера сборки (трекер, сессии, вложения), сокращённый снимок состояния воркера (GET /dev/worker) — различаются явно. Инструменты: ocw_state (общее состояние), ocw_queue (очередь трекера, живое состояние и снимок с расхождениями), ocw_find (поиск записей воркера по dev-задаче и/или проекту: все попытки каждой записи, живой ответ воркера, снимок и трекер — постранично), ocw_diagnose (подробная диагностика выбранной записи очереди: все поля попыток, сеть, зацикливание, активная команда, worktree, связанная dev-задача), ocw_errors (список неуспешных и заблокированных запусков с фильтрами и пагинацией), ocw_logs (журнал попытки из живого API воркера с курсором: offset/next/size/complete, фильтр-подстрока или /регулярное выражение/, потоки output|journal|tools|system; журналы есть только в живом API, снимок их не содержит), ocw_sessions (сохранённые сессии воркера по dev-задаче: без attempt — список попыток (исход, время, номер, обрезка, число событий), с attempt — транскрипт этой попытки; источник — только сохранённый результат сервера сборки, живой ответ воркера для сессий не нужен), ocw_live (живой канал сессий воркера → сервер публикации через SSE: последние сообщения, действия, прогресс и свежий хвост журнала для dev-задачи, разовое чтение без подписки; статус ok / timeout / worker_offline / no_task / server_error, секреты замаскированы), ocw_diff (сводка изменений выбранной попытки и связанные worktree всех проектов: задача, попытка, репозиторий, ветка, коммит, изменённые файлы и статистика diff; diff есть только в живом API воркера, снимок его не содержит), ocw_export (экспорт артефактов попытки в tar.gz: номер попытки, размер, наличие архива восстановления; путь на воркере — не доставка: файл читается только на том же хосте, и тогда он доставляется агенту — вложением dev-задачи (task) или локальной копией в кеше агента, а с другого хоста честно сказано, что скачать нельзя; содержимое архива не печатается), ocw_control (управление записью очереди: show (диагностика), cancel (отмена), retry (повтор), retry-resume (повтор с продолжением сессии), restore (вернуть worktree отменённой попытки из архива), export (архив артефактов); перед любым изменяющим действием состояние записи читается через живой API воркера и неподходящее действие отклоняется — отменять можно только running/pending/blocked, повторять — только failed/cancelled, зацикливание требует force, восстановление — отменённая попытка с cleanup.archive; изменяющие действия идут только через живой API воркера (он сам обновляет трекер), без связи они отклоняются, а show работает и по снимку; в ответе указан источник данных). Добавляйте инструменты в список TOOLS этого файла и перезапускайте MCP-сервер после правки.`;

@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readSnapshot } from '../ocw-read.mjs';
 import { packServer } from '../pack-fetch.mjs';
 
 const DEFAULT_URL = 'http://127.0.0.1:8790';
@@ -47,21 +48,9 @@ async function call(method, route, body) {
   return { data: out };
 }
 
-/** Снимок воркера с сервера сборки: доступен с любого хоста, но без подробностей попыток. */
-async function snapshot() {
-  const srv = packServer();
-  if (!srv) return null;
-  try {
-    const response = await fetch(`${srv.url}/dev/worker`, {
-      headers: { Authorization: `Bearer ${srv.token}` },
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) return null;
-    const out = await response.json();
-    return out?.worker ?? null;
-  } catch {
-    return null;
-  }
+/** Снимок воркера с сервера публикации: доступен с любого хоста, но без подробностей попыток. */
+function snapshot() {
+  return readSnapshot(packServer);
 }
 
 /** Текст диагностики: то же, что печатает ocw diagnose. */

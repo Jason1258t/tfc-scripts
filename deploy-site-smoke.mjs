@@ -16,20 +16,19 @@ export async function smokeHttpGet(url, timeoutMs = 30000) {
     };
     if (response.body) {
       let onAbort;
-      const aborted = new Promise((resolve) => {
-        onAbort = resolve;
-        if (controller.signal.aborted) resolve();
-        else controller.signal.addEventListener('abort', resolve, { once: true });
+      const aborted = new Promise((_, reject) => {
+        onAbort = () => reject(controller.signal.reason);
+        if (controller.signal.aborted) onAbort();
+        else controller.signal.addEventListener('abort', onAbort, { once: true });
       });
       try {
-        const outcome = await Promise.race([
-          response.body.cancel().then(
-            () => 'cancelled',
-            () => 'cancelled',
-          ),
-          aborted.then(() => 'aborted'),
-        ]);
-        if (outcome === 'aborted') throw controller.signal.reason;
+        await Promise.race([Promise.resolve().then(() => response.body.cancel()), aborted]);
+        controller.signal.throwIfAborted();
+      } catch (error) {
+        // If response-body cancellation fails, abort the fetch as a fallback and
+        // do not claim a successful smoke check with an unreleased response.
+        controller.abort(error);
+        throw error;
       } finally {
         controller.signal.removeEventListener('abort', onAbort);
       }

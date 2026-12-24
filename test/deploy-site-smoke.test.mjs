@@ -152,3 +152,35 @@ test('child process exits promptly after smoke request with long timeout', async
     if (child.exitCode === null) child.kill('SIGKILL');
   }
 });
+
+
+test('failed body cancellation aborts the fetch and does not report success', async (t) => {
+  const failure = new Error('body cancellation failed');
+  let signal;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    signal = options.signal;
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      body: { cancel: () => Promise.reject(failure) },
+    };
+  });
+  await assert.rejects(smokeHttpGet('http://127.0.0.1/', 1000), (error) => error === failure);
+  assert.equal(signal.aborted, true);
+});
+
+test('timeout remains active when body cancellation stalls', async (t) => {
+  let signal;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    signal = options.signal;
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      body: { cancel: () => new Promise(() => {}) },
+    };
+  });
+  await assert.rejects(smokeHttpGet('http://127.0.0.1/', 50), { name: 'AbortError' });
+  assert.equal(signal.aborted, true);
+});

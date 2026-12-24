@@ -42,6 +42,7 @@ import { deployLock } from './deploy-lock.mjs';
 import { ROOT, SITE } from './firestore-rest.mjs';
 import { isDataPath } from './data-roots.mjs';
 import { acquireReleaseLease } from './release-lease.mjs';
+import { smokeHttpGet } from './deploy-site-smoke.mjs';
 import {
   createVersion,
   currentRelease,
@@ -61,16 +62,6 @@ const dryRun = argv.includes('--dry-run');
 const noBuild = argv.includes('--no-build');
 const short = (sha) => sha.slice(0, 8);
 let DIST;
-
-/** HTTP GET с таймаутом; отвечает «живо», только когда статус 2xx */
-const httpGet = (url, timeoutMs = 30000) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(url, { signal: controller.signal }).then((r) => {
-    clearTimeout(timer);
-    return r;
-  });
-};
 
 /** Первый хэшированный JS-ассет из dist/ (например, assets/index-*.js) */
 function firstHashedAsset() {
@@ -97,7 +88,7 @@ async function liveCheck({ head, released }) {
   if (asset) steps.push(['ассет ' + asset, `${base}/${asset}`]);
   if (dataFile) steps.push(['данные ' + dataFile, `${base}/${dataFile}`]);
   for (const [name, url] of steps) {
-    const r = await httpGet(url);
+    const r = await smokeHttpGet(url);
     if (!r.ok) {
       throw new Error(
         `smoke-проверка не пройдена: ${name} (${url}) вернул ${r.status} ${r.statusText} — живой сайт не отвечает`,

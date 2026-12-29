@@ -34,7 +34,7 @@ export function packageRoot(metaUrl = import.meta.url) {
 export function compositionRoot(root = packageRoot()) {
   const parent = path.dirname(root);
   const manifest = readJson(path.join(parent, 'package.json'));
-  return Array.isArray(manifest?.workspaces) && manifest.workspaces.includes('scripts') ? parent : null;
+  return path.basename(root) === 'scripts' && Array.isArray(manifest?.workspaces) && manifest.workspaces.includes('scripts') ? parent : null;
 }
 
 /** Ближайший git-корень от каталога вверх (без запуска git). */

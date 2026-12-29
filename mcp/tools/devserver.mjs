@@ -415,7 +415,7 @@ async function standRuntime(a) {
 async function standSubmit(a) {
   if (a.declaration || a.retry) {
     const incompatible = Object.keys(a).filter(
-      (key) => !['declaration', 'retry', 'requestKey', 'note', 'wait', 'until', 'images'].includes(key),
+      (key) => !['declaration', 'retry', 'requestKey', 'note', 'wait', 'until', 'images', 'resultMode'].includes(key),
     );
     if (incompatible.length)
       throw new Error(`Параметры прогона задаются декларацией: уберите ${incompatible.join(', ')}`);
@@ -425,7 +425,15 @@ async function standSubmit(a) {
       ? await retryDeclaration(String(a.retry), a.requestKey, options)
       : await submitDeclaration(String(a.declaration), options);
     if (Number(a.wait) > 0)
-      return waitAnswer(await waitJob(result.id, { timeout: Number(a.wait), until: a.until ?? null }), a.images);
+      return waitAnswer(
+        await waitJob(result.id, {
+          timeout: Number(a.wait),
+          until: a.until ?? null,
+          resultMode: a.resultMode,
+          images: a.images,
+        }),
+        a.images,
+      );
     return `Задание ${result.id}: место ${result.position}; SHA256 ${result.ref.sha256}. Ожидать: stand_wait id=${result.id}.`;
   }
   const kind = String(a.kind ?? '');
@@ -441,7 +449,16 @@ async function standSubmit(a) {
     runtime: a.runtime ?? 'main',
   });
   const wait = Number(a.wait ?? 0) | 0;
-  if (wait > 0) return waitAnswer(await waitJob(r.id, { timeout: wait, until: a.until ?? null }), a.images);
+  if (wait > 0)
+    return waitAnswer(
+      await waitJob(r.id, {
+        timeout: wait,
+        until: a.until ?? null,
+        resultMode: a.resultMode,
+        images: a.images,
+      }),
+      a.images,
+    );
   return [
     `Задание ${r.id} поставлено: ${r.position ? `место в очереди ${r.position}` : 'уйдёт на стенд после прошлого задания'}.`,
     `Ждать итог одним вызовом: stand_wait id=${r.id} (в фоне из shell: node scripts/mcp-call.mjs tfc-pack stand_wait '{"id":"${r.id}"}' --timeout 1800).`,
@@ -450,8 +467,18 @@ async function standSubmit(a) {
 
 async function packClient(a) {
   if (!a.direct) {
-    const r = await submit('client', clientArgs(a), { note: a.note ? String(a.note) : 'pack_client', by: NICK });
-    return waitAnswer(await waitJob(r.id, { timeout: Math.max(600, (Number(a.timeout ?? 900) | 0) + 900) }), a.images);
+    const r = await submit('client', clientArgs(a), {
+      note: a.note ? String(a.note) : 'pack_client',
+      by: NICK,
+    });
+    return waitAnswer(
+      await waitJob(r.id, {
+        timeout: Math.max(600, (Number(a.timeout ?? 900) | 0) + 900),
+        resultMode: a.resultMode,
+        images: a.images,
+      }),
+      a.images,
+    );
   }
   const r = await clientStand('run', clientArgs(a), { noPack: Boolean(a.noPack) });
   const summary = r.local ? path.join(r.local, 'summary.txt') : null;
@@ -526,7 +553,7 @@ export const TOOLS = [
   {
     name: 'addon_devserver',
     description:
-      'Addon gradlew runServer using test-server.sh env/cp selection (other steps only reported). RCON replies and run/check.log errors; build failure returns early. 1–2 min, call directly. Cross-platform, no Python.',
+      'Addon gradlew runServer via test-server.sh env/cp (other steps reported only). RCON/check.log errors; stops on build failure. 1–2 min.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -546,7 +573,7 @@ export const TOOLS = [
   {
     name: 'pack_devserver',
     description:
-      'Full-pack NeoForge server from cached snapshot, minus client-only mods; full config/KubeJS, flat world and RCON. Returns script counts, deduplicated errors/crash. Needs pack:fetch; 3–6 min plus first install, call directly.',
+      'Cached full-pack NeoForge server (no client-only mods), config/KubeJS, flat world, RCON; script counts and unique errors/crash. Needs pack:fetch; 3–6 min plus install.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -571,7 +598,7 @@ export const TOOLS = [
         failFast: {
           type: 'boolean',
           description:
-            'Stop on first scenario failure, skip untilLog. Commands accept !cmd and expect expressions; syntax/output: docs/mcp-tool-details.md#stand_submit',
+            'Stop on scenario failure, skip untilLog; !cmd/expect syntax: docs/mcp-tool-details.md#stand_submit',
         },
         failOn: { type: 'array', items: { type: 'string' }, description: 'Failure regexes on replies' },
         memory: str('-Xmx (6G)'),
@@ -583,7 +610,7 @@ export const TOOLS = [
   {
     name: 'pack_client',
     description:
-      'Queued full-pack client: menu/world PNGs, KubeJS/errors/crash summary, local logs. stand_submit client + stand_wait; 4–8 min + queue, call directly or submit async. direct only for stand development. Details: docs/mcp-tool-details.md#pack_client.',
+      'Queued pack client: menu/world PNGs, errors/KubeJS/crash summary. 4–8 min + queue; async via stand_submit. direct only for stand development. Details: docs/mcp-tool-details.md#pack_client.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -601,8 +628,8 @@ export const TOOLS = [
         interval: num('seconds between screenshots (10)'),
         settle: num('Ready-to-shot delay, seconds (20)'),
         load: num('world loading-screen timeout seconds (300; software GL)'),
-        timeout: num('max seconds to reach the menu/world (900)'),
-        ready: str('regex on client.log that means ready (default: title screen, or player login with world)'),
+        timeout: num('menu/world timeout seconds (900)'),
+        ready: str('regex on client.log that means ready (default: menu or world login)'),
         memory: str('-Xmx (8G)'),
         ram: { type: 'boolean', description: 'run from /dev/shm (copies mods to RAM; faster load)' },
         gameShots: {
@@ -611,15 +638,21 @@ export const TOOLS = [
           description: 'game/screenshots PNG prefixes to retrieve',
         },
         scene: str(
-          'devtest scene (supply jar in mods): own TFC world, or inside world; ends on SCENE END, returns scene shots/logs',
+          'devtest scene (jar in mods): own TFC world or inside save; ends at SCENE END; returns shots/logs',
         ),
         noPack: { type: 'boolean', description: 'direct only: skip syncing the pack cache (already on the host)' },
         direct: {
           type: 'boolean',
-          description: 'bypass the queue: run working-tree stand code over SSH (stand development)',
+          description: 'bypass queue via SSH worktree (stand development)',
         },
         note: str('Check purpose shown in queue'),
         images: num('Last PNG count (default 2, max 4)'),
+        resultMode: {
+          type: 'string',
+          enum: ['compact', 'acceptance', 'full'],
+          description:
+            'compact: receipts/RCON/scenario/PNGs (default); acceptance: add check logs and world; full: all. Failures full.',
+        },
       },
     },
     handler: packClient,
@@ -627,7 +660,7 @@ export const TOOLS = [
   {
     name: 'stand_submit',
     description:
-      'Queue frozen server/client job, then stand_wait once; no polling. Snapshot pinned/inherited. declaration: standalone graph; requestKey deduplicates, retry preserves inputs. Details/scenarios: docs/mcp-tool-details.md#stand_submit.',
+      'Freeze/queue job, then stand_wait once. Snapshot pinned/inherited; declaration graph, dedup key, frozen retry. Details: docs/mcp-tool-details.md#stand_submit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -651,6 +684,12 @@ export const TOOLS = [
         wait: num('Wait seconds (0: return id immediately)'),
         until: str('with wait: also Return on progress regex match'),
         images: num('client: Last PNG count (default 2, max 4)'),
+        resultMode: {
+          type: 'string',
+          enum: ['compact', 'acceptance', 'full'],
+          description:
+            'compact: receipts/RCON/scenario/PNGs (default); acceptance: add check logs and world; full: all. Failures full.',
+        },
         commands: {
           type: 'array',
           items: { type: 'string' },
@@ -665,7 +704,7 @@ export const TOOLS = [
         failFast: {
           type: 'boolean',
           description:
-            'server: stop scenario on first failure; commands support !cmd and expect expressions. Syntax: docs/mcp-tool-details.md#stand_submit',
+            'server: stop on failure; !cmd/expect: docs/mcp-tool-details.md#stand_submit',
         },
         failOn: { type: 'array', items: { type: 'string' }, description: 'Failure regexes on replies' },
         untilLog: str('Server: after RCON wait for regex in untilFile (logs/kubejs/server.log)'),
@@ -686,7 +725,7 @@ export const TOOLS = [
           description: 'game/screenshots PNG prefixes to retrieve',
         },
         scene: str(
-          'client devtest scene (jar in mods): own world or world/worldJob; SCENE END finishes; returns scene shots/logs',
+          'client devtest (jar in mods): own/world/worldJob; SCENE END; shots/logs',
         ),
         memory: str('-Xmx (server 6G, client 8G)'),
         timeout: num('max seconds to boot / reach menu or world (900)'),
@@ -697,7 +736,7 @@ export const TOOLS = [
   {
     name: 'addon_stand',
     description:
-      'Build/check/freeze addon + devtest jars, queue scene or stand.json chain. job waits and judges strict acceptance, writes verdict/evidence; task attaches the report as *.report.zip. retry with job repeats one terminal failed/cancelled chain step with frozen jars/original world; never duplicate after timeout. Details: docs/mcp-tool-details.md#addon_stand.',
+      'Build/check/freeze addon+devtest JARs; queue scene/chain. job judges acceptance and records evidence; task attaches *.report.zip. retry one failed/cancelled chain step with frozen JARs/world. Never resubmit after timeout. Details: docs/mcp-tool-details.md#addon_stand.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -714,7 +753,7 @@ export const TOOLS = [
         overlay: str('local folder copied over the game dir'),
         exclude: { type: 'array', items: { type: 'string' }, description: 'more snapshot jars to drop' },
         timeout: num(
-          'run: max seconds from launch to SCENE END (1500; chain steps use their own); job: seconds to wait (1800)',
+          'run: SCENE END timeout (1500; chain own); job: wait (1800)',
         ),
         wait: num('run: also wait and judge right here up to N seconds (0 — return the job id)'),
         note: str('Check purpose shown in queue'),
@@ -725,7 +764,7 @@ export const TOOLS = [
   {
     name: 'stand_wait',
     description:
-      'Long-poll stand job until completion, until progress regex or timeout. Returns queue/state/new stage lines; completion adds summary/PNGs and local logs in ~/.cache/tfc-plans/stand-queue/<id>. One call, no polling; shell timeout 1800.',
+      'Long-poll job to completion, progress regex or timeout; returns status/stages and compact result. Repeat same id with acceptance/full for more evidence. No polling; shell timeout 1800.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -734,19 +773,31 @@ export const TOOLS = [
         since: num('progress seq already seen (from the previous answer)'),
         until: str('Return on progress regex match'),
         images: num('Last PNG count (default 2, max 4)'),
+        resultMode: {
+          type: 'string',
+          enum: ['compact', 'acceptance', 'full'],
+          description:
+            'compact: receipts/RCON/scenario/PNGs (default); acceptance: add check logs and world; full: all. Failures full.',
+        },
       },
       required: ['id'],
     },
     handler: async (a) =>
       waitAnswer(
-        await waitJob(String(a.id), { timeout: a.timeout ?? 600, since: Number(a.since ?? 0), until: a.until ?? null }),
+        await waitJob(String(a.id), {
+          timeout: a.timeout ?? 600,
+          since: Number(a.since ?? 0),
+          until: a.until ?? null,
+          resultMode: a.resultMode,
+          images: a.images,
+        }),
         a.images,
       ),
   },
   {
     name: 'stand_log',
     description:
-      'Targeted bounded read of wrapper output, client console or Minecraft latest.log of an active or finished stand queue job on home-server. Not for polling.',
+      'Bounded remote wrapper/client/latest.log read for active or finished job. Not for polling.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -803,7 +854,7 @@ export const TOOLS = [
   {
     name: 'stand_runtime',
     description:
-      'Report queue runtime/standalone worker health. update=true maintains TFC frontend checkout only, refuses active jobs or local changes, locks queue, preserves diverged HEAD and verifies worker.head. Use for stale runtime refusal; no manual checkout repair. Details: docs/mcp-tool-details.md#stand_runtime.',
+      'Runtime/worker health. update=true updates only TFC frontend; locks queue, refuses active/dirty, preserves divergence and verifies worker.head. No manual checkout repair. Details: docs/mcp-tool-details.md#stand_runtime.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -813,7 +864,7 @@ export const TOOLS = [
         },
         wait: {
           type: 'boolean',
-          description: 'after the update wait for the new worker head (default true); false returns at once',
+          description: 'wait for new worker head (default true)',
         },
       },
     },

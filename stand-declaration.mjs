@@ -4,7 +4,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { ArtifactStore } from '@tfc/minecraft-stand/store';
 import { freezeJob } from '@tfc/minecraft-stand/bundle';
-import { submitTarget, waitTarget, requestTarget, pullTarget } from '@tfc/minecraft-stand/transport';
+import { submitTarget, waitTarget, requestTarget } from '@tfc/minecraft-stand/transport';
+import { pullGraphResult } from './stand-result-transport.mjs';
+import { effectiveResultOptions, resultModeText } from './stand-result-cache.mjs';
 import { QUEUE_ID } from '@tfc/minecraft-stand/queue';
 const states = { queued: 'в очереди', running: 'идёт', done: 'завершено', error: 'ошибка', cancelled: 'отменено' };
 const verdicts = { passed: 'пройдена', failed: 'провалена', unknown: 'неизвестна' };
@@ -78,11 +80,14 @@ export async function retryDeclaration(id, key, { note = '', by = '' } = {}) {
 export async function waitDeclaration(id, options = {}) {
   const connection = await target(),
     view = await throughBridge(connection, () => waitTarget(connection, id, options));
-  let local = null;
+  let local = null,
+    resultMode;
   const pngs = [];
   if (view.reason === 'final') {
+    const mode = effectiveResultOptions(view.job, options);
+    resultMode = mode.resultMode;
     local = await throughBridge(connection, () =>
-      pullTarget(connection, view.job, path.join(cacheDir(), 'results', id)),
+      pullGraphResult(connection, view.job, path.join(cacheDir(), 'results', id), mode, { signal: options.signal }),
     );
     if (local) {
       const walk = async (dir) => {
@@ -92,7 +97,7 @@ export async function waitDeclaration(id, options = {}) {
           else if (item.isFile() && file.endsWith('.png')) pngs.push(file);
         }
       };
-      await walk(local);
+      if (mode.images) await walk(local);
       try {
         const result = JSON.parse(await fs.readFile(path.join(local, 'result.json'), 'utf8'));
         view.summary = result.steps
@@ -113,7 +118,7 @@ export async function waitDeclaration(id, options = {}) {
       }
     }
   }
-  return { view, local, pngs: pngs.sort(), gameShots: [] };
+  return { view, local, pngs: pngs.sort(), gameShots: [], resultMode };
 }
 export async function cancelDeclaration(id) {
   const connection = await target();
@@ -137,7 +142,7 @@ export async function logDeclaration(id, { step, source = 'wrapper', tail = 80, 
   const lines = grep ? result.lines.filter((line) => new RegExp(grep, 'i').test(line)) : result.lines;
   return { ...result, source, total: lines.length, lines };
 }
-export function declarationText({ view, local }) {
+export function declarationText({ view, local, resultMode }) {
   const job = view.job;
   return [
     `Задание ${job.id}: ${states[job.state] ?? job.state}; приёмка: ${verdicts[job.verdict] ?? 'ещё не завершена'}.`,
@@ -150,7 +155,7 @@ export function declarationText({ view, local }) {
     ...(view.reason !== 'final'
       ? [`Ожидание: ${view.reason}. Продолжить: stand_wait id=${job.id} since=${view.seq}.`]
       : []),
-    ...(local ? [`Результаты по шагам, паспорт и журналы: ${local}`] : []),
+    ...(local ? [`Результаты по шагам и паспорт: ${local}`, ...(resultMode ? [resultModeText(resultMode)] : [])] : []),
   ].join('\n');
 }
 export function declarationsText(result) {

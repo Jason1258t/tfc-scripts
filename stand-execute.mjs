@@ -1,5 +1,6 @@
 /** TFC-обвязка самостоятельного выпуска: фиксирует профиль и возвращает прежний формат результатов. */
 import fs from 'node:fs/promises';
+import { legacyLogAliases } from './stand-result-cache.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { submitTarget, waitTarget, requestTarget, pullTarget, checkTarget } from '@tfc/minecraft-stand/transport';
@@ -112,9 +113,7 @@ export async function finishStandalone(prepared, printed, code) {
   for (const name of ['passport.json', 'result.json', 'events.jsonl'])
     await copyIfExists(path.join(printed.output, name), path.join(out, name));
   await copyIfExists(path.join(stepDir, 'logs'), path.join(out, 'logs'));
-  await copyIfExists(path.join(stepDir, 'logs/latest.log'), path.join(out, 'latest.log'));
-  await copyIfExists(path.join(stepDir, 'logs/debug.log'), path.join(out, 'debug.log'));
-  await copyIfExists(path.join(stepDir, 'logs/kubejs'), path.join(out, 'kubejs'));
+  await legacyLogAliases(out);
   await copyIfExists(
     path.join(stepDir, 'stdout.log'),
     path.join(out, prepared.metadata.kind === 'client' ? 'client.log' : 'stand.log'),

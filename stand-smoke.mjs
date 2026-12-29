@@ -373,7 +373,7 @@ try {
   // Старый lock диагностируется отдельно от dirty/ahead; восстановление не сбрасывает локальный коммит.
   const indexLock = path.join(checkout, '.git/index.lock');
   fs.writeFileSync(indexLock, '');
-  const oldTime = new Date(Date.now() - 7200_000);
+  const oldTime = new Date(Date.now() - 7210_000); // leave room for filesystem timestamp rounding
   fs.utimesSync(indexLock, oldTime, oldTime);
   assert.ok(indexLockStatus(checkout).ageSeconds >= 7200);
   fs.writeFileSync(path.join(queueDir, 'current.json'), 'null');
@@ -787,7 +787,15 @@ try {
       by: 'OpenCode',
     });
     assert.match(submitted.id, /^stand-/);
-    const final = await waitDeclaration(submitted.id, { timeout: 30 });
+    const compact = await waitDeclaration(submitted.id, { timeout: 30 });
+    assert.equal(compact.view.reason, 'final');
+    assert.equal(compact.resultMode, 'compact');
+    assert.ok(fs.existsSync(path.join(compact.local, 'result.json')));
+    assert.ok(!fs.existsSync(path.join(compact.local, 'server', 'logs', 'latest.log')));
+    const final = await waitDeclaration(submitted.id, {
+      timeout: 0,
+      resultMode: 'full',
+    });
     assert.equal(final.view.reason, 'final');
     assert.equal(final.view.job.state, 'done');
     // Пути worker отправителю не раскрываются, результаты приходят файлами.
@@ -945,7 +953,17 @@ try {
         by: 'OpenCode',
       });
       await freezeFixture(first.id);
-      const done = await remote.waitJob(first.id, { timeout: 60 });
+      const compact = await remote.waitJob(first.id, { timeout: 60 });
+      assert.equal(compact.resultMode, 'compact');
+      assert.ok(fs.existsSync(path.join(compact.local, 'result.json')));
+      assert.ok(!fs.existsSync(path.join(compact.local, 'latest.log')));
+      assert.ok(!fs.existsSync(path.join(compact.local, 'world', 'level.dat')));
+      assert.match((await remote.jobLog(first.id, { source: 'latest' })).lines.join('\n'), /MODE LINE/);
+      assert.ok(!fs.existsSync(path.join(compact.local, 'latest.log')), 'stand_log не скачивает полный результат');
+      const done = await remote.waitJob(first.id, {
+        timeout: 0,
+        resultMode: 'acceptance',
+      });
       assert.equal(done.view.reason, 'final');
       assert.equal(done.view.job.state, 'done');
       const summary = (r) => fs.readFileSync(path.join(r.local, 'summary.txt'), 'utf8');

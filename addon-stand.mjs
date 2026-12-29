@@ -58,6 +58,8 @@ import { javaHome } from './mc-server.mjs';
 import { zipEntries, zipRead } from './mcp/jars.mjs';
 import { parseClassFull, codeRefs } from './mcp/bytecode.mjs';
 import { submit, waitJob } from './stand-queue-remote.mjs';
+import { copyEvidenceFile, copyEvidenceTree } from './stand-result-cache.mjs';
+import { scenarioWanted } from './stand-scenario.mjs';
 
 /** Кэш заморозок; переменная окружения TFC_ADDON_STAND_CACHE переопределяет домашний каталог (проверки — свой). */
 let freezeDirPath = null;
@@ -572,7 +574,10 @@ export async function addonStandRun(a) {
   if (a.chain && a.worldJob) throw new Error('worldJob предназначен для отдельной сцены; цепочка задаёт world в шагах');
   if (a.chain) return chainRun(dir, a);
   if (a.worldJob) {
-    const source = await waitJob(String(a.worldJob), { timeout: 0 });
+    const source = await waitJob(String(a.worldJob), {
+      timeout: 0,
+      resultMode: 'acceptance',
+    });
     if (
       source.view.reason !== 'final' ||
       source.view.job.state !== 'done' ||
@@ -908,29 +913,36 @@ export function judgeStep(step, local, job, candidate, src) {
     shots = v.shots;
   } else if (step.kind === 'server') {
     check(
-      job.state === 'done' && job.ok !== false,
+      job.state === 'done' && job.ok === true,
       `прогон кончился штатно (${job.state}${job.ok === false ? `, код ${job.code}` : ''})`,
     );
     check(/^сервер загрузился за \d+ с/m.test(summary), 'сервер загрузился');
     check(!/^Краш: /m.test(summary) && !(local && fs.existsSync(path.join(local, 'crash-reports'))), 'нет краш-отчёта');
     if (step.world) check(/^мир: копия /m.test(summary), `сервер запущен на мире шага ${step.world} (${src ?? '?'})`);
     const scen = read('scenario.json');
+    if (step.cmd?.length && scenarioWanted(step.cmd, step))
+      check(Boolean(scen), 'результат обязательного сценария RCON вернулся (scenario.json)');
     if (scen) {
       const rep = JSON.parse(scen);
-      check(rep.ok, `сценарий RCON: ${rep.ok ? 'пройден' : `провалов ${rep.failures.length}`}`);
+      check(
+        rep.ok === true,
+        `сценарий RCON: ${rep.ok === true ? 'пройден' : `провалов ${rep.failures?.length ?? '?'}`}`,
+      );
       for (const f of (rep.failures ?? []).slice(0, 10)) checks.push(`    шаг ${f.n} «${f.command}»: ${f.reason}`);
     }
     const rcon = read('rcon.txt');
     if (step.cmd?.length) check(Boolean(rcon), `полный протокол RCON вернулся (rcon.txt, ${rcon.length} симв.)`);
     for (const re of step.expect ?? []) check(new RegExp(re, 'm').test(rcon), `в ответах RCON есть /${re}/`);
-    failLines(read('latest.log'), { expectFail: step.expectFail }, check, checks);
+    const latest = read('latest.log');
+    check(Boolean(latest), 'latest.log забран со стенда');
+    failLines(latest, { expectFail: step.expectFail }, check, checks);
   } else {
     check(
-      job.state === 'done' && job.ok !== false,
+      job.state === 'done' && job.ok === true,
       `прогон кончился штатно (${job.state}${job.ok === false ? `, код ${job.code}` : ''})`,
     );
     check(/^итог: в мире/m.test(summary), `клиент вошёл в мир${step.world ? ` шага ${step.world}` : ''}`);
-    check(!/^Краш: /m.test(summary), 'нет краш-отчёта');
+    check(!/^Краш: /m.test(summary) && !(local && fs.existsSync(path.join(local, 'crash-reports'))), 'нет краш-отчёта');
     if (step.world) check(/^мир: копия /m.test(summary), `загружена копия мира шага ${step.world}`);
     const pngs = local
       ? fs
@@ -941,7 +953,9 @@ export function judgeStep(step, local, job, candidate, src) {
     const want = Number(step.shots ?? 2);
     check(pngs.length >= want, `кадров в мире: ${pngs.length} из ${want}`);
     shots = judgePngs(pngs, check, 'кадр');
-    failLines(read('latest.log'), step, check, checks);
+    const latest = read('latest.log');
+    check(Boolean(latest), 'latest.log забран со стенда');
+    failLines(latest, step, check, checks);
   }
   if (step.save)
     check(
@@ -957,11 +971,11 @@ function bundleStep(evDir, step, local) {
   fs.mkdirSync(to, { recursive: true });
   if (!local) return to;
   for (const f of ['summary.txt', 'latest.log', 'client.log', 'rcon.txt', 'rcon.json', 'scenario.json'])
-    if (fs.existsSync(path.join(local, f))) fs.copyFileSync(path.join(local, f), path.join(to, f));
+    if (fs.existsSync(path.join(local, f))) copyEvidenceFile(path.join(local, f), path.join(to, f));
   for (const f of fs.readdirSync(local).filter((x) => x.endsWith('.png')))
-    fs.copyFileSync(path.join(local, f), path.join(to, f));
+    copyEvidenceFile(path.join(local, f), path.join(to, f));
   for (const d of ['screenshots', 'world', 'crash-reports'])
-    if (fs.existsSync(path.join(local, d))) fs.cpSync(path.join(local, d), path.join(to, d), { recursive: true });
+    if (fs.existsSync(path.join(local, d))) copyEvidenceTree(path.join(local, d), path.join(to, d));
   return to;
 }
 
@@ -969,7 +983,7 @@ function bundleStep(evDir, step, local) {
 export async function chainResult(fz, { timeout, wait = waitJob }) {
   const c = fz.candidate;
   const last = c.job ?? c.jobs.at(-1).job;
-  const r = await wait(last, { timeout });
+  const r = await wait(last, { timeout, resultMode: 'acceptance' });
   if (r.view.reason !== 'final') {
     const j = r.view.job;
     return {
@@ -980,7 +994,7 @@ export async function chainResult(fz, { timeout, wait = waitJob }) {
   }
   const results = new Map();
   for (const js of c.jobs) {
-    const w = js.job === last ? r : await wait(js.job, { timeout: 60 });
+    const w = js.job === last ? r : await wait(js.job, { timeout: 60, resultMode: 'acceptance' });
     if (w.view.reason !== 'final')
       return { ok: null, text: `Шаг ${js.step} ещё не завершён; ждать тем же вызовом.`, images: [] };
     results.set(js.job, w);
@@ -995,7 +1009,10 @@ export async function chainResult(fz, { timeout, wait = waitJob }) {
     const v = judgeStep(step, w.local, w.view.job, c, src);
     bundleStep(ev, step, w.local);
     for (const attempt of js.attempts ?? []) {
-      const old = await wait(attempt.job, { timeout: 0 });
+      const old = await wait(attempt.job, {
+        timeout: 0,
+        resultMode: 'acceptance',
+      });
       if (old.view.reason !== 'final') throw new Error(`История шага ${step.name}: ${attempt.job} не завершён`);
       const attemptDir = bundleStep(path.join(ev, 'attempts', step.name), { name: attempt.job }, old.local);
       const prior = path.join(fz.dir, `verdict-before-${attempt.job}.json`);
@@ -1097,7 +1114,10 @@ export async function addonStandRetry(jobId, stepName, { by, transport = { waitJ
     for (const jar of [c.main, c.devtest])
       if (sha256(jar.path) !== jar.sha256) throw new Error(`Изменён замороженный JAR: ${jar.file}`);
     if (js.worldJob) {
-      const src = await transport.waitJob(js.worldJob, { timeout: 0 });
+      const src = await transport.waitJob(js.worldJob, {
+        timeout: 0,
+        resultMode: 'acceptance',
+      });
       if (
         src.view.reason !== 'final' ||
         src.view.job.state !== 'done' ||
@@ -1205,7 +1225,7 @@ export function judge(local, job, candidate) {
   const checks = [];
   const scene = candidate.scene;
   const spec = candidate.spec ?? {};
-  const read = (f) => (fs.existsSync(path.join(local, f)) ? fs.readFileSync(path.join(local, f), 'utf8') : '');
+  const read = (f) => (local && fs.existsSync(path.join(local, f)) ? fs.readFileSync(path.join(local, f), 'utf8') : '');
   const latest = read('latest.log');
   const summary = read('summary.txt');
   const check = (ok, what) => {
@@ -1213,7 +1233,7 @@ export function judge(local, job, candidate) {
     if (!ok) fails.push(what);
   };
   check(
-    job.state === 'done' && job.ok !== false,
+    job.state === 'done' && job.ok === true,
     `прогон кончился штатно (${job.state}${job.ok === false ? `, код ${job.code}` : ''})`,
   );
   if (candidate.worldJob)
@@ -1224,7 +1244,7 @@ export function judge(local, job, candidate) {
   check(Boolean(latest), 'latest.log забран со стенда');
   const end = latest.match(new RegExp(`SCENE END (PASS|FAIL \\d+) ${scene.replace(/[.]/g, '\\.')}\\b`))?.[1];
   check(end === 'PASS', `SCENE END ${end ?? 'нет'} ${scene}`);
-  check(!/^Краш: /m.test(summary) && !fs.existsSync(path.join(local, 'crash-reports')), 'нет краш-отчёта');
+  check(!/^Краш: /m.test(summary) && !(local && fs.existsSync(path.join(local, 'crash-reports'))), 'нет краш-отчёта');
   const used = summary.match(/свои: (.*)$/m)?.[1] ?? '';
   check(
     used.includes(candidate.main.file) && used.includes(candidate.devtest.file),
@@ -1242,14 +1262,14 @@ export function judge(local, job, candidate) {
       failLines.some((l) => re.test(l)),
       `ожидаемый отказ (отрицательный контроль) /${re.source}/ случился`,
     );
-  const shotDir = path.join(local, 'screenshots');
+  const shotDir = local ? path.join(local, 'screenshots') : null;
   const shots = [...latest.matchAll(/SCENE SHOT ([\w.-]+):/g)].map((m) => m[1]);
   check(shots.length > 0 || spec.shots?.length === 0, `кадров сцены: ${shots.length}`);
   const files = [];
   const seen = new Map();
   for (const s of new Set(shots)) {
-    const f = path.join(shotDir, `scene-${scene}-${s}.png`);
-    if (!fs.existsSync(f)) {
+    const f = shotDir ? path.join(shotDir, `scene-${scene}-${s}.png`) : null;
+    if (!f || !fs.existsSync(f)) {
       check(false, `кадр ${s}: PNG не вернулся`);
       continue;
     }
@@ -1271,8 +1291,8 @@ function bundle(fz, local, verdict, jobId) {
   const ev = path.join(fz.dir, 'evidence');
   fs.mkdirSync(ev, { recursive: true });
   for (const f of ['summary.txt', 'latest.log', 'client.log'])
-    if (fs.existsSync(path.join(local, f))) fs.copyFileSync(path.join(local, f), path.join(ev, f));
-  for (const s of verdict.shots) fs.copyFileSync(s.file, path.join(ev, path.basename(s.file)));
+    if (fs.existsSync(path.join(local, f))) copyEvidenceFile(path.join(local, f), path.join(ev, f));
+  for (const s of verdict.shots) copyEvidenceFile(s.file, path.join(ev, path.basename(s.file)));
   const out = {
     ok: verdict.ok,
     job: jobId,
@@ -1298,7 +1318,7 @@ async function profileResult(fz, { timeout, wait = waitJob }) {
   const c = fz.candidate;
   const results = new Map();
   for (const js of c.jobs) {
-    const w = await wait(js.job, { timeout });
+    const w = await wait(js.job, { timeout, resultMode: 'acceptance' });
     if (w.view.reason !== 'final') {
       const j = w.view.job;
       return {
@@ -1319,8 +1339,8 @@ async function profileResult(fz, { timeout, wait = waitJob }) {
     fs.mkdirSync(to, { recursive: true });
     if (w.local) {
       for (const f of ['summary.txt', 'latest.log', 'client.log'])
-        if (fs.existsSync(path.join(w.local, f))) fs.copyFileSync(path.join(w.local, f), path.join(to, f));
-      for (const s of v.shots) fs.copyFileSync(s.file, path.join(to, path.basename(s.file)));
+        if (fs.existsSync(path.join(w.local, f))) copyEvidenceFile(path.join(w.local, f), path.join(to, f));
+      for (const s of v.shots) copyEvidenceFile(s.file, path.join(to, path.basename(s.file)));
     }
     profs.push({
       profile: js.profile,
@@ -1383,7 +1403,7 @@ export async function addonStandResult(jobId, { timeout = 1800 } = {}) {
   if (!fz) throw new Error(`задание ${jobId} не из addon-stand: нет заморозки с ним в ${freezeDir()}`);
   if (fz.candidate.chain) return chainResult(fz, { timeout });
   if (fz.candidate.jobs && fz.candidate.jobs.length) return profileResult(fz, { timeout });
-  const r = await waitJob(jobId, { timeout });
+  const r = await waitJob(jobId, { timeout, resultMode: 'acceptance' });
   const job = r.view.job;
   if (r.view.reason !== 'final')
     return {

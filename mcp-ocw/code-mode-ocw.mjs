@@ -62,16 +62,22 @@ export async function ocw_control(a) {
  * stand_submit + stand_wait одним вызовом: ставит задание в очередь стенда (без ожидания),
  * парсит id из ответа и ждёт итога stand_wait, возвращая финальный результат.
  * Не требует двух отдельных вызовов и ожидания в цикле.
- * wait/until/images передаются в stand_wait; остальные поля — в stand_submit (wait там forcingly = 0).
+ * wait/until/images/resultMode передаются в stand_wait; остальные поля — в stand_submit (wait там forcingly = 0).
  * autoReport (+ taskId) — дополнительно записать dev_note с результатом в dev-трекер.
  */
 export async function standSubmitAndWait(a) {
-  const { autoReport, taskId, wait, until, images, ...submitArgs } = a;
+  const { autoReport, taskId, wait, until, images, resultMode, ...submitArgs } = a;
   const submitted = await stand_submit({ ...submitArgs, wait: 0 });
-  const idMatch = String(submitted).match(/Задание (\d+)/);
+  const idMatch = String(submitted).match(/Задание (\d{8}-\d{6}-[0-9a-f]{4}|stand-[0-9a-f-]{36})(?=[\s:.;]|$)/i);
   if (!idMatch) throw new Error(`Не удалось получить id задания из stand_submit: ${submitted}`);
   const id = idMatch[1];
-  const waited = await stand_wait({ id, timeout: wait, until, images });
+  const waited = await stand_wait({
+    id,
+    timeout: wait,
+    until,
+    images,
+    resultMode,
+  });
   if (autoReport && taskId) {
     await devNoteAfter(taskId, `stand id=${id}: ${String(waited)}`);
   }

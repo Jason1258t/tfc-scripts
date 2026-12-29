@@ -40,6 +40,8 @@ import {
   declarationText,
 } from './stand-declaration.mjs';
 import * as bridge from './stand-bridge.mjs';
+import { effectiveResultOptions, resultOptions, resultRsyncFilters, resultModeText } from './stand-result-cache.mjs';
+import { planStandRetention, applyStandRetention, restoreStandRetention } from './stand-cache-retention.mjs';
 const REPO = process.env.TFC_QUEUE_REPO ?? '~/tfc-stand/print-worker/repo';
 /** Файл ключей хоста (TFC_PACK_URL/TFC_PACK_TOKEN) рядом с checkout или свой путь. */
 const ENV_FILE = process.env.TFC_QUEUE_ENV ?? `${REPO}/../env`;
@@ -186,17 +188,21 @@ export async function submit(
 }
 
 /** Результаты задания (журналы, PNG) → ~/.cache/tfc-plans/stand-queue/<id> */
-function pull(view) {
+export function pull(view, options = {}, transfer = rsync, localRoot = LOCAL) {
   const { job } = view;
+  if (!/^\d{8}-\d{6}-[0-9a-f]{4}$/.test(job.id)) throw new Error('Неверный id результата очереди');
+  const mode = effectiveResultOptions(job, options);
   // Урезанную в ответе сводку — целиком в ту же папку
-  const summary = view.summaryCut && view.summaryFile ? path.join(LOCAL, job.id, 'summary.txt') : null;
+  const summary = view.summaryCut && view.summaryFile ? path.join(localRoot, job.id, 'summary.txt') : null;
   const contractFiles = view.contractFiles ?? [];
   if (!job.result && !summary && !contractFiles.length) return { local: null, pngs: [], gameShots: [] };
-  const local = path.join(LOCAL, job.id);
+  const local = path.join(localRoot, job.id);
+  const previous = fs.lstatSync(local, { throwIfNoEntry: false });
+  if (previous && !previous.isDirectory()) throw new Error('Каталог локального результата заменён');
   fs.mkdirSync(local, { recursive: true });
-  if (job.result) rsync([`${HOST}:${job.result}/`, `${local}/`]);
-  for (const file of contractFiles) rsync([`${HOST}:${file}`, `${local}/`]);
-  if (summary) rsync([`${HOST}:${view.summaryFile}`, summary]);
+  if (job.result) transfer([...resultRsyncFilters(mode), `${HOST}:${job.result}/`, `${local}/`]);
+  for (const file of contractFiles) transfer([`${HOST}:${file}`, `${local}/`]);
+  if (summary) transfer([`${HOST}:${view.summaryFile}`, summary]);
   // Сводка серверного прогона лежит у задания, не в logs/: кладём рядом с журналами (приёмка читает её отсюда)
   else if (view.summary && !fs.existsSync(path.join(local, 'summary.txt')))
     fs.writeFileSync(path.join(local, 'summary.txt'), view.summary);
@@ -210,8 +216,9 @@ function pull(view) {
       : [];
   return {
     local,
-    pngs: png(local),
-    gameShots: png(path.join(local, 'screenshots')),
+    pngs: mode.images ? png(local) : [],
+    gameShots: mode.images ? png(path.join(local, 'screenshots')) : [],
+    resultMode: mode.resultMode,
   };
 }
 
@@ -219,15 +226,16 @@ function pull(view) {
  * Ждать задание на хосте до конца (или до события по until) не дольше timeout с. → { view, local, pngs, gameShots }
  * view: { job, position, current, events, skipped, seq, summary, reason: final|until|timeout }
  */
-export async function waitJob(id, { timeout = 600, since = 0, until = null } = {}) {
-  if (declarationId(id)) return waitDeclaration(id, { timeout, since, until });
-  if (await bridgeConnection()) return bridge.waitJob(id, { timeout, since, until });
+export async function waitJob(id, { timeout = 600, since = 0, until = null, resultMode = 'compact', images } = {}) {
+  const options = resultOptions({ resultMode, images });
+  if (declarationId(id)) return waitDeclaration(id, { timeout, since, until, ...options });
+  if (await bridgeConnection()) return bridge.waitJob(id, { timeout, since, until, ...options });
   const t = Math.min(3600, Math.max(0, Number(timeout) | 0));
   const view = await hostAsync(
     ['wait', id, '--timeout', String(t), '--since', String(since), ...(until ? ['--until', until] : [])],
     { timeoutSec: t + 120 },
   );
-  const got = view.reason === 'final' ? pull(view) : { local: null, pngs: [], gameShots: [] };
+  const got = view.reason === 'final' ? pull(view, options) : { local: null, pngs: [], gameShots: [] };
   return { view, ...got };
 }
 
@@ -312,6 +320,7 @@ export function viewText(r) {
         '',
         `Результаты: ${r.local}${all.length ? ` (PNG: ${r.pngs.length}${r.gameShots.length ? ` + игровых ${r.gameShots.length}` : ''})` : ''}`,
       );
+      if (r.resultMode) out.push(resultModeText(r.resultMode));
       const latest = path.join(r.local, 'latest.log');
       if (fs.existsSync(latest)) out.push(`Журнал: log_analyze path=${latest}`);
       const scenario = path.join(r.local, 'scenario.json');
@@ -415,8 +424,39 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
           timeout: Number(one('--timeout') ?? 600),
           since: Number(one('--since') ?? 0),
           until: one('--until') ?? null,
+          resultMode: one('--result-mode') ?? (argv.includes('--full') ? 'full' : 'compact'),
+          images: argv.includes('--no-images') ? 0 : undefined,
         }),
       );
+    if (cmd === 'cache-prune') {
+      if (await bridgeConnection())
+        throw new Error('cache-prune предназначен для SSH-кэша; мост хранит записи отдельно');
+      const archive = one('--archive');
+      if (!archive) throw new Error('Нужен --archive <каталог подтверждённого архива>');
+      const fresh = await listJobs();
+      const options = {
+        root: LOCAL,
+        archive,
+        jobs: fresh.jobs,
+        days: Number(one('--days') ?? 7),
+        keep: Number(one('--keep') ?? 3),
+      };
+      return JSON.stringify(
+        argv.includes('--apply')
+          ? await applyStandRetention({
+              ...options,
+              refreshJobs: async () => (await listJobs()).jobs,
+            })
+          : planStandRetention(options),
+        null,
+        2,
+      );
+    }
+    if (cmd === 'cache-restore') {
+      const archive = one('--archive');
+      if (!archive) throw new Error('Нужен --archive <каталог из квитанции>');
+      return JSON.stringify(restoreStandRetention({ root: LOCAL, archive, id: argv[0] }), null, 2);
+    }
     if (cmd === 'list') return listText(await listJobs());
     if (cmd === 'runtime') return runtimeText(await runtimeStatusRemote());
     if (cmd === 'update-runtime') return updateText(await updateRuntimeRemote({ wait: !argv.includes('--no-wait') }));
@@ -430,7 +470,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     }
     if (cmd === 'cancel') return JSON.stringify(await cancelJob(argv[0]));
     throw new Error(
-      'команда: submit server|client … | wait <id> | list | log <id> | cancel <id> | runtime | update-runtime [--no-wait]',
+      'команда: submit server|client … | wait <id> [--result-mode compact|acceptance|full] [--no-images] | list | log <id> | cancel <id> | runtime | update-runtime [--no-wait] | cache-prune --archive <dir> [--apply] | cache-restore <id> --archive <dir>',
     );
   };
   run().then(

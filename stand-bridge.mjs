@@ -28,14 +28,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import {
-  bridgeRequest,
-  bridgeRequestBytes,
-  bridgeToken,
-  digestBytes,
-  filePath,
-  resultPath,
-} from '@tfc/minecraft-stand/bridge-client';
 import { requestTarget, submitTarget, waitTarget } from '@tfc/minecraft-stand/transport';
 import { ArtifactStore } from '@tfc/minecraft-stand/store';
 import { installedIdentity } from '@tfc/minecraft-stand/identity';
@@ -47,6 +39,8 @@ import { describeInputs } from './stand-code.mjs';
 import { finishStandalone, prepareStandalone } from './stand-execute.mjs';
 import { preventSubmission, hasSubmission, submitOnce, unknownSubmission } from './stand-submit-receipt.mjs';
 import { bridgeConnection, throughBridge } from './stand-declaration.mjs';
+import { effectiveResultOptions, resultOptions, RESULT_MODES } from './stand-result-cache.mjs';
+import { fetchBridgeResult } from './stand-result-transport.mjs';
 
 /** Пакет SDK этого checkout: его identity — метка runner в декларации, и тот же выпуск должен стоять на worker. */
 const SDK_ROOT = path.dirname(fileURLToPath(import.meta.resolve('@tfc/minecraft-stand/identity')));
@@ -60,8 +54,6 @@ const root = () =>
 const currentFile = () => path.join(root(), 'current.json');
 const FINAL = new Set(['done', 'error', 'cancelled']);
 const ID_RE = /^\d{8}-\d{6}-[0-9a-f]{4}$/;
-/** Сколько оконченных заданий остаётся читаемыми — с их результатами и снимками */
-const KEEP_JOBS = 40;
 const SUMMARY_MAX = 14_000;
 const SUMMARY_HEAD = 4_000;
 const PROFILE = 'stand-bridge-profile.json';
@@ -300,6 +292,7 @@ async function dependencies(job, deadline) {
   for (const source of [job.after, ...worldJobs(job.args)].filter(Boolean)) {
     const { view } = await waitJob(source, {
       timeout: Math.max(0, Math.ceil((deadline - Date.now()) / 1000)),
+      resultMode: worldJobs(job.args).includes(source) ? 'acceptance' : 'compact',
     });
     const prev = view.job;
     if (!FINAL.has(prev.state)) return { waiting: true };
@@ -486,12 +479,12 @@ export async function submitJob(kind, argv, options = {}) {
 // ---------------------------------------------------------------- ожидание, результаты
 
 /** Новые события задания в worker — в ход задания; окончено — забрать результаты. */
-async function observe(connection, job, timeout) {
+async function observe(connection, job, timeout, options = {}) {
   const view = await throughBridge(connection, () =>
     waitTarget(connection, job.standaloneId, { timeout, since: job.sdkSeq ?? 0 }),
   );
   job = recordEvents(job.id, view.events ?? []);
-  if (FINAL.has(view.job.state)) return collect(job.id, view.job);
+  if (FINAL.has(view.job.state)) return collect(job.id, view.job, options);
   updateJob(job.id, {
     position: view.job.state === 'queued' ? view.position || null : null,
     state: view.job.state === 'running' ? 'running' : job.state,
@@ -499,26 +492,8 @@ async function observe(connection, job, timeout) {
   });
 }
 
-/** Результаты через мост вместе с деревом world (цепочки: --save-world → --world-job): транспорт SDK мир не отдаёт. */
-async function pullResults(connection, id, destination) {
-  const token = await bridgeToken(connection);
-  const base = `/bridge/jobs/${encodeURIComponent(id)}/files`;
-  const listing = await bridgeRequest(connection.socket, { path: `${base}?includeWorld=true`, token });
-  fs.rmSync(destination, { recursive: true, force: true });
-  await fsp.mkdir(destination, { recursive: true });
-  for (const file of [...(listing.files ?? [])].sort((a, b) => a.size - b.size)) {
-    const bytes = await bridgeRequestBytes(connection.socket, { path: `${base}/${filePath(file.name)}`, token });
-    if (bytes.length !== file.size || digestBytes(bytes) !== file.sha256)
-      throw new Error(`Мост отдал повреждённый файл ${file.name}`);
-    const to = resultPath(destination, file.name);
-    await fsp.mkdir(path.dirname(to), { recursive: true });
-    await fsp.writeFile(to, bytes);
-  }
-  return destination;
-}
-
 /** Оконченное задание: забрать результаты, привести к прежнему виду и закрыть запись. */
-async function collect(id, remote) {
+async function collect(id, remote, options = {}) {
   let job = readJob(id);
   if (FINAL.has(job.state)) return job;
   if (!(await claim(id, 'collect'))) {
@@ -532,7 +507,10 @@ async function collect(id, remote) {
     const connection = await bridgeConnection();
     const directory = path.join(jobDir(id), 'standalone');
     const prepared = readJson(path.join(directory, 'prepared.json'));
-    const output = await pullResults(connection, remote.id, path.join(directory, 'results'));
+    let mode = effectiveResultOptions({ ...remote, args: job.args }, options);
+    const output = await fetchBridgeResult(connection, remote.id, path.join(directory, 'results'), mode, {
+      maxBytes: Infinity,
+    });
     const result = readJson(path.join(output, 'result.json'));
     if (!prepared?.frozen || !result) {
       // Не дошло до прогона (проверка декларации, подготовка) — паспорта результата нет
@@ -544,7 +522,16 @@ async function collect(id, remote) {
       });
     }
     const cancelled = remote.state === 'cancelled';
-    const r = await finishStandalone(prepared, { output, result }, cancelled || result.verdict !== 'passed' ? 1 : 0);
+    let r = await finishStandalone(prepared, { output, result }, cancelled || result.verdict !== 'passed' ? 1 : 0);
+    if (!r.ok && mode.resultMode !== 'full') {
+      // Например, сетевое доказательство отсутствует: это провал приёмки, а не повод скрыть диагностику.
+      mode = { resultMode: 'full', images: true };
+      fs.rmSync(r.result, { recursive: true, force: true });
+      await fetchBridgeResult(connection, remote.id, output, mode, {
+        maxBytes: Infinity,
+      });
+      r = await finishStandalone(prepared, { output, result }, 1);
+    }
     fs.rmSync(output, { recursive: true, force: true });
     const out = resultsDir(id);
     fs.rmSync(out, { recursive: true, force: true });
@@ -554,12 +541,13 @@ async function collect(id, remote) {
     }; runtime standalone (отправитель, SHA256 ${job.runtime.identity.sha256})\n${r.summary.trim()}`;
     for (const dir of [jobDir(id), out]) fs.writeFileSync(path.join(dir, 'summary.txt'), `${summary}\n`);
     fs.copyFileSync(path.join(jobDir(id), 'run-inputs.json'), path.join(out, 'run-inputs.json'));
-    prune();
     return finish(id, {
       state: cancelled ? 'cancelled' : r.summary.trim() ? 'done' : 'error',
       code: cancelled ? 'cancelled' : r.code,
       ok: !cancelled && r.code === 0,
       result: out,
+      resultMode: mode.resultMode,
+      resultImages: mode.images,
       world: fs.existsSync(path.join(out, 'world', 'level.dat')) ? path.join(out, 'world') : null,
       startedAt: remote.startedAt ?? null,
     });
@@ -568,18 +556,64 @@ async function collect(id, remote) {
   }
 }
 
-/** Оконченные задания старше KEEP_JOBS — вместе с результатами; снимки, на которые никто не ссылается. */
-function prune() {
-  const done = allJobs().filter((j) => FINAL.has(j.state));
-  for (const j of done.slice(0, Math.max(0, done.length - KEEP_JOBS))) {
-    fs.rmSync(jobDir(j.id), { recursive: true, force: true });
-    fs.rmSync(resultsDir(j.id), { recursive: true, force: true });
+/** A final job may have been collected compactly. Rehydrate only the exact existing remote result,
+ * without resubmitting or replacing the old receipt. No automatic deletion of completed records: an
+ * old world/candidate may be needed for retry, and remote retention is not archival proof. */
+async function rehydrate(id, options) {
+  const job = readJob(id);
+  if (!job.result || !job.standaloneId || !job.resultMode) return job;
+  const wanted = effectiveResultOptions(job, options);
+  if (
+    RESULT_MODES.indexOf(wanted.resultMode) <= RESULT_MODES.indexOf(job.resultMode) &&
+    (!wanted.images || job.resultImages)
+  )
+    return job;
+  if (!(await claim(id, 'collect'))) throw new Error(`задание ${id}: результаты забирает другой вызов`);
+  let staging;
+  try {
+    const connection = await bridgeConnection();
+    const { job: remote } = await throughBridge(connection, () =>
+      requestTarget(connection, {
+        path: `/jobs/${encodeURIComponent(job.standaloneId)}`,
+      }),
+    );
+    if (!remote || remote.id !== job.standaloneId || !FINAL.has(remote.state))
+      throw new Error('Исходный результат не подтверждён worker');
+    const prepared = readJson(path.join(jobDir(id), 'standalone', 'prepared.json'));
+    if (!prepared?.frozen) throw new Error('Исходная декларация не сохранилась');
+    staging = await fsp.mkdtemp(path.join(jobDir(id), 'hydrate-'));
+    const currentMode =
+      RESULT_MODES.indexOf(wanted.resultMode) < RESULT_MODES.indexOf(job.resultMode)
+        ? job.resultMode
+        : wanted.resultMode;
+    const mode = {
+      resultMode: currentMode,
+      images: wanted.images || job.resultImages,
+    };
+    const output = await fetchBridgeResult(connection, remote.id, path.join(staging, 'results'), mode, {
+      maxBytes: Infinity,
+    });
+    const result = readJson(path.join(output, 'result.json'));
+    const previous = readJson(path.join(resultsDir(id), 'result.json'));
+    if (!result || !previous || result.runId !== previous.runId || digest(result) !== digest(previous))
+      throw new Error('Паспорт результата worker не совпал с прежним');
+    const r = await finishStandalone({ ...prepared, directory: staging }, { output, result }, job.ok ? 0 : 1);
+    // Existing evidence/receipts are immutable. Rehydration adds missing paths, not new bytes over old paths.
+    fs.cpSync(r.result, resultsDir(id), {
+      recursive: true,
+      force: false,
+      errorOnExist: false,
+      verbatimSymlinks: true,
+    });
+    return updateJob(id, {
+      resultMode: mode.resultMode,
+      resultImages: Boolean(mode.images),
+      world: fs.existsSync(path.join(resultsDir(id), 'world', 'level.dat')) ? path.join(resultsDir(id), 'world') : null,
+    });
+  } finally {
+    if (staging) await fsp.rm(staging, { recursive: true, force: true });
+    unclaim(id, 'collect');
   }
-  const used = new Set(allJobs().map((j) => j.snapshot?.sha256));
-  const packs = path.join(root(), 'packs');
-  if (fs.existsSync(packs))
-    for (const name of fs.readdirSync(packs))
-      if (!used.has(name)) fs.rmSync(path.join(packs, name), { recursive: true, force: true });
 }
 
 const pngs = (dir) =>
@@ -592,7 +626,7 @@ const pngs = (dir) =>
     : [];
 
 /** Что отдать ожидающему: задание, место, что идёт сейчас, новые события и сводка по окончании */
-function viewOf(id, since, reason) {
+function viewOf(id, since, reason, options = {}) {
   const job = readJob(id);
   if (!job) throw new Error(`нет задания ${id}`);
   const all = events(id, since);
@@ -602,6 +636,7 @@ function viewOf(id, since, reason) {
   // Идущему заданию и снятому до запуска результатов ещё нет
   const results = FINAL.has(job.state) ? resultsDir(id) : null;
   const local = results && fs.existsSync(results) ? results : null;
+  const showImages = effectiveResultOptions(job, options).images;
   return {
     view: {
       job,
@@ -618,8 +653,9 @@ function viewOf(id, since, reason) {
       reason,
     },
     local,
-    pngs: local ? pngs(local) : [],
-    gameShots: local ? pngs(path.join(local, 'screenshots')) : [],
+    pngs: local && showImages ? pngs(local) : [],
+    gameShots: local && showImages ? pngs(path.join(local, 'screenshots')) : [],
+    resultMode: job.resultMode ?? (local ? 'full' : undefined),
   };
 }
 
@@ -627,7 +663,8 @@ function viewOf(id, since, reason) {
  * Ждать задание до конца (или до события по until) не дольше timeout с. → { view, local, pngs, gameShots }
  * view: { job, position, current, events, skipped, seq, summary, reason: final|until|timeout }
  */
-export async function waitJob(id, { timeout = 600, since = 0, until = null } = {}) {
+export async function waitJob(id, { timeout = 600, since = 0, until = null, resultMode = 'compact', images } = {}) {
+  const options = resultOptions({ resultMode, images });
   if (!readJob(id)) throw new Error(`нет задания ${id}`);
   const t = Math.min(3600, Math.max(0, Number(timeout) | 0));
   const deadline = Date.now() + t * 1000;
@@ -636,9 +673,12 @@ export async function waitJob(id, { timeout = 600, since = 0, until = null } = {
   for (;;) {
     const job = await launch(id, deadline);
     if (job.standaloneId && !FINAL.has(job.state))
-      await observe(connection, job, Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+      await observe(connection, job, Math.max(0, Math.ceil((deadline - Date.now()) / 1000)), options);
     const current = readJob(id);
-    if (FINAL.has(current.state)) return viewOf(id, since, 'final');
+    if (FINAL.has(current.state)) {
+      await rehydrate(id, options);
+      return viewOf(id, since, 'final', options);
+    }
     if (re && events(id, since).some((e) => re.test(e.text))) return viewOf(id, since, 'until');
     if (Date.now() >= deadline) return viewOf(id, since, 'timeout');
     await sleep(1000);
@@ -683,22 +723,34 @@ export async function jobLog(id, { grep = null, tail = 80, source = 'wrapper' } 
   if (job.kind !== 'client' && source === 'client') throw new Error('client.log доступен только клиентскому заданию');
   const n = Math.min(400, Math.max(1, Math.trunc(tail)));
   let result;
-  if (source === 'wrapper') result = { available: true, truncated: false, lines: events(id, 0).map((e) => e.text) };
-  else if (!FINAL.has(job.state)) {
-    // Идёт: консоль процесса или Minecraft — из worker
-    if (!job.standaloneId) return { source, available: false, lines: [] };
-    const connection = await bridgeConnection();
-    const query = new URLSearchParams({
-      step: job.kind,
-      stream: source === 'latest' ? 'latest' : 'stdout',
-      tail: String(n),
-    });
-    result = await throughBridge(connection, () =>
-      requestTarget(connection, { path: `/jobs/${job.standaloneId}/log?${query}` }),
-    );
-  } else {
-    const file = job.result ? path.join(job.result, source === 'client' ? 'client.log' : 'latest.log') : null;
-    result = file && fs.existsSync(file) ? readTail(file) : { available: false, lines: [] };
+  if (source === 'wrapper')
+    result = {
+      available: true,
+      truncated: false,
+      lines: events(id, 0).map((e) => e.text),
+    };
+  else {
+    const file =
+      FINAL.has(job.state) && job.result
+        ? path.join(job.result, source === 'client' ? 'client.log' : 'latest.log')
+        : null;
+    if (file && fs.existsSync(file)) result = readTail(file);
+    else if (!job.standaloneId) return { source, available: false, lines: [] };
+    else {
+      // Compact terminal results intentionally have no local logs. Read the exact same job from worker,
+      // without re-running it or downloading its whole result. Transport errors are not hidden.
+      const connection = await bridgeConnection();
+      const query = new URLSearchParams({
+        step: job.kind,
+        stream: source === 'latest' ? 'latest' : 'stdout',
+        tail: String(n),
+      });
+      result = await throughBridge(connection, () =>
+        requestTarget(connection, {
+          path: `/jobs/${job.standaloneId}/log?${query}`,
+        }),
+      );
+    }
   }
   const lines = grep ? result.lines.filter((line) => new RegExp(grep, 'i').test(line)) : result.lines;
   return { ...result, source, total: lines.length, lines: lines.slice(-n).map((l) => l.slice(0, 400)) };

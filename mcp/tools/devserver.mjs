@@ -415,7 +415,7 @@ async function standRuntime(a) {
 async function standSubmit(a) {
   if (a.declaration || a.retry) {
     const incompatible = Object.keys(a).filter(
-      (key) => !['declaration', 'retry', 'requestKey', 'note', 'wait', 'until', 'images'].includes(key),
+      (key) => !['declaration', 'retry', 'requestKey', 'note', 'wait', 'until', 'images', 'resultMode'].includes(key),
     );
     if (incompatible.length)
       throw new Error(`Параметры прогона задаются декларацией: уберите ${incompatible.join(', ')}`);
@@ -425,7 +425,15 @@ async function standSubmit(a) {
       ? await retryDeclaration(String(a.retry), a.requestKey, options)
       : await submitDeclaration(String(a.declaration), options);
     if (Number(a.wait) > 0)
-      return waitAnswer(await waitJob(result.id, { timeout: Number(a.wait), until: a.until ?? null }), a.images);
+      return waitAnswer(
+        await waitJob(result.id, {
+          timeout: Number(a.wait),
+          until: a.until ?? null,
+          resultMode: a.resultMode,
+          images: a.images,
+        }),
+        a.images,
+      );
     return `Задание ${result.id}: место ${result.position}; SHA256 ${result.ref.sha256}. Ожидать: stand_wait id=${result.id}.`;
   }
   const kind = String(a.kind ?? '');
@@ -441,7 +449,16 @@ async function standSubmit(a) {
     runtime: a.runtime ?? 'main',
   });
   const wait = Number(a.wait ?? 0) | 0;
-  if (wait > 0) return waitAnswer(await waitJob(r.id, { timeout: wait, until: a.until ?? null }), a.images);
+  if (wait > 0)
+    return waitAnswer(
+      await waitJob(r.id, {
+        timeout: wait,
+        until: a.until ?? null,
+        resultMode: a.resultMode,
+        images: a.images,
+      }),
+      a.images,
+    );
   return [
     `Задание ${r.id} поставлено: ${r.position ? `место в очереди ${r.position}` : 'уйдёт на стенд после прошлого задания'}.`,
     `Ждать итог одним вызовом: stand_wait id=${r.id} (в фоне из shell: node scripts/mcp-call.mjs tfc-pack stand_wait '{"id":"${r.id}"}' --timeout 1800).`,
@@ -450,8 +467,18 @@ async function standSubmit(a) {
 
 async function packClient(a) {
   if (!a.direct) {
-    const r = await submit('client', clientArgs(a), { note: a.note ? String(a.note) : 'pack_client', by: NICK });
-    return waitAnswer(await waitJob(r.id, { timeout: Math.max(600, (Number(a.timeout ?? 900) | 0) + 900) }), a.images);
+    const r = await submit('client', clientArgs(a), {
+      note: a.note ? String(a.note) : 'pack_client',
+      by: NICK,
+    });
+    return waitAnswer(
+      await waitJob(r.id, {
+        timeout: Math.max(600, (Number(a.timeout ?? 900) | 0) + 900),
+        resultMode: a.resultMode,
+        images: a.images,
+      }),
+      a.images,
+    );
   }
   const r = await clientStand('run', clientArgs(a), { noPack: Boolean(a.noPack) });
   const summary = r.local ? path.join(r.local, 'summary.txt') : null;
@@ -583,7 +610,7 @@ export const TOOLS = [
   {
     name: 'pack_client',
     description:
-      'Queued full-pack client: menu/world PNGs, KubeJS/errors/crash summary, local logs. stand_submit client + stand_wait; 4–8 min + queue, call directly or submit async. direct only for stand development. Details: docs/mcp-tool-details.md#pack_client.',
+      'Queued full-pack client: menu/world PNGs, KubeJS/errors/crash summary; local compact result (resultMode=full for logs/world). stand_submit client + stand_wait; 4–8 min + queue, call directly or submit async. direct only for stand development. Details: docs/mcp-tool-details.md#pack_client.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -620,6 +647,12 @@ export const TOOLS = [
         },
         note: str('Check purpose shown in queue'),
         images: num('Last PNG count (default 2, max 4)'),
+        resultMode: {
+          type: 'string',
+          enum: ['compact', 'acceptance', 'full'],
+          description:
+            'compact (default): exact receipts, scenario/RCON, requested PNGs; acceptance: logs/world for checks; full: all files. Failures retain full diagnostics.',
+        },
       },
     },
     handler: packClient,
@@ -651,6 +684,12 @@ export const TOOLS = [
         wait: num('Wait seconds (0: return id immediately)'),
         until: str('with wait: also Return on progress regex match'),
         images: num('client: Last PNG count (default 2, max 4)'),
+        resultMode: {
+          type: 'string',
+          enum: ['compact', 'acceptance', 'full'],
+          description:
+            'compact (default): exact receipts, scenario/RCON, requested PNGs; acceptance: logs/world for checks; full: all files. Failures retain full diagnostics.',
+        },
         commands: {
           type: 'array',
           items: { type: 'string' },
@@ -725,7 +764,7 @@ export const TOOLS = [
   {
     name: 'stand_wait',
     description:
-      'Long-poll stand job until completion, until progress regex or timeout. Returns queue/state/new stage lines; completion adds summary/PNGs and local logs in ~/.cache/tfc-plans/stand-queue/<id>. One call, no polling; shell timeout 1800.',
+      'Long-poll stand job until completion, until progress regex or timeout. Returns queue/state/new stage lines; completion fetches compact receipts/summary/requested PNGs by default; repeat with resultMode=full for all logs/world, or acceptance for needs of checks. Failed jobs retain full diagnostics. One call, no polling; shell timeout 1800.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -734,12 +773,24 @@ export const TOOLS = [
         since: num('progress seq already seen (from the previous answer)'),
         until: str('Return on progress regex match'),
         images: num('Last PNG count (default 2, max 4)'),
+        resultMode: {
+          type: 'string',
+          enum: ['compact', 'acceptance', 'full'],
+          description:
+            'compact (default): exact receipts, scenario/RCON, requested PNGs; acceptance: logs/world for checks; full: all files. Failures retain full diagnostics.',
+        },
       },
       required: ['id'],
     },
     handler: async (a) =>
       waitAnswer(
-        await waitJob(String(a.id), { timeout: a.timeout ?? 600, since: Number(a.since ?? 0), until: a.until ?? null }),
+        await waitJob(String(a.id), {
+          timeout: a.timeout ?? 600,
+          since: Number(a.since ?? 0),
+          until: a.until ?? null,
+          resultMode: a.resultMode,
+          images: a.images,
+        }),
         a.images,
       ),
   },

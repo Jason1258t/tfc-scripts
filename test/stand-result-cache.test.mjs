@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import readline from 'node:readline';
+import http from 'node:http';
+import * as bridge from '../stand-bridge.mjs';
 import { fileURLToPath } from 'node:url';
 import {
   legacyLogAliases,
@@ -83,7 +85,10 @@ test('rsync compact/failure/acceptance policy and compatibility aliases without 
   const pics = rsync('pics', effectiveResultOptions(success));
   assert.ok(exists(pics, 'screenshots/scene.png'));
   assert.ok(exists(pics, 'menu-01.png'));
-  const acceptance = effectiveResultOptions({ ...success, args: ['--save-world'] });
+  const saved = rsync('saved-compact', effectiveResultOptions({ ...success, args: ['--save-world'], world: '/remote/world' }));
+  assert.equal(exists(saved, 'world/level.dat'), false);
+  assert.equal(exists(saved, 'logs/debug.log'), false);
+  const acceptance = effectiveResultOptions({ ...success, args: ['--save-world'] }, { resultMode: 'acceptance' });
   assert.ok(resultRsyncFilters(acceptance).includes('--include=/kubejs'));
   assert.ok(resultRsyncFilters(acceptance, 'graph').includes('--include=/*/kubejs'));
   assert.ok(resultFileSelected('server/kubejs', acceptance, 'graph'));
@@ -95,8 +100,11 @@ test('rsync compact/failure/acceptance policy and compatibility aliases without 
   assert.equal(text(accepted, 'world/level.dat'), 'save bytes');
   assert.equal(exists(accepted, 'debug.log'), false);
   const failed = rsync('failure', effectiveResultOptions({ ...success, ok: false }, { images: 0 }));
-  assert.equal(text(failed, 'debug.log'), 'verbose debug\n');
-  assert.equal(fs.readlinkSync(path.join(failed, 'debug.log')), 'logs/debug.log');
+  assert.ok(exists(failed, 'result.json'));
+  assert.equal(exists(failed, 'debug.log'), false);
+  assert.equal(exists(failed, 'world/level.dat'), false);
+  assert.equal(exists(failed, 'screenshots/scene.png'), false);
+  assert.equal(effectiveResultOptions({ state: 'cancelled' }, { resultMode: 'metadata' }).resultMode, 'metadata');
   const full = rsync('full', effectiveResultOptions(success, { resultMode: 'full' }));
   const ev = path.join(dir, 'evidence.log');
   copyEvidenceFile(path.join(full, 'latest.log'), ev);
@@ -118,6 +126,8 @@ test('local graph transport keeps exact receipt, compact then explicit full rehy
   put(output, 'result.json', '{"verdict":"passed"}');
   const job = { state: 'done', verdict: 'passed', output },
     target = { kind: 'local', socket: '/tmp/unused', storeRoot: '/tmp/unused' };
+  await pullGraphResult(target, job, dest, effectiveResultOptions(job, { resultMode: 'metadata' }));
+  assert.equal(fs.existsSync(dest), false);
   await pullGraphResult(target, job, dest, effectiveResultOptions(job, { images: 0 }));
   assert.equal(text(dest, 'result.json'), '{"verdict":"passed"}');
   assert.ok(exists(dest, 'server/rcon.txt'));
@@ -129,7 +139,7 @@ test('local graph transport keeps exact receipt, compact then explicit full rehy
   assert.equal(text(dest, 'server/world/level.dat'), 'save bytes');
 });
 
-test('live MCP entrypoint with isolated SSH/rsync fixture uses compact by default and explicit full', async (t) => {
+test('live MCP entrypoint with isolated SSH/rsync fixture uses metadata by default, explicit compact/full', async (t) => {
   const dir = root(t),
     bin = path.join(dir, 'bin'),
     cache = path.join(dir, 'cache'),
@@ -224,7 +234,10 @@ test('live MCP entrypoint with isolated SSH/rsync fixture uses compact by defaul
       name: 'stand_wait',
       arguments: { id, images: 0, ...args },
     });
-  const compact = await wait(id);
+  const metadata = await wait(id);
+  assert.match(metadata.content[0].text, /Только состояние на стенде/);
+  assert.equal(exists(cache, id), false);
+  const compact = await wait(id, { resultMode: 'compact' });
   assert.match(compact.content[0].text, /Компактный комплект/);
   assert.ok(exists(cache, `${id}/result.json`));
   assert.equal(exists(cache, `${id}/debug.log`), false);
@@ -232,7 +245,13 @@ test('live MCP entrypoint with isolated SSH/rsync fixture uses compact by defaul
   await wait(id, { resultMode: 'full' });
   assert.equal(text(cache, `${id}/debug.log`), 'verbose debug\n');
   assert.equal(text(cache, `${id}/world/level.dat`), 'save bytes');
+  await wait(id);
+  assert.equal(text(cache, `${id}/debug.log`), 'verbose debug\n');
   await wait(failId);
+  assert.equal(exists(cache, failId), false);
+  await wait(failId, { resultMode: 'compact' });
+  assert.equal(exists(cache, `${failId}/debug.log`), false);
+  await wait(failId, { resultMode: 'full' });
   assert.equal(text(cache, `${failId}/debug.log`), 'verbose debug\n');
   await wait(pendingId);
   assert.equal(exists(cache, pendingId), false);
@@ -327,4 +346,80 @@ test('chain acceptance cannot PASS with missing required evidence', async (t) =>
   assert.equal(judgeStep(required, dir, job, candidate).ok, false);
   put(dir, 'scenario.json', '{"ok":true,"failures":[]}');
   assert.equal(judgeStep(required, dir, job, candidate).ok, true);
+});
+
+test('bridge list and metadata wait read worker state without fetching any files or finalizing the receipt', async (t) => {
+  const dir = root(t), cache = path.join(dir, 'cache'), socket = path.join(dir, 'bridge.sock');
+  const id = '20260101-120000-0001', remoteId = 'stand-a1234567-0000-4000-8000-0123456789ab';
+  const record = put(cache, `jobs/${id}/job.json`, JSON.stringify({
+    id, standaloneId: remoteId, kind: 'server', state: 'running', sdkSeq: 0, seq: 0,
+  }));
+  const targetFile = put(dir, 'target.json', JSON.stringify({ kind: 'bridge', socket, token: 'a'.repeat(64) }));
+  const restore = { TFC_STAND_TARGET: process.env.TFC_STAND_TARGET, TFC_STAND_RESULTS: process.env.TFC_STAND_RESULTS };
+  process.env.TFC_STAND_TARGET = targetFile;
+  process.env.TFC_STAND_RESULTS = cache;
+  t.after(() => {
+    for (const [k,v] of Object.entries(restore)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  });
+  const called = [];
+  const terminal = { id: remoteId, state: 'done', verdict: 'passed' };
+  const server = http.createServer((req, res) => {
+    called.push(req.url);
+    const reply = req.url === '/bridge/jobs' ? { jobs: [terminal], busy: false }
+      : req.url === '/bridge/health' ? { ready: true }
+      : req.url.startsWith(`/bridge/jobs/${remoteId}/wait?`) ? { job: terminal, reason: 'final', events: [] }
+      : req.url.startsWith(`/bridge/jobs/${remoteId}/log?`) ? { available: true, lines: ['remote proof'] }
+      : null;
+    res.writeHead(reply ? 200 : 400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(reply ?? { error: 'unexpected request' }));
+  });
+  await new Promise((resolve) => server.listen(socket, resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const list = await bridge.listJobs();
+  assert.equal(list.jobs[0].state, 'done');
+  assert.equal(list.jobs[0].remoteVerdict, 'passed');
+  assert.notEqual(list.jobs[0].ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(record)).state, 'running');
+  const waited = await bridge.waitJob(id, { timeout: 0, resultMode: 'metadata' });
+  assert.equal(waited.view.reason, 'final');
+  assert.equal(waited.view.job.remoteVerdict, 'passed');
+  assert.equal(waited.local, null);
+  assert.equal(waited.resultMode, 'metadata');
+  assert.equal(JSON.parse(fs.readFileSync(record)).state, 'running');
+  assert.deepEqual((await bridge.jobLog(id, { source: 'latest' })).lines, ['remote proof']);
+  assert.equal(exists(cache, id), false);
+  assert.equal(called.some((url) => url.includes('/files')), false);
+});
+
+test('server TTL retains records/worlds and only retires exact separately archived old verbose logs', async (t) => {
+  const dir = root(t), jobsRoot = path.join(dir, 'jobs'), archive = path.join(dir, 'archive'), addonRoot = path.join(dir, 'refs');
+  for (const p of [jobsRoot,archive,addonRoot]) fs.mkdirSync(p);
+  const ids = ['eligible','parent','active','young','recent'].map((_,i) => `20260101-120000-001${i}`);
+  const jobs = [];
+  const now = Date.now() + 30*86400_000;
+  for (const [i,id] of ids.entries()) {
+    const d = path.join(jobsRoot,id),result = path.join(d,'standalone/legacy');
+    await fixture(result,id);
+    fs.copyFileSync(path.join(result,'result.json'),path.join(d,'result.json'));
+    fs.copyFileSync(path.join(result,'passport.json'),path.join(d,'passport.json'));
+    put(d,'job.json',JSON.stringify({id}));
+    fs.cpSync(d,path.join(archive,id),{recursive:true,verbatimSymlinks:true});
+    const state = i === 2 ? 'queued':'done';
+    jobs.push({ id,state,result,endedAt: new Date(i === 3 ? now : Date.now()).toISOString(),args: i === 2 ? ['--world-job',ids[1]] : [] });
+  }
+  const opts = {root:jobsRoot,archive,jobs,addonRoot,days:14,keep:1,layout:'server',now};
+  const plan = planStandRetention(opts);
+  assert.ok(plan.entries.length > 0);
+  assert.ok(plan.entries.every((e)=>e.id===ids[0]));
+  assert.ok(plan.entries.some((e)=>e.path==='standalone/legacy/logs/debug.log'));
+  assert.equal(exists(jobsRoot,`${ids[0]}/standalone/legacy/logs/debug.log`),true);
+  const applied = await applyStandRetention(opts);
+  assert.ok(applied.removed.length > 0);
+  for(const id of ids) {
+    assert.ok(exists(jobsRoot,`${id}/job.json`));
+    assert.ok(exists(jobsRoot,`${id}/standalone/legacy/world/level.dat`));
+  }
+  const restored = restoreStandRetention({root:jobsRoot,archive,id:ids[0],job:jobs[0],layout:'server'});
+  assert.ok(restored.restored.length > 0);
+  assert.equal(text(jobsRoot,`${ids[0]}/standalone/legacy/logs/debug.log`),'verbose debug\n');
 });

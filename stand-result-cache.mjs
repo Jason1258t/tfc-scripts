@@ -2,8 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const RESULT_MODES = ['compact', 'acceptance', 'full'];
-const FINAL = new Set(['done', 'error', 'cancelled']);
+export const RESULT_MODES = ['metadata', 'compact', 'acceptance', 'full'];
 const CONTRACT = [
   'summary.txt',
   'result.json',
@@ -33,31 +32,22 @@ const ACCEPTANCE_DIRS = ['world', 'kubejs', 'crash-reports', 'crashes'];
 
 export function resultOptions(options = {}) {
   const resultMode = options.resultMode ?? 'compact';
-  if (!RESULT_MODES.includes(resultMode)) throw new Error('resultMode: compact | acceptance | full');
+  if (!RESULT_MODES.includes(resultMode)) throw new Error('resultMode: metadata | compact | acceptance | full');
   return {
     resultMode,
-    images: options.images === undefined || Number(options.images) > 0,
+    images: resultMode !== 'metadata' && (options.images === undefined || Number(options.images) > 0),
   };
 }
 
-/** Unknown/failed results retain all diagnostics. Requesting a saved world is itself an acceptance request. */
-export function effectiveResultOptions(job, options = {}) {
-  const requested = resultOptions(options);
-  if (!FINAL.has(job.state)) return requested;
-  if (
-    job.state !== 'done' ||
-    (job.ok !== true && job.verdict !== 'passed') ||
-    job.ok === false ||
-    (job.verdict !== undefined && job.verdict !== 'passed')
-  )
-    return { resultMode: 'full', images: true };
-  if (requested.resultMode === 'compact' && (job.world || job.args?.includes('--save-world')))
-    return { resultMode: 'acceptance', images: true };
-  if (requested.resultMode !== 'compact') return { ...requested, images: true };
-  return requested;
+/** The result is authoritative on the worker, even after failure or --save-world.
+ * Never silently upgrade a request to a heavier download. A world dependency explicitly asks for acceptance.
+ */
+export function effectiveResultOptions(_job, options = {}) {
+  return resultOptions(options);
 }
 
 function selected(parts, { resultMode, images }) {
+  if (resultMode === 'metadata') return false;
   if (resultMode === 'full') return true;
   const [head, ...rest] = parts;
   if (rest.length === 0 && CONTRACT.includes(head)) return true;
@@ -84,6 +74,7 @@ export function resultFileSelected(name, options, layout = 'legacy') {
 
 /** rsync filters mirror resultFileSelected; no --delete, no unbounded directory wildcard. */
 export function resultRsyncFilters(options, layout = 'legacy') {
+  if (options.resultMode === 'metadata') throw new Error('metadata does not transfer files');
   if (options.resultMode === 'full') return [];
   const include = (prefix) => {
     const names = [...CONTRACT, ...(options.resultMode === 'acceptance' ? ACCEPTANCE : [])];
@@ -146,6 +137,7 @@ export async function legacyLogAliases(out) {
 }
 
 export function resultModeText(mode) {
+  if (mode === 'metadata') return 'Только состояние на стенде; файлы не скачаны. stand_log — журнал, stand_wait с resultMode=compact/acceptance/full — явная загрузка.';
   return mode === 'full'
     ? 'Полный комплект доступных результатов.'
     : `${mode === 'acceptance' ? 'Комплект приёмки' : 'Компактный комплект'}; полный debug.log/мир при наличии: повторите stand_wait с resultMode=full. Журнал на хосте: stand_log.`;
@@ -153,6 +145,7 @@ export function resultModeText(mode) {
 
 /** For local graph transport, do not descend into world/log directories when compact. */
 export function resultDirectorySelected(name, options, layout = 'legacy') {
+  if (options.resultMode === 'metadata') return false;
   if (!name || options.resultMode === 'full') return true;
   const parts = name.split('/');
   if (parts.some((part) => !part || part === '.' || part === '..')) return false;

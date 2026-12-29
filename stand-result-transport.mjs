@@ -54,6 +54,7 @@ async function writeBridgeFile(destination, name, bytes, sha256) {
 
 /** Worker files are individually checked against the bridge listing before writing. */
 export async function fetchBridgeResult(target, id, destination, options, { signal, maxBytes = 1024 ** 3 } = {}) {
+  if (options.resultMode === 'metadata') throw new Error('metadata does not transfer files');
   const token = await bridgeToken(target);
   const base = `/bridge/jobs/${encodeURIComponent(id)}/files`;
   const includeWorld = options.resultMode !== 'compact';
@@ -86,7 +87,7 @@ export async function fetchBridgeResult(target, id, destination, options, { sign
 
 export async function pullGraphResult(target, job, destination, options, { signal } = {}) {
   checkTarget(target);
-  if (!['done', 'error', 'cancelled'].includes(job.state)) return null;
+  if (options.resultMode === 'metadata' || !['done', 'error', 'cancelled'].includes(job.state)) return null;
   await fs.mkdir(destination, { recursive: true });
   if (target.kind === 'bridge') await fetchBridgeResult(target, job.id, destination, options, { signal });
   else if (job.output && target.kind === 'local') {

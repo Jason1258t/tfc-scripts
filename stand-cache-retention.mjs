@@ -103,6 +103,21 @@ function terminalReceipt(dir, id, listed) {
   );
 }
 
+/** Queue layout keeps the job's immutable receipt at jobs/<id>/ but the result may be
+ * at jobs/<id>/standalone/legacy or jobs/<id>/logs. Never resolve a candidate outside
+ * that job root, and never touch foreign/client directories.
+ */
+function payloadPaths(dir, job, layout) {
+  if (layout === 'cache') return PAYLOAD;
+  if (layout !== 'server') throw new Error('Неизвестный layout retention');
+  if (typeof job?.result !== 'string' || !path.isAbsolute(job.result)) return [];
+  const result = path.resolve(job.result);
+  if (!isWithin(dir, result) || maybeStat(result)?.isDirectory() !== true || fs.realpathSync(result) !== result)
+    return [];
+  const relative = path.relative(dir, result);
+  return PAYLOAD.map((file) => path.join(relative, file));
+}
+
 function archiveReceiptsMatch(dir, arch) {
   return ['result.json', 'passport.json'].every((name) => {
     const local = ordinary(dir, name),
@@ -120,10 +135,12 @@ export function planStandRetention({
   addonRoot = cacheDirectory('stand'),
   days = 7,
   keep = 3,
+  layout = 'cache',
   now = Date.now(),
 }) {
   if (!Number.isInteger(days) || days < 1 || !Number.isInteger(keep) || keep < 1)
     throw new Error('days/keep должны быть положительными целыми');
+  if (!['cache', 'server'].includes(layout)) throw new Error('Неизвестный layout retention');
   root = canonicalDir(root);
   archive = canonicalDir(archive);
   if (isWithin(root, archive) || isWithin(archive, root))
@@ -135,7 +152,10 @@ export function planStandRetention({
     .filter((e) => e.isDirectory() && ID.test(e.name))
     .map((e) => ({
       id: e.name,
-      mtime: fs.lstatSync(path.join(root, e.name)).mtimeMs,
+      mtime: Math.max(
+        fs.lstatSync(path.join(root, e.name)).mtimeMs,
+        Date.parse(byId.get(e.name)?.endedAt ?? '') || 0,
+      ),
     }))
     .sort((a, b) => b.id.localeCompare(a.id));
   for (const d of dirs.slice(0, keep)) protectedIds.add(d.id);
@@ -156,7 +176,7 @@ export function planStandRetention({
       skip('young');
       continue;
     }
-    if (!terminalReceipt(dir, id, byId.get(id))) {
+    if ((layout === 'server' && !byId.has(id)) || !terminalReceipt(dir, id, byId.get(id))) {
       skip('unverified-terminal');
       continue;
     }
@@ -165,7 +185,7 @@ export function planStandRetention({
       skip('unverified-archive');
       continue;
     }
-    for (const rel of PAYLOAD) {
+    for (const rel of payloadPaths(dir, byId.get(id), layout)) {
       const file = ordinary(dir, rel),
         copy = ordinary(arch, rel);
       if (!file || !copy) continue;
@@ -195,6 +215,7 @@ export function planStandRetention({
     archive,
     days,
     keep,
+    layout,
     entries,
     skipped,
     bytes: entries.reduce((n, e) => n + e.blocks, 0),
@@ -216,13 +237,16 @@ export async function applyStandRetention(options) {
       arch = path.join(plan.archive, id),
       marker = path.join(dir, MARKER);
     const fresh = options.refreshJobs ? await options.refreshJobs() : options.jobs;
+    const listed = fresh.find((j) => j.id === id);
+    if (plan.layout === 'server' && !listed) continue;
+    const allowed = new Set(payloadPaths(dir, listed, plan.layout));
     if (
       marked(dir) ||
       pins(fresh, options.addonRoot ?? cacheDirectory('stand')).has(id) ||
       !terminalReceipt(
         dir,
         id,
-        fresh.find((j) => j.id === id),
+        listed,
       ) ||
       !archiveReceiptsMatch(dir, arch)
     )
@@ -233,7 +257,7 @@ export async function applyStandRetention(options) {
     if (prior.archive !== plan.archive || prior.version !== 1 || !Array.isArray(prior.files))
       throw new Error(`Другой архив для ${id}`);
     const expected = new Map(prior.files.map((e) => [e.path, e]));
-    for (const e of entries) expected.set(e.path, { path: e.path, sha256: e.sha256, size: e.size });
+    for (const e of entries) if (allowed.has(e.path)) expected.set(e.path, { path: e.path, sha256: e.sha256, size: e.size });
     const temp = path.join(dir, `${MARKER}.${randomUUID()}.tmp`);
     try {
       fs.writeFileSync(temp, JSON.stringify({ ...prior, files: [...expected.values()] }, null, 2), {
@@ -246,6 +270,7 @@ export async function applyStandRetention(options) {
     }
     for (const e of entries) {
       if (marked(dir)) break;
+      if (!allowed.has(e.path)) continue;
       const file = ordinary(dir, e.path),
         copy = ordinary(arch, e.path);
       if (!file || !copy) continue;
@@ -273,7 +298,7 @@ export async function applyStandRetention(options) {
 }
 
 /** An archive is never a hidden fallback for a live result. Restore only on an explicit request. */
-export function restoreStandRetention({ root, id, archive }) {
+export function restoreStandRetention({ root, id, archive, layout = 'cache', job }) {
   if (!ID.test(id)) throw new Error('Неверный id задания');
   root = canonicalDir(root);
   archive = canonicalDir(archive);
@@ -285,8 +310,9 @@ export function restoreStandRetention({ root, id, archive }) {
   if (state.version !== 1 || state.archive !== archive || !Array.isArray(state.files))
     throw new Error('Архив не совпадает с квитанцией');
   const restored = [];
+  const allowed = new Set(payloadPaths(dir, job, layout));
   for (const e of state.files) {
-    if (!PAYLOAD.includes(e.path)) throw new Error('Недопустимый путь квитанции');
+    if (!allowed.has(e.path)) throw new Error('Недопустимый путь квитанции');
     const copy = ordinary(arch, e.path),
       dest = path.join(dir, e.path);
     if (!copy) throw new Error(`Архивный файл отсутствует: ${e.path}`);

@@ -429,7 +429,7 @@ async function standSubmit(a) {
         await waitJob(result.id, {
           timeout: Number(a.wait),
           until: a.until ?? null,
-          resultMode: a.resultMode,
+          resultMode: a.resultMode ?? (Number(a.images) > 0 ? 'compact' : 'metadata'),
           images: a.images,
         }),
         a.images,
@@ -454,7 +454,7 @@ async function standSubmit(a) {
       await waitJob(r.id, {
         timeout: wait,
         until: a.until ?? null,
-        resultMode: a.resultMode,
+        resultMode: a.resultMode ?? (Number(a.images) > 0 ? 'compact' : 'metadata'),
         images: a.images,
       }),
       a.images,
@@ -649,9 +649,9 @@ export const TOOLS = [
         images: num('Last PNG count (default 2, max 4)'),
         resultMode: {
           type: 'string',
-          enum: ['compact', 'acceptance', 'full'],
+          enum: ['metadata', 'compact', 'acceptance', 'full'],
           description:
-            'compact: receipts/RCON/scenario/PNGs (default); acceptance: add check logs and world; full: all. Failures full.',
+            'metadata: no files; compact: receipts/RCON/scenario/PNGs (default); acceptance: add logs/world; full: all. No implicit upgrade.',
         },
       },
     },
@@ -686,9 +686,9 @@ export const TOOLS = [
         images: num('client: Last PNG count (default 2, max 4)'),
         resultMode: {
           type: 'string',
-          enum: ['compact', 'acceptance', 'full'],
+          enum: ['metadata', 'compact', 'acceptance', 'full'],
           description:
-            'compact: receipts/RCON/scenario/PNGs (default); acceptance: add check logs and world; full: all. Failures full.',
+            'metadata: no files (default); compact: receipts/RCON/scenario/PNGs; acceptance: add logs/world; full: all. No implicit upgrade.',
         },
         commands: {
           type: 'array',
@@ -764,7 +764,7 @@ export const TOOLS = [
   {
     name: 'stand_wait',
     description:
-      'Long-poll job to completion, progress regex or timeout; returns status/stages and compact result. Repeat same id with acceptance/full for more evidence. No polling; shell timeout 1800.',
+      'Long-poll job to completion, progress regex or timeout; remote metadata by default, downloads nothing. Same id can explicitly fetch evidence. No polling; shell timeout 1800.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -775,9 +775,9 @@ export const TOOLS = [
         images: num('Last PNG count (default 2, max 4)'),
         resultMode: {
           type: 'string',
-          enum: ['compact', 'acceptance', 'full'],
+          enum: ['metadata', 'compact', 'acceptance', 'full'],
           description:
-            'compact: receipts/RCON/scenario/PNGs (default); acceptance: add check logs and world; full: all. Failures full.',
+            'metadata: no files (default); compact: receipts/RCON/scenario/PNGs; acceptance: add logs/world; full: all. No implicit upgrade.',
         },
       },
       required: ['id'],
@@ -788,7 +788,7 @@ export const TOOLS = [
           timeout: a.timeout ?? 600,
           since: Number(a.since ?? 0),
           until: a.until ?? null,
-          resultMode: a.resultMode,
+          resultMode: a.resultMode ?? (Number(a.images) > 0 ? 'compact' : 'metadata'),
           images: a.images,
         }),
         a.images,
@@ -831,7 +831,7 @@ export const TOOLS = [
   {
     name: 'stand_jobs',
     description:
-      'Stand queue on home-server: what runs now and the last 20 jobs (state, place, who, note). cancel=<id> — cancel a job.',
+      'Stand queue metadata on home-server (no result downloads): state, place, who, note. cancel=<id> — cancel a job.',
     inputSchema: {
       type: 'object',
       properties: {

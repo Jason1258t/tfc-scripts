@@ -69,7 +69,8 @@ function selected(parts, { resultMode, images }) {
   )
     return true;
   if (resultMode !== 'acceptance') return false;
-  if (rest.length === 0 && ACCEPTANCE.includes(head)) return true;
+  // A relative symlink to logs/kubejs is a file in a transport listing, not a directory.
+  if (rest.length === 0 && (ACCEPTANCE.includes(head) || head === 'kubejs')) return true;
   if (head === 'logs' && (rest.join('/') === 'latest.log' || rest[0] === 'kubejs')) return true;
   return ACCEPTANCE_DIRS.includes(head) && rest.length > 0;
 }
@@ -94,7 +95,13 @@ export function resultRsyncFilters(options, layout = 'legacy') {
         ? [`--include=${prefix}*.png`, `--include=${prefix}screenshots/`, `--include=${prefix}screenshots/*.png`]
         : []),
       ...(options.resultMode === 'acceptance'
-        ? [`--include=${prefix}logs/`, `--include=${prefix}logs/latest.log`, `--include=${prefix}logs/kubejs/***`]
+        ? [
+            // GNU rsync's `dir/***` does not match the symlink named dir (openrsync does). Include it explicitly.
+            `--include=${prefix}kubejs`,
+            `--include=${prefix}logs/`,
+            `--include=${prefix}logs/latest.log`,
+            `--include=${prefix}logs/kubejs/***`,
+          ]
         : []),
     ];
   };

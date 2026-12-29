@@ -83,10 +83,15 @@ test('rsync compact/failure/acceptance policy and compatibility aliases without 
   const pics = rsync('pics', effectiveResultOptions(success));
   assert.ok(exists(pics, 'screenshots/scene.png'));
   assert.ok(exists(pics, 'menu-01.png'));
-  const accepted = rsync('acceptance', effectiveResultOptions({ ...success, args: ['--save-world'] }));
+  const acceptance = effectiveResultOptions({ ...success, args: ['--save-world'] });
+  assert.ok(resultRsyncFilters(acceptance).includes('--include=/kubejs'));
+  assert.ok(resultRsyncFilters(acceptance, 'graph').includes('--include=/*/kubejs'));
+  assert.ok(resultFileSelected('server/kubejs', acceptance, 'graph'));
+  const accepted = rsync('acceptance', acceptance);
   assert.equal(text(accepted, 'latest.log'), 'exact latest\n');
   assert.equal(text(accepted, 'logs/latest.log'), 'exact latest\n');
   assert.equal(text(accepted, 'kubejs/server.log'), 'KubeJS log\n');
+  assert.equal(fs.readlinkSync(path.join(accepted, 'kubejs')), 'logs/kubejs');
   assert.equal(text(accepted, 'world/level.dat'), 'save bytes');
   assert.equal(exists(accepted, 'debug.log'), false);
   const failed = rsync('failure', effectiveResultOptions({ ...success, ok: false }, { images: 0 }));

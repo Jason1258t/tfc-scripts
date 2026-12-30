@@ -1,4 +1,7 @@
 /** Доверенная часть хозяина слота. Никаких путей, процессов и полномочий из CLI. */
+import { GUI, verifyPlayerDirectory } from './stand-frontier-passport.mjs';
+import { verifyGuiGrant } from './stand-frontier-control.mjs';
+import { requireControlSdk } from './stand-control-channel.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -24,15 +27,73 @@ function leaseFromQueue(queueRoot) {
   }
 }
 
+// Только владелец подтверждённого слота. Клиенту SSH эта функция не предоставляется.
+export async function runFrontierClient(ref, options, binding) {
+  await requireControlSdk();
+  check(process.platform === 'linux' && binding?.grant?.ref === ref?.sha256 && binding?.slot?.owned() === true);
+  const hooks = clientSupervisor(binding);
+  const { runJob } = await import('@tfc/minecraft-stand/runner');
+  return runJob(ref, { ...options, ...hooks });
+}
+
 // Вызывается в том же процессе, что и runJob. На запрос остановки возвращаем управление backend.
-export function clientSupervisor({ slot, queueRoot, stepId, grant, token, root = controlRoot() }) {
+export function clientSupervisor({ slot, queueRoot, stepId, grant: input, token, checksums, root = controlRoot() }) {
+  const grant = structuredClone(input);
   check(grant?.kind === 'guiA' && grant.approved === true && typeof stepId === 'string' && stepId);
   check(
     ['owned', 'context', 'releaseKeys', 'revokeChannel', 'restored'].every(
       (name) => typeof slot?.[name] === 'function',
     ),
   );
-  return async ({ child, display, java, ref, game, stepId: actual, signal }) => {
+  let verifiedGame,
+    used = false;
+  async function prepareClient({ game, step, ref, signal }) {
+    check(
+      !used &&
+        process.platform === 'linux' &&
+        step.id === stepId &&
+        ref === grant.ref &&
+        step.client?.version === GUI.version &&
+        !step.client.quickPlay &&
+        !step.client.args?.length &&
+        !step.launch?.jvmArgs?.length &&
+        !step.world &&
+        !step.env &&
+        /^[a-f0-9]{64}$/.test(token),
+    );
+    used = true;
+    await requireControlSdk();
+    const guard = () => {
+      signal.throwIfAborted();
+      const lease = leaseFromQueue(queueRoot);
+      check(
+        lease?.id === grant.lease &&
+          lease.job === grant.run &&
+          lease.ref === ref &&
+          lease.actor === grant.actor &&
+          lease.since === grant.generation &&
+          lease.since > 0 &&
+          lease.openedAt >= lease.since &&
+          lease.openedAt <= Date.now() &&
+          !lease.closing &&
+          lease.until >= grant.until &&
+          grant.until > Date.now() &&
+          slot.owned() === true,
+      );
+      const state = slot.context();
+      verifyGuiGrant(grant, state);
+      const [width, height] = step.client.size ?? [1280, 720];
+      check(width === state.width && height === state.height);
+    };
+    guard();
+    await verifyPlayerDirectory(game, checksums, signal);
+    guard();
+    verifiedGame = game;
+    return { player: GUI.player, uuid: GUI.uuid };
+  }
+  async function onClientReady({ child, display, java, ref, game, stepId: actual, signal }) {
+    check(verifiedGame && verifiedGame === game);
+    verifiedGame = undefined;
     check(
       process.platform === 'linux' &&
         actual === stepId &&
@@ -79,7 +140,8 @@ export function clientSupervisor({ slot, queueRoot, stepId, grant, token, root =
       throw new Error('Окно клиента прервано');
     }
     return close;
-  };
+  }
+  return { prepareClient, onClientReady };
 }
 
 function checkServer(game) {

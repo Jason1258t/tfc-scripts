@@ -7,6 +7,7 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { guiProfile, recoveryProfile, visitorMarker } from '../stand-frontier-control.mjs';
+import { GUI, readPlayerList, verifyFiles } from '../stand-frontier-passport.mjs';
 import { controlCommand } from '../stand-control-channel.mjs';
 
 const sdk = await import('@tfc/minecraft-stand/scoped-control').catch(() => null);
@@ -26,8 +27,9 @@ function fixture(t, kind) {
     lease: 'session',
     until: Date.now() + 30000,
     permit: randomUUID(),
-    guiManifest: 'b'.repeat(64),
-    jar: 'c'.repeat(64),
+    guiManifest: GUI.guiManifest,
+    jar: GUI.jar,
+    passport: GUI.passport,
     diskAccepted: true,
     approved: true,
   };
@@ -160,6 +162,11 @@ test('Отправитель, локальный SSH-дубль и закрыт�
   const c = sdk.openControl(f);
   const { serveControl } = await import('@tfc/minecraft-stand/scoped-socket');
   const token = randomBytes(32).toString('hex');
+  fs.mkdirSync(path.join(f.root, '.config/tfc'), { recursive: true });
+  fs.writeFileSync(
+    path.join(f.root, '.config/tfc/minecraft-stand-target.json'),
+    JSON.stringify({ kind: 'ssh', host: 'fixture.invalid' }),
+  );
   const socketRoot = path.join(f.root, '.local/state/tfc/frontier');
   fs.mkdirSync(socketRoot, { recursive: true, mode: 0o700 });
   const stop = await serveControl(socketRoot, c, 'operator', token);
@@ -175,7 +182,7 @@ process.exit(r.status??4);`,
     const run = async (cmd) =>
       JSON.parse(
         (
-          await promisify(execFile)(process.execPath, ['stand-queue-remote.mjs', 'control', JSON.stringify(cmd)], {
+          await promisify(execFile)(process.execPath, ['stand-control-only.mjs', JSON.stringify(cmd)], {
             env: { HOME: f.root, PATH: f.root, TFC_STAND_CONTROL_TOKEN: token },
           })
         ).stdout,
@@ -478,4 +485,45 @@ test('Две полные выборки latest, все 18 id и отказ пр
   write([...after, 'ASSERTFAIL']);
   await assert.rejects(save('failed', after));
   assert.match(fs.readFileSync(path.join(f.root, run + '-failed-latest.txt'), 'utf8'), /ASSERTFAIL/);
+});
+
+test('Профиль A требует паспорт и полный перечень ae80caf6', async (t) => {
+  const { verifyGuiGrant } = await import('../stand-frontier-control.mjs');
+  const { clientSupervisor } = await import('../stand-frontier-supervisor.mjs');
+  const f = fixture(t, 'guiA');
+  verifyGuiGrant(f.grant, f.state);
+  for (const field of ['guiManifest', 'jar', 'passport'])
+    assert.throws(() => verifyGuiGrant({ ...f.grant, [field]: 'e'.repeat(64) }, f.state));
+  const owner = clientSupervisor({
+    ...f,
+    slot: { ...f.host, revokeChannel: assert.fail, restored: assert.fail },
+    stepId: 'client',
+  });
+  await assert.rejects(owner.onClientReady({ game: f.root }));
+  assert.throws(() => readPlayerList(Buffer.from('неполный список')));
+  if (process.env.TFC_TEST_PLAYER_LIST) {
+    const bytes = fs.readFileSync(process.env.TFC_TEST_PLAYER_LIST);
+    assert.equal(readPlayerList(bytes).size, 2644);
+    bytes[0] ^= 1;
+    assert.throws(() => readPlayerList(bytes));
+  }
+});
+
+test('До запуска отклоняются другие байты, ссылки и лишние файлы', async (t) => {
+  const root = fs.realpathSync(fixture(t, 'guiA').root);
+  for (const dir of ['mods', 'kubejs', 'config/ftbquests/quests'])
+    fs.mkdirSync(path.join(root, dir), { recursive: true });
+  const file = path.join(root, 'mods/a.jar');
+  fs.writeFileSync(file, 'abc');
+  const list = new Map([['mods/a.jar', 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad']]);
+  await verifyFiles(root, list);
+  fs.writeFileSync(path.join(root, 'mods/devtest.jar'), 'abc');
+  await assert.rejects(verifyFiles(root, list));
+  fs.unlinkSync(path.join(root, 'mods/devtest.jar'));
+  fs.writeFileSync(file, 'changed');
+  await assert.rejects(verifyFiles(root, list));
+  fs.renameSync(file, path.join(root, 'target'));
+  fs.writeFileSync(path.join(root, 'target'), 'abc');
+  fs.symlinkSync(path.join(root, 'target'), file);
+  await assert.rejects(verifyFiles(root, list));
 });

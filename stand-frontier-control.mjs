@@ -1,5 +1,6 @@
 /** Политика Frontier для частного супервизора. Сведения о процессах и события поступают только от него. */
 import { createHash } from 'node:crypto';
+import { GUI } from './stand-frontier-passport.mjs';
 import { digest } from '@tfc/minecraft-stand/passport';
 
 const SNAPSHOT = '283e8d5ce472bfddc661acf3f578a41609c4e33fc132500b810df41dc1fe3029';
@@ -53,44 +54,50 @@ function guiInput(input, width, height) {
     );
 }
 
+export function verifyGuiGrant(grant, s) {
+  isolated(grant, s);
+  check(
+    grant.approved === true &&
+      grant.kind === 'guiA' &&
+      grant.guiManifest === GUI.guiManifest &&
+      grant.jar === GUI.jar &&
+      grant.passport === GUI.passport &&
+      s.guiManifest === GUI.guiManifest &&
+      s.peerManifest === GUI.guiManifest &&
+      s.jar === GUI.jar &&
+      s.mode === 'survival' &&
+      s.op === false &&
+      s.commands === false &&
+      s.devtest === false &&
+      s.guide === 'GUIDE01' &&
+      s.a === A &&
+      s.b === B &&
+      s.hostA &&
+      s.hostB &&
+      s.hostA !== s.hostB &&
+      s.dotReady === true &&
+      s.channelPrivate === true &&
+      s.channelUntil <= grant.until &&
+      s.channelUntil > Date.now() &&
+      digest(s.allowed) === digest([A, B]) &&
+      Number.isInteger(s.width) &&
+      s.width > 0 &&
+      s.width <= 3840 &&
+      Number.isInteger(s.height) &&
+      s.height > 0 &&
+      s.height <= 2160,
+  );
+}
+
 export function guiProfile() {
   let grant, identity;
   function verify(host) {
     const s = host.context();
-    isolated(grant, s);
+    verifyGuiGrant(grant, s);
     check(
-      s.mode === 'survival' &&
-        s.op === false &&
-        s.commands === false &&
-        s.devtest === false &&
-        s.guide === 'GUIDE01' &&
-        // Прежний профиль отозван. Паспорт и игровой JAR назначает доверенная сторона при выдаче.
-        /^[a-f0-9]{64}$/.test(grant.guiManifest) &&
-        !grant.guiManifest.startsWith('46b0f2a8') &&
-        s.guiManifest === grant.guiManifest &&
-        s.peerManifest === grant.guiManifest &&
-        /^[a-f0-9]{64}$/.test(grant.jar) &&
-        s.jar === grant.jar &&
-        s.jar !== '966a4623849f29cce032150a860703e40c0690c19b1f53bcb1969011732b8794' &&
-        s.a === A &&
-        s.b === B &&
-        s.hostA !== s.hostB &&
-        s.hostA &&
-        s.hostB &&
-        s.dotReady === true &&
-        s.xvfbPrivate === true &&
+      s.xvfbPrivate === true &&
         s.gameOnly === true &&
         s.aReady === true &&
-        s.channelPrivate === true &&
-        s.channelUntil <= grant.until &&
-        s.channelUntil > Date.now() &&
-        digest(s.allowed) === digest([A, B]) &&
-        Number.isInteger(s.width) &&
-        s.width > 0 &&
-        s.width <= 3840 &&
-        Number.isInteger(s.height) &&
-        s.height > 0 &&
-        s.height <= 2160 &&
         s.displayId &&
         host.client.current() &&
         digest([s.displayId, host.client.identity, s.width, s.height]) === identity,

@@ -2,7 +2,7 @@ import { installedIdentity } from '@tfc/minecraft-stand/identity';
 
 export async function requireControlSdk() {
   const sdk = await installedIdentity();
-  if (sdk.version !== '0.14.1' || sdk.sha256 !== 'f434b715fa57a8129b9c127f77ebf43349669921678a46e7b830a0325228d835')
+  if (sdk.version !== '0.14.1' || sdk.sha256 !== 'b6763b73f066153ee4073e90d0179fe649b666469209bfcd6560d74ac2487e7d')
     throw new Error('unsupported: нет проверенного SDK управления');
 }
 

@@ -6,7 +6,8 @@ import path from 'node:path';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { guiProfile, recoveryProfile } from '../stand-frontier-control.mjs';
+import { guiProfile, recoveryProfile, visitorMarker } from '../stand-frontier-control.mjs';
+import { GUI, readPlayerList, verifyFiles } from '../stand-frontier-passport.mjs';
 import { controlCommand } from '../stand-control-channel.mjs';
 
 const sdk = await import('@tfc/minecraft-stand/scoped-control').catch(() => null);
@@ -26,6 +27,9 @@ function fixture(t, kind) {
     lease: 'session',
     until: Date.now() + 30000,
     permit: randomUUID(),
+    guiManifest: GUI.guiManifest,
+    jar: GUI.jar,
+    passport: GUI.passport,
     diskAccepted: true,
     approved: true,
   };
@@ -46,7 +50,9 @@ function fixture(t, kind) {
     commands: false,
     devtest: false,
     guide: 'GUIDE01',
-    jar: '966a4623849f29cce032150a860703e40c0690c19b1f53bcb1969011732b8794',
+    guiManifest: grant.guiManifest,
+    peerManifest: grant.guiManifest,
+    jar: grant.jar,
     a: A,
     b: B,
     hostA: 'linux',
@@ -68,7 +74,7 @@ function fixture(t, kind) {
       id: grant.lease,
       job: grant.run,
       actor: grant.actor,
-      generation: 3,
+      since: 3,
       ref: grant.ref,
       openedAt: Date.now(),
       until: grant.until,
@@ -101,10 +107,26 @@ test('Нет команд ОС или PID через интерфейс опер
     assert.throws(() => controlCommand({ run: 'r', lease: 'l', generation: 1, seq: 1, ...bad }));
 });
 
+test('Старый профиль и старый JAR отклоняются даже при совпадении с прежним допуском', { skip: !sdk }, (t) => {
+  for (const patch of [
+    { guiManifest: '46b0f2a8' + 'a'.repeat(56) },
+    { jar: '966a4623849f29cce032150a860703e40c0690c19b1f53bcb1969011732b8794' },
+  ]) {
+    const f = fixture(t, 'guiA');
+    Object.assign(f.grant, patch);
+    Object.assign(f.state, patch, { peerManifest: f.grant.guiManifest });
+    assert.throws(() => sdk.openControl({ ...f, preflight: true }));
+    assert.deepEqual(fs.readdirSync(f.root), []);
+  }
+});
+
 test('GUI A ограничен двумя профилями и игрой, отпускание клавиш обязательно', { skip: !sdk }, async (t) => {
   const f = fixture(t, 'guiA');
   for (const patch of [
     { hostB: 'linux' },
+    { peerManifest: 'a'.repeat(64) },
+    { guiManifest: null },
+    { jar: 'd'.repeat(64) },
     { op: true },
     { allowed: [A, B, randomUUID()] },
     { memoryReserved: false },
@@ -140,21 +162,28 @@ test('Отправитель, локальный SSH-дубль и закрыт�
   const c = sdk.openControl(f);
   const { serveControl } = await import('@tfc/minecraft-stand/scoped-socket');
   const token = randomBytes(32).toString('hex');
-  const stop = await serveControl(f.root, c, 'operator', token);
+  fs.mkdirSync(path.join(f.root, '.config/tfc'), { recursive: true });
+  fs.writeFileSync(
+    path.join(f.root, '.config/tfc/minecraft-stand-target.json'),
+    JSON.stringify({ kind: 'ssh', host: 'fixture.invalid' }),
+  );
+  const socketRoot = path.join(f.root, '.local/state/tfc/frontier');
+  fs.mkdirSync(socketRoot, { recursive: true, mode: 0o700 });
+  const stop = await serveControl(socketRoot, c, 'operator', token);
   try {
     fs.writeFileSync(
       path.join(f.root, 'ssh'),
       `#!${process.execPath}
-if(!process.argv.at(-1).endsWith("'control'") || process.argv.join(' ').includes(process.env.TFC_STAND_CONTROL_TOKEN))process.exit(4);
-const r=require('node:child_process').spawnSync(process.execPath,['stand-queue.mjs','control'],{stdio:'inherit'});
+if(!process.argv.at(-1).includes('/0.2.4/node_modules/@tfc/scripts/stand-control-source.mjs') || !process.argv.at(-1).endsWith("'control'") || process.env.TFC_STAND_CONTROL_TOKEN || process.argv.join(' ').includes('${token}'))process.exit(4);
+const r=require('node:child_process').spawnSync(process.execPath,['stand-control-source.mjs','control'],{stdio:'inherit'});
 process.exit(r.status??4);`,
       { mode: 0o700 },
     );
     const run = async (cmd) =>
       JSON.parse(
         (
-          await promisify(execFile)(process.execPath, ['stand-queue-remote.mjs', 'control', JSON.stringify(cmd)], {
-            env: { HOME: f.root, PATH: f.root, TFC_STAND_CONTROL_ROOT: f.root, TFC_STAND_CONTROL_TOKEN: token },
+          await promisify(execFile)(process.execPath, ['stand-control-only.mjs', JSON.stringify(cmd)], {
+            env: { HOME: f.root, PATH: f.root, TFC_STAND_CONTROL_TOKEN: token },
           })
         ).stdout,
       );
@@ -180,12 +209,11 @@ function recovery(t) {
   const proc = randomUUID(),
     after = randomUUID(),
     trader = randomUUID(),
-    marker = 'frontier:visitor/' + randomUUID();
-  const cohort = Array.from(
-    { length: 6 },
-    (_, i) =>
-      `id=${i ? randomUUID() : trader} marker=${i ? 'frontier:visitor/' + randomUUID() : marker} stall=${i < 3 ? 'BlockPos{x=' + i + ', y=1, z=2}' : 'null'} leave=32000`,
-  );
+    marker = visitorMarker(trader);
+  const cohort = Array.from({ length: 6 }, (_, i) => {
+    const id = i ? randomUUID() : trader;
+    return `id=${id} marker=${visitorMarker(id)} stall=${i < 3 ? 'BlockPos{x=' + i + ', y=1, z=2}' : 'null'} leave=32000`;
+  });
   const out = (rows) => rows.map((x) => 'FRONTIER VISIT18 ' + x);
   const steps = {
     load: ['load fixtureTickets=1 tick=1'],
@@ -235,7 +263,35 @@ test('Запрет чужой JVM и отсутствие предварител
   assert.throws(() => sdk.openControl(f));
   assert.deepEqual(fs.readdirSync(f.root), []);
 });
+test('Маркер сохранённого билета 075d совпадает с паспортом', () => {
+  assert.equal(
+    visitorMarker('752d1e6b-1f0e-4ecc-894e-4e26fe889273'),
+    'frontier:visitor/88fead8f-977c-33ce-8c5c-2966a3903cc3',
+  );
+});
 if (sdk && probe) {
+  for (const bad of ['marker', 'tick', 'stall', 'seed'])
+    test('Отклонение до checkpoint · ' + bad, async (t) => {
+      const f = recovery(t),
+        c = sdk.openControl(f);
+      if (bad === 'tick') f.steps.baseline[0] = 'baseline npc=0 tick=1';
+      if (bad === 'stall') f.steps.six[1] = f.steps.six[1].replace('x=1', 'x=0');
+      if (bad === 'marker')
+        f.steps.six[0] = f.steps.six[0].replace(/marker=\S+/, 'marker=' + visitorMarker(randomUUID()));
+      if (bad === 'seed') {
+        const id = '752d1e6b-1f0e-4ecc-894e-4e26fe889273';
+        f.steps.six[0] = f.steps.six[0].replace(/^id=\S+ marker=\S+/, 'id=' + id + ' marker=' + visitorMarker(id));
+      }
+      f.steps.checkpoint.splice(0, 6, ...f.steps.six.slice(0, 6));
+      f.steps.checkpoint[7] = f.steps.checkpoint[7].replace(
+        /target=\S+/,
+        'target=' + f.steps.six[0].split(' ')[0].slice(3),
+      );
+      await assert.rejects(c.request('operator', f.command('prepare')));
+      await c.close();
+      assert.deepEqual(f.events, ['stop']);
+    });
+
   test('Шесть NPC, одна точка вмешательства, восстановление и 200 тиков на синтетике', async (t) => {
     const f = recovery(t),
       c = sdk.openControl(f);
@@ -296,4 +352,178 @@ if (sdk && probe) {
 test('Отсутствие интеграции хоста возвращает unsupported до расхода допуска', async () => {
   const { attachFrontierControl } = await import('../stand-frontier-host.mjs');
   await assert.rejects(attachFrontierControl({ owner: {}, preflight: true }), /unsupported/);
+});
+
+test(
+  'Дочерняя Java без игры, обмен до checkpoint и штатный выход',
+  { skip: !sdk || !probe || !process.env.TFC_TEST_JAVA },
+  async (t) => {
+    const { spawn } = await import('node:child_process');
+    const { once } = await import('node:events');
+    const { visitResponse } = await import('../stand-frontier-host.mjs');
+    const { superviseDisposable } = await import('../stand-frontier-supervisor.mjs');
+    const { requestControl } = await import('@tfc/minecraft-stand/scoped-socket');
+    const f = recovery(t);
+    const game = fs.realpathSync(f.root);
+    fs.mkdirSync(path.join(game, 'world'));
+    fs.writeFileSync(
+      path.join(game, 'server.properties'),
+      'server-ip=127.0.0.1\nlevel-name=world\nenable-query=false\nenable-rcon=false\n',
+    );
+    const actions = ['load', 'baseline', 'six', 'checkpoint'];
+    for (const name of actions) fs.writeFileSync(path.join(game, name), f.steps[name].join('\n'));
+    fs.writeFileSync(
+      path.join(game, 'Fixture.java'),
+      `
+import java.io.*;
+import java.nio.file.*;
+class Fixture {
+  public static void main(String[] args) throws Exception {
+    Files.createDirectory(Path.of("logs"));
+    BufferedReader input = new BufferedReader(new InputStreamReader(System.in));
+    for (String action : new String[]{"load","baseline","six","checkpoint"}) {
+      String command = input.readLine();
+      if ("stop".equals(command)) return;
+      if (!("frontier-visits18 "+action).equals(command)) throw new IOException();
+      for (String row : Files.readAllLines(Path.of(action))) {
+        String line="[test] [Server thread/INFO] [STDOUT/]: [frontier.devtest.VisitProbe18:fixture:1]: FRONTIER VISIT18 "+row;
+        Files.writeString(Path.of("logs/latest.log"),line+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND);
+        System.out.println(line);
+      }
+    }
+    if (!"stop".equals(input.readLine())) throw new IOException();
+  }
+}`,
+    );
+    const child = spawn(
+      process.env.TFC_TEST_JAVA,
+      ['-Djava.awt.headless=true', '-Dfrontier.visit18.disposable=true', 'Fixture.java'],
+      { cwd: game, env: { LANG: 'C', HOME: game }, stdio: ['pipe', 'pipe', 'inherit'] },
+    );
+    const ended = once(child, 'close');
+    await once(child, 'spawn');
+    try {
+      const handle = sdk.ownedJvm(child);
+      assert.ok(handle.current());
+      const slot = {
+        ...f.host,
+        filesReleased: () => !handle.current(),
+        restored: () => true,
+        waitTicks: assert.fail,
+        waitForChunk: (x, z) => x === 200 && z === 200,
+        checkCohort: assert.fail,
+        checkNpcFiles: assert.fail,
+        restartSameWorldWithoutProperty: assert.fail,
+      };
+      const token = randomBytes(32).toString('hex');
+      const config = { slot, child, game, disk: f.host.disk, grant: f.grant, token, root: game };
+      if (process.platform === 'linux') {
+        const pre = () => superviseDisposable({ ...config, preflight: true });
+        await assert.rejects(superviseDisposable({ ...config, preflight: true, game: path.join(game, 'world') }));
+        assert.equal((await pre()).supported, true);
+        assert.equal(fs.existsSync(path.join(game, 'slot.lock')), false);
+        const close = await superviseDisposable(config);
+        try {
+          await assert.rejects(requestControl(game, f.command('interrupt'), token));
+          const first = await requestControl(game, f.command('prepare'), token);
+          assert.equal(first.value.identity.pid, child.pid);
+          const checkpoint = fs.readFileSync(path.join(game, f.grant.run + '-checkpoint-latest.txt'), 'utf8');
+          assert.equal(checkpoint.trim().split('\n').length, 17);
+          assert.equal(checkpoint.match(/VISIT18 id=/g).length, 12);
+          assert.equal(first.value.cohort.length, 6);
+          assert.deepEqual(await requestControl(game, f.command('status'), token), first);
+          await assert.rejects(requestControl(game, f.command('prepare'), token));
+          await requestControl(game, f.command('stop', 2), token);
+        } finally {
+          await close();
+        }
+      } else {
+        await assert.rejects(superviseDisposable(config), /unsupported/);
+        await assert.rejects(visitResponse(child, handle, 'shell'));
+        for (const action of actions)
+          assert.deepEqual(
+            await visitResponse(child, handle, action),
+            f.steps[action].map((row) => 'FRONTIER VISIT18 ' + row),
+          );
+        child.stdin.end('stop\n');
+      }
+      assert.deepEqual(await ended, [0, null]);
+      assert.equal(handle.current(), false);
+    } finally {
+      if (child.stdin.writable) child.stdin.end('stop\n');
+      await ended;
+    }
+  },
+);
+
+test('Две полные выборки latest, все 18 id и отказ при ASSERTFAIL или повторной записи', { skip: !sdk }, async (t) => {
+  const { saveVisitLog } = await import('../stand-frontier-host.mjs');
+  const f = recovery(t),
+    run = f.grant.run;
+  const logs = path.join(f.root, 'logs');
+  fs.mkdirSync(logs);
+  const records = Object.values(f.steps)
+    .flat()
+    .map((x) => 'FRONTIER VISIT18 ' + x);
+  const write = (rows) =>
+    fs.writeFileSync(
+      path.join(logs, 'latest.log'),
+      rows
+        .map((x) => '[test] [Server thread/INFO] [STDOUT/]: [frontier.devtest.VisitProbe18:fixture:1]: ' + x)
+        .join('\n') + '\n',
+    );
+  write(records);
+  const save = (phase, rows) => saveVisitLog(f.root, f.root, run, phase, rows);
+  await save('first', records);
+  const primary = fs.readFileSync(path.join(f.root, run + '-first-latest.txt'), 'utf8');
+  assert.equal(primary.match(/VISIT18 id=/g).length, 18);
+  assert.equal(primary.trim().split('\n').length, 25);
+  await assert.rejects(save('first', records));
+  const after = (await f.host.recoveries()).rows;
+  write(after);
+  await save('second', after);
+  write([...after, 'ASSERTFAIL']);
+  await assert.rejects(save('failed', after));
+  assert.match(fs.readFileSync(path.join(f.root, run + '-failed-latest.txt'), 'utf8'), /ASSERTFAIL/);
+});
+
+test('Профиль A требует паспорт и полный перечень ae80caf6', async (t) => {
+  const { verifyGuiGrant } = await import('../stand-frontier-control.mjs');
+  const { clientSupervisor } = await import('../stand-frontier-supervisor.mjs');
+  const f = fixture(t, 'guiA');
+  verifyGuiGrant(f.grant, f.state);
+  for (const field of ['guiManifest', 'jar', 'passport'])
+    assert.throws(() => verifyGuiGrant({ ...f.grant, [field]: 'e'.repeat(64) }, f.state));
+  const owner = clientSupervisor({
+    ...f,
+    slot: { ...f.host, revokeChannel: assert.fail, restored: assert.fail },
+    stepId: 'client',
+  });
+  await assert.rejects(owner.onClientReady({ game: f.root }));
+  assert.throws(() => readPlayerList(Buffer.from('неполный список')));
+  if (process.env.TFC_TEST_PLAYER_LIST) {
+    const bytes = fs.readFileSync(process.env.TFC_TEST_PLAYER_LIST);
+    assert.equal(readPlayerList(bytes).size, 2644);
+    bytes[0] ^= 1;
+    assert.throws(() => readPlayerList(bytes));
+  }
+});
+
+test('До запуска отклоняются другие байты, ссылки и лишние файлы', async (t) => {
+  const root = fs.realpathSync(fixture(t, 'guiA').root);
+  for (const dir of ['mods', 'kubejs', 'config/ftbquests/quests'])
+    fs.mkdirSync(path.join(root, dir), { recursive: true });
+  const file = path.join(root, 'mods/a.jar');
+  fs.writeFileSync(file, 'abc');
+  const list = new Map([['mods/a.jar', 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad']]);
+  await verifyFiles(root, list);
+  fs.writeFileSync(path.join(root, 'mods/devtest.jar'), 'abc');
+  await assert.rejects(verifyFiles(root, list));
+  fs.unlinkSync(path.join(root, 'mods/devtest.jar'));
+  fs.writeFileSync(file, 'changed');
+  await assert.rejects(verifyFiles(root, list));
+  fs.renameSync(file, path.join(root, 'target'));
+  fs.writeFileSync(path.join(root, 'target'), 'abc');
+  fs.symlinkSync(path.join(root, 'target'), file);
+  await assert.rejects(verifyFiles(root, list));
 });

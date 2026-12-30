@@ -1,5 +1,6 @@
 /** Подключение только внутри частного супервизора, создавшего процессы. CLI не создаёт исполнителя. */
 import fs from 'node:fs';
+import { requireControlSdk } from './stand-control-channel.mjs';
 import path from 'node:path';
 import { guiProfile, recoveryProfile } from './stand-frontier-control.mjs';
 
@@ -17,7 +18,83 @@ function directory(game) {
   return key(game) + '/' + key(world);
 }
 
-function bindServer(owner, ownedJvm) {
+// Подписка существует до записи команды, в ответ принимается только stdout данной JVM.
+export async function visitResponse(current, child, action) {
+  requireHost(['load', 'baseline', 'six', 'checkpoint', 'interrupt', 'recovered'].includes(action) && child.current());
+  const stream = current.stdout;
+  const rows = [];
+  let partial = '';
+  return new Promise((resolve, reject) => {
+    const done = (ok) => {
+      clearTimeout(timer);
+      stream.off('data', read);
+      stream.off('end', fail);
+      current.stdin.off('error', fail);
+      if (ok) resolve(rows);
+      else reject(new Error('Не получено полное подтверждение JVM'));
+    };
+    const fail = () => done(false);
+    const read = (data) => {
+      partial += data.toString('utf8');
+      if (partial.length > 262144) return fail();
+      const parts = partial.split(/\r?\n/);
+      partial = parts.pop();
+      let complete = false;
+      for (const line of parts) {
+        if (line.includes('ASSERTFAIL')) return fail();
+        const match =
+          /^\[[^\]]+\] \[Server thread\/INFO\] \[STDOUT\/\]: \[frontier\.devtest\.VisitProbe18:[^\]]+\]: (FRONTIER VISIT18 .+)$/.exec(
+            line,
+          );
+        if (!match) {
+          if (line.includes('FRONTIER VISIT18')) return fail();
+          continue;
+        }
+        if (complete || rows.length >= 16) return fail();
+        rows.push(match[1]);
+        complete = match[1].startsWith('FRONTIER VISIT18 ' + (action === 'interrupt' ? 'CRASH_READY' : action) + ' ');
+      }
+      if (complete) done(true);
+    };
+    const timer = setTimeout(fail, action === 'interrupt' ? 7900 : 30000);
+    stream.on('data', read);
+    stream.once('end', fail);
+    current.stdin.once('error', fail);
+    current.stdin.write('frontier-visits18 ' + action + '\n');
+  });
+}
+
+// Сохраняем именно строки latest. Квитанцию нельзя собрать из отфильтрованного stdout.
+export async function saveVisitLog(game, root, run, phase, expected) {
+  requireHost(/^[a-f0-9-]{36}$/.test(run) && ['checkpoint', 'first', 'second', 'failed', 'stopped'].includes(phase));
+  const { readBounded } = await import('@tfc/minecraft-stand/artifact-v1');
+  const bytes = await readBounded(game, 'logs/latest.log', 64 * 1024 * 1024);
+  const rows = bytes
+    .toString('utf8')
+    .split(/\r?\n/)
+    .filter((line) => /FRONTIER VISIT18|ASSERTFAIL/.test(line));
+  requireHost(rows.length <= 256 && rows.every((line) => Buffer.byteLength(line) <= 4096));
+  const file = path.join(root, run + '-' + phase + '-latest.txt');
+  const fd = fs.openSync(file, 'wx', 0o600);
+  try {
+    fs.writeFileSync(fd, rows.join('\n') + '\n');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  requireHost(
+    rows.length === expected.length &&
+      rows.every((line, i) => {
+        const matched =
+          /^\[[^\]]+\] \[Server thread\/INFO\] \[STDOUT\/\]: \[frontier\.devtest\.VisitProbe18:[^\]]+\]: (FRONTIER VISIT18 .+)$/.exec(
+            line,
+          );
+        return !line.includes('ASSERTFAIL') && matched && matched[1] === expected[i];
+      }),
+  );
+}
+
+function bindServer(owner, ownedJvm, root, run) {
   const worldIdentity = directory(owner.game);
   let current = owner.child;
   function bind(child, property) {
@@ -34,59 +111,31 @@ function bindServer(owner, ownedJvm) {
   let child = bind(current, true);
   let property = true;
 
-  // Подписка существует до записи команды, в ответ принимается только stdout данной JVM.
+  let expected = [];
   async function probe(action) {
-    requireHost(
-      ['load', 'baseline', 'six', 'checkpoint', 'interrupt', 'recovered'].includes(action) && child.current(),
-    );
-    const stream = current.stdout;
-    const rows = [];
-    let partial = '';
-    return new Promise((resolve, reject) => {
-      const done = (ok) => {
-        clearTimeout(timer);
-        stream.off('data', read);
-        stream.off('end', fail);
-        current.stdin.off('error', fail);
-        if (ok) resolve(rows);
-        else reject(new Error('Не получено полное подтверждение JVM'));
-      };
-      const fail = () => done(false);
-      const read = (data) => {
-        partial += data.toString('utf8');
-        if (partial.length > 262144) return fail();
-        const parts = partial.split(/\r?\n/);
-        partial = parts.pop();
-        let complete = false;
-        for (const line of parts) {
-          if (line.includes('ASSERTFAIL')) return fail();
-          const match =
-            /^\[[^\]]+\] \[Server thread\/INFO\] \[STDOUT\/\]: \[frontier\.devtest\.VisitProbe18:[^\]]+\]: (FRONTIER VISIT18 .+)$/.exec(
-              line,
-            );
-          if (!match) continue;
-          if (complete || rows.length >= 16) return fail();
-          rows.push(match[1]);
-          complete = match[1].startsWith('FRONTIER VISIT18 ' + (action === 'interrupt' ? 'CRASH_READY' : action) + ' ');
-        }
-        if (complete) done(true);
-      };
-      const timer = setTimeout(fail, action === 'interrupt' ? 7900 : 30000);
-      stream.on('data', read);
-      stream.once('end', fail);
-      current.stdin.once('error', fail);
-      current.stdin.write('frontier-visits18 ' + action + '\n');
-    });
+    try {
+      const rows = await visitResponse(current, child, action);
+      expected.push(...rows);
+      if (action === 'checkpoint' || action === 'interrupt')
+        await saveVisitLog(owner.game, root, run, action === 'interrupt' ? 'first' : 'checkpoint', expected);
+      return rows;
+    } catch (e) {
+      await saveVisitLog(owner.game, root, run, 'failed', expected).catch(() => {});
+      throw e;
+    }
   }
   return {
     get child() {
       return child;
     },
     disk: owner.disk,
+    async verifyStopped() {
+      if (expected.length) await saveVisitLog(owner.game, root, run, 'stopped', expected);
+    },
     context: () => ({ ...owner.context(), property, worldIdentity: directory(owner.game) }),
     filesReleased: () => owner.filesReleased(),
     async probe(action, verify) {
-      if (action === 'baseline') await owner.waitForChunk();
+      if (action === 'baseline') requireHost((await owner.waitForChunk(200, 200)) === true);
       verify();
       return probe(action);
     },
@@ -95,15 +144,17 @@ function bindServer(owner, ownedJvm) {
       current = await owner.restartSameWorldWithoutProperty();
       child = bind(current, false);
       property = false;
+      expected = [];
       return child;
     },
     async recoveries(verify) {
-      await owner.waitForChunk();
+      requireHost((await owner.waitForChunk(200, 200)) === true);
       verify();
       const first = await probe('recovered');
       await owner.waitTicks(200);
       verify();
       const second = await probe('recovered');
+      await saveVisitLog(owner.game, root, run, 'second', expected);
       return {
         rows: [...first, ...second],
         filesVerified: await owner.checkNpcFiles(),
@@ -121,6 +172,7 @@ export async function attachFrontierControl({ owner, root, grant, token, preflig
       ['context', 'currentLease', 'owned', 'stop'].every((name) => typeof owner?.[name] === 'function') &&
       ['guiA', 'disposable'].includes(grant?.kind),
   );
+  await requireControlSdk();
   const sdk = await import('@tfc/minecraft-stand/scoped-control').catch(() => null);
   requireHost(sdk);
   const { openControl, ownedJvm } = sdk;
@@ -133,7 +185,9 @@ export async function attachFrontierControl({ owner, root, grant, token, preflig
     owned: () => owner.owned(),
     stop: async () => {
       const handle = gui ? host.client : host.child;
-      return (await owner.stop()) === true && !processAlive(handle.identity);
+      const ok = (await owner.stop()) === true && !processAlive(handle.identity);
+      if (ok && !gui) await host.verifyStopped();
+      return ok;
     },
   };
   if (gui) {
@@ -164,7 +218,7 @@ export async function attachFrontierControl({ owner, root, grant, token, preflig
         'restartSameWorldWithoutProperty',
       ].every((k) => typeof owner[k] === 'function'),
     );
-    Object.defineProperties(host, Object.getOwnPropertyDescriptors(bindServer(owner, ownedJvm)));
+    Object.defineProperties(host, Object.getOwnPropertyDescriptors(bindServer(owner, ownedJvm, root, grant.run)));
   }
   const controller = openControl({ root, grant, profile, host, preflight });
   if (preflight) return controller;

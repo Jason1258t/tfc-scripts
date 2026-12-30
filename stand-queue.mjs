@@ -1041,10 +1041,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
         noPrint: argv.includes('--no-print'),
         noPull: argv.includes('--no-pull'),
       }),
-    control: async () => {
-      const { forwardControl } = await import('./stand-control-channel.mjs');
-      out(await forwardControl(process.stdin, process.env.TFC_STAND_CONTROL_ROOT));
-    },
     runtime: async () => out(await queueRuntime(true)),
     'update-runtime': async () => {
       if (installedFrontend)

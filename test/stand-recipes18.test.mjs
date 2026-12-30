@@ -264,7 +264,7 @@ if (supported) {
     }
     assert.deepEqual(await fs.readdir(local), []);
   });
-  test('CLI и обработчик MCP через изолированный транспорт и настоящий CLI источника', async (t) => {
+  test('Отказ локального источника 0.2.4 и интеграция CLI и MCP при наличии 0.2.3', async (t) => {
     const { root, local, grant, bytes } = await fixture(t);
     const state = path.join(root, '.config/tfc/recipes18');
     await fs.mkdir(state, { recursive: true, mode: 0o700 });
@@ -275,18 +275,25 @@ if (supported) {
       ssh,
       `#!${process.execPath}
 const m=process.argv.at(-1).match(/'recipes18'(?: '([0-9a-f-]+)')?(?: '([0-9a-f]+)')?$/);
-if(!m || !process.argv.at(-1).includes('/stand-recipes18-source.mjs') || process.argv.at(-1).includes('stand-queue.mjs'))process.exit(3);
-const r=require('node:child_process').spawnSync(process.execPath,['stand-recipes18-source.mjs','recipes18',...m.slice(1).filter(Boolean)],{stdio:'inherit'});
+if(!m || !process.argv.at(-1).includes('/0.2.3/node_modules/@tfc/scripts/stand-recipes18-source.mjs') || process.argv.at(-1).includes('stand-queue.mjs'))process.exit(3);
+const r=require('node:child_process').spawnSync(process.execPath,[process.env.TFC_TEST_RECIPE_SOURCE || 'stand-recipes18-source.mjs','recipes18',...m.slice(1).filter(Boolean)],{stdio:'inherit'});
 process.exit(r.status??4);`,
       { mode: 0o700 },
     );
     const env = {
       PATH: root,
       HOME: root,
-
+      TFC_TEST_RECIPE_SOURCE: process.env.TFC_TEST_RECIPE_SOURCE,
       TFC_STAND_RESULTS: local,
     };
     const run = (args) => JSON.parse(execFileSync(process.execPath, args, { env, encoding: 'utf8' }));
+    // Скрипт управления с SDK 0.14.1 не должен сам становиться вторым источником отчёта.
+    assert.throws(() => run(['stand-recipes18-source.mjs', 'recipes18']));
+    if (!env.TFC_TEST_RECIPE_SOURCE) {
+      assert.throws(() => run(['stand-queue-remote.mjs', 'recipes18']));
+      assert.deepEqual(await fs.readdir(state), ['grant.json']);
+      return;
+    }
     assert.equal(run(['stand-queue-remote.mjs', 'recipes18']).maxBytes, 2097152);
     assert.throws(() => run(['stand-recipes18-only.mjs', 'submit', 'server']));
     const got = run(['stand-recipes18-only.mjs', id]);

@@ -77,17 +77,28 @@ function hostAsync(args, { timeoutSec = 120 } = {}) {
     );
     let out = '';
     let err = '';
-    child.stdout.on('data', (d) => (out += d));
-    child.stderr.on('data', (d) => (err += d));
+    const limited = args[0] === 'recipes18';
+    let overflow = false;
+    child.stdout.on('data', (d) => {
+      if (limited && out.length + d.length > 2800000) overflow = true;
+      if (!overflow) out += d;
+    });
+    child.stderr.on('data', (d) => {
+      if (!limited || err.length < 2048) err += d;
+    });
     const t = setTimeout(() => child.kill('SIGTERM'), timeoutSec * 1000);
     child.on('error', reject);
     child.on('close', (code) => {
       clearTimeout(t);
+      if (limited && (overflow || code !== 0))
+        return reject(new Error('unsupported или отказ источника recipes18. Сверьте допуск и тот же ID.'));
+
       if (code !== 0)
         return reject(new Error(`stand-queue ${args[0]} на ${HOST}: ${(err || out).trim() || `код ${code}`}`));
       try {
-        resolve(JSON.parse(out.trim().split('\n').at(-1)));
+        resolve(JSON.parse(limited ? out : out.trim().split('\n').at(-1)));
       } catch {
+        if (limited) return reject(new Error('Не получена квитанция recipes18. Сверьте тот же ID.'));
         reject(
           new Error(
             `stand-queue ${args[0]}: непонятный ответ хоста (${out.length} байт): ${out.slice(0, 200)} … ${out.slice(-200)}`,
@@ -255,6 +266,11 @@ export const updateRuntimeRemote = async ({ wait = true } = {}) => {
     timeoutSec: wait ? 600 : 180,
   });
 };
+export async function recipes18Remote(id) {
+  if (await bridgeConnection()) throw new Error('unsupported: адресное чтение recipes18 требует маршрута очереди TFC');
+  const { receiveRecipes } = await import('./stand-recipes18.mjs');
+  return receiveRecipes(LOCAL, id, hostAsync);
+}
 export const jobLog = async (id, { grep = null, tail = 80, source = 'wrapper', step = null } = {}) =>
   declarationId(id)
     ? logDeclaration(id, { grep, tail, source, step })
@@ -412,6 +428,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const one = (f) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : undefined);
   const without = (list, flags) => list.filter((a, i) => !flags.includes(a) && !flags.includes(list[i - 1]));
   const run = async () => {
+    if (cmd === 'recipes18' && argv.length <= 1) return JSON.stringify(await recipes18Remote(argv[0]));
     if (cmd === 'submit') {
       const [kind, ...rest] = argv;
       const r = await submit(kind, without(rest, ['--note', '--after', '--snapshot', '--runtime']), {
@@ -474,7 +491,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     }
     if (cmd === 'cancel') return JSON.stringify(await cancelJob(argv[0]));
     throw new Error(
-      'команда: submit server|client … | wait <id> [--result-mode metadata|compact|acceptance|full] [--no-images] | list | log <id> | cancel <id> | runtime | update-runtime [--no-wait] | cache-prune --archive <dir> [--apply] | cache-restore <id> --archive <dir>',
+      'команда: submit server|client … | wait <id> [--result-mode metadata|compact|acceptance|full] [--no-images] | recipes18 [id] | list | log <id> | cancel <id> | runtime | update-runtime [--no-wait] | cache-prune --archive <dir> [--apply] | cache-restore <id> --archive <dir>',
     );
   };
   run().then(

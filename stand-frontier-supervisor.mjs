@@ -141,7 +141,7 @@ export async function superviseDisposable({
     context: () => slot.context(),
     currentLease: () => slot.currentLease(),
     waitTicks: (n) => slot.waitTicks(n),
-    waitForChunk: () => slot.waitForChunk(),
+    waitForChunk: (x, z) => slot.waitForChunk(x, z),
     checkCohort: () => slot.checkCohort(),
     checkNpcFiles: () => slot.checkNpcFiles(),
     filesReleased: () => slot.filesReleased(),

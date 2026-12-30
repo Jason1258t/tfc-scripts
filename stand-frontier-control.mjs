@@ -136,7 +136,27 @@ export function guiProfile() {
   };
 }
 
+// Совпадает с VisitorIdentity.marker для контрольной позиции. Идентификаторы seed 075d уже использованы.
+const previous = new Set([
+  '752d1e6b-1f0e-4ecc-894e-4e26fe889273',
+  'ad3c4819-1a2c-4eb3-8562-69377d17fd90',
+  '6f481d10-06a1-45c8-bac9-731bfb3f6352',
+  '5d4f1900-a612-4a48-908e-14241a536895',
+  '05f0f82a-e1b8-4c55-8558-5ee3d915c84c',
+  'f638fbe6-eda9-4fc3-bcbf-79654d3c8322',
+]);
+export function visitorMarker(id) {
+  const pos = (3202n << 38n) | (3207n << 12n) | 200n;
+  const uuid = createHash('md5')
+    .update(`minecraft:overworld|${pos}|00000000-0000-04ae-0000-000000000001|${id}`)
+    .digest();
+  uuid[6] = (uuid[6] & 15) | 48;
+  uuid[8] = (uuid[8] & 63) | 128;
+  return 'frontier:visitor/' + uuid.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
+
 function group(rows) {
+  const stalls = new Set();
   check(rows.length === 6);
   const ids = rows.map((line, i) => {
     const m =
@@ -144,9 +164,11 @@ function group(rows) {
         line,
       );
     check(m && UUID.test(m[1]) && UUID.test(m[2]) && i < 3 === (m[3] !== 'null'));
+    check(!previous.has(m[1]) && visitorMarker(m[1]) === 'frontier:visitor/' + m[2] && +m[4] > 0);
+    if (i < 3) stalls.add(m[3]);
     return { id: m[1], marker: 'frontier:visitor/' + m[2] };
   });
-  check(new Set(ids.map((x) => x.id)).size === 6 && new Set(ids.map((x) => x.marker)).size === 6);
+  check(stalls.size === 3 && new Set(ids.map((x) => x.id)).size === 6 && new Set(ids.map((x) => x.marker)).size === 6);
   return ids;
 }
 
@@ -169,6 +191,7 @@ export function recoveryProfile() {
     child,
     world,
     cohort,
+    npcIds,
     target,
     proc,
     phase = 'prepare',
@@ -238,7 +261,9 @@ export function recoveryProfile() {
         const six = await probe(h, 'six', active);
         check(six.length === 7 && /^six npc=6 traders=3 guests=3 claims=3 players=0 tick=\d+$/.test(six[6]));
         cohort = six.slice(0, 6);
-        target = group(cohort)[0];
+        const groupIds = group(cohort);
+        target = groupIds[0];
+        npcIds = groupIds.map((item) => item.id);
         const saved = await probe(h, 'checkpoint', active);
         const m = /^checkpoint flushed=6 process=([0-9a-f-]+) target=([0-9a-f-]+) tick=\d+$/.exec(saved[7]);
         check(
@@ -248,7 +273,10 @@ export function recoveryProfile() {
             UUID.test(m[1]) &&
             m[2] === target.id,
         );
+        const ticks = [load[0], baseline[0], six[6], saved[7]].map((line) => Number(line.split('tick=')[1]));
+        check(ticks.every(Number.isSafeInteger) && ticks[0] < ticks[1] && ticks[1] <= ticks[2] && ticks[2] <= ticks[3]);
         proc = m[1];
+        check(!npcIds.includes(proc));
         check(saved[6] === `disk rows=6 retiring=0 process=${proc} target=none`);
         phase = 'interrupt';
         return { cohort, proc, target, identity: child.identity, checkpoint: saved[7] };
@@ -296,7 +324,13 @@ export function recoveryProfile() {
       );
       check(
         matches.every(
-          (m) => m && m[1] === target.id && UUID.test(m[2]) && m[2] !== proc && Number.isSafeInteger(+m[3]),
+          (m) =>
+            m &&
+            m[1] === target.id &&
+            UUID.test(m[2]) &&
+            m[2] !== proc &&
+            !npcIds.includes(m[2]) &&
+            Number.isSafeInteger(+m[3]),
         ) &&
           matches[0][2] === matches[1][2] &&
           +matches[1][3] - Number(matches[0][3]) >= 200,

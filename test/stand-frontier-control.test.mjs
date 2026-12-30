@@ -6,7 +6,7 @@ import path from 'node:path';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { guiProfile, recoveryProfile } from '../stand-frontier-control.mjs';
+import { guiProfile, recoveryProfile, visitorMarker } from '../stand-frontier-control.mjs';
 import { controlCommand } from '../stand-control-channel.mjs';
 
 const sdk = await import('@tfc/minecraft-stand/scoped-control').catch(() => null);
@@ -182,12 +182,11 @@ function recovery(t) {
   const proc = randomUUID(),
     after = randomUUID(),
     trader = randomUUID(),
-    marker = 'frontier:visitor/' + randomUUID();
-  const cohort = Array.from(
-    { length: 6 },
-    (_, i) =>
-      `id=${i ? randomUUID() : trader} marker=${i ? 'frontier:visitor/' + randomUUID() : marker} stall=${i < 3 ? 'BlockPos{x=' + i + ', y=1, z=2}' : 'null'} leave=32000`,
-  );
+    marker = visitorMarker(trader);
+  const cohort = Array.from({ length: 6 }, (_, i) => {
+    const id = i ? randomUUID() : trader;
+    return `id=${id} marker=${visitorMarker(id)} stall=${i < 3 ? 'BlockPos{x=' + i + ', y=1, z=2}' : 'null'} leave=32000`;
+  });
   const out = (rows) => rows.map((x) => 'FRONTIER VISIT18 ' + x);
   const steps = {
     load: ['load fixtureTickets=1 tick=1'],
@@ -237,7 +236,35 @@ test('Запрет чужой JVM и отсутствие предварител
   assert.throws(() => sdk.openControl(f));
   assert.deepEqual(fs.readdirSync(f.root), []);
 });
+test('Маркер сохранённого билета 075d совпадает с паспортом', () => {
+  assert.equal(
+    visitorMarker('752d1e6b-1f0e-4ecc-894e-4e26fe889273'),
+    'frontier:visitor/88fead8f-977c-33ce-8c5c-2966a3903cc3',
+  );
+});
 if (sdk && probe) {
+  for (const bad of ['marker', 'tick', 'stall', 'seed'])
+    test('Отклонение до checkpoint · ' + bad, async (t) => {
+      const f = recovery(t),
+        c = sdk.openControl(f);
+      if (bad === 'tick') f.steps.baseline[0] = 'baseline npc=0 tick=1';
+      if (bad === 'stall') f.steps.six[1] = f.steps.six[1].replace('x=1', 'x=0');
+      if (bad === 'marker')
+        f.steps.six[0] = f.steps.six[0].replace(/marker=\S+/, 'marker=' + visitorMarker(randomUUID()));
+      if (bad === 'seed') {
+        const id = '752d1e6b-1f0e-4ecc-894e-4e26fe889273';
+        f.steps.six[0] = f.steps.six[0].replace(/^id=\S+ marker=\S+/, 'id=' + id + ' marker=' + visitorMarker(id));
+      }
+      f.steps.checkpoint.splice(0, 6, ...f.steps.six.slice(0, 6));
+      f.steps.checkpoint[7] = f.steps.checkpoint[7].replace(
+        /target=\S+/,
+        'target=' + f.steps.six[0].split(' ')[0].slice(3),
+      );
+      await assert.rejects(c.request('operator', f.command('prepare')));
+      await c.close();
+      assert.deepEqual(f.events, ['stop']);
+    });
+
   test('Шесть NPC, одна точка вмешательства, восстановление и 200 тиков на синтетике', async (t) => {
     const f = recovery(t),
       c = sdk.openControl(f);
@@ -325,13 +352,17 @@ import java.io.*;
 import java.nio.file.*;
 class Fixture {
   public static void main(String[] args) throws Exception {
+    Files.createDirectory(Path.of("logs"));
     BufferedReader input = new BufferedReader(new InputStreamReader(System.in));
     for (String action : new String[]{"load","baseline","six","checkpoint"}) {
       String command = input.readLine();
       if ("stop".equals(command)) return;
       if (!("frontier-visits18 "+action).equals(command)) throw new IOException();
-      for (String row : Files.readAllLines(Path.of(action)))
-        System.out.println("[test] [Server thread/INFO] [STDOUT/]: [frontier.devtest.VisitProbe18:fixture:1]: FRONTIER VISIT18 "+row);
+      for (String row : Files.readAllLines(Path.of(action))) {
+        String line="[test] [Server thread/INFO] [STDOUT/]: [frontier.devtest.VisitProbe18:fixture:1]: FRONTIER VISIT18 "+row;
+        Files.writeString(Path.of("logs/latest.log"),line+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND);
+        System.out.println(line);
+      }
     }
     if (!"stop".equals(input.readLine())) throw new IOException();
   }
@@ -352,7 +383,7 @@ class Fixture {
         filesReleased: () => !handle.current(),
         restored: () => true,
         waitTicks: assert.fail,
-        waitForChunk: () => {},
+        waitForChunk: (x, z) => x === 200 && z === 200,
         checkCohort: assert.fail,
         checkNpcFiles: assert.fail,
         restartSameWorldWithoutProperty: assert.fail,
@@ -369,6 +400,9 @@ class Fixture {
           await assert.rejects(requestControl(game, f.command('interrupt'), token));
           const first = await requestControl(game, f.command('prepare'), token);
           assert.equal(first.value.identity.pid, child.pid);
+          const checkpoint = fs.readFileSync(path.join(game, f.grant.run + '-checkpoint-latest.txt'), 'utf8');
+          assert.equal(checkpoint.trim().split('\n').length, 17);
+          assert.equal(checkpoint.match(/VISIT18 id=/g).length, 12);
           assert.equal(first.value.cohort.length, 6);
           assert.deepEqual(await requestControl(game, f.command('status'), token), first);
           await assert.rejects(requestControl(game, f.command('prepare'), token));
@@ -394,3 +428,34 @@ class Fixture {
     }
   },
 );
+
+test('Две полные выборки latest, все 18 id и отказ при ASSERTFAIL или повторной записи', { skip: !sdk }, async (t) => {
+  const { saveVisitLog } = await import('../stand-frontier-host.mjs');
+  const f = recovery(t),
+    run = f.grant.run;
+  const logs = path.join(f.root, 'logs');
+  fs.mkdirSync(logs);
+  const records = Object.values(f.steps)
+    .flat()
+    .map((x) => 'FRONTIER VISIT18 ' + x);
+  const write = (rows) =>
+    fs.writeFileSync(
+      path.join(logs, 'latest.log'),
+      rows
+        .map((x) => '[test] [Server thread/INFO] [STDOUT/]: [frontier.devtest.VisitProbe18:fixture:1]: ' + x)
+        .join('\n') + '\n',
+    );
+  write(records);
+  const save = (phase, rows) => saveVisitLog(f.root, f.root, run, phase, rows);
+  await save('first', records);
+  const primary = fs.readFileSync(path.join(f.root, run + '-first-latest.txt'), 'utf8');
+  assert.equal(primary.match(/VISIT18 id=/g).length, 18);
+  assert.equal(primary.trim().split('\n').length, 25);
+  await assert.rejects(save('first', records));
+  const after = (await f.host.recoveries()).rows;
+  write(after);
+  await save('second', after);
+  write([...after, 'ASSERTFAIL']);
+  await assert.rejects(save('failed', after));
+  assert.match(fs.readFileSync(path.join(f.root, run + '-failed-latest.txt'), 'utf8'), /ASSERTFAIL/);
+});

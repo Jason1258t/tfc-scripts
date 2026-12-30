@@ -271,8 +271,8 @@ function resolveWorld(args) {
 }
 
 /** Что занимает стенд сейчас: своё задание или чужое (владелец очереди, другой отправитель) */
-async function markCurrent(connection) {
-  const list = await throughBridge(connection, () => requestTarget(connection, { path: '/jobs' }));
+async function markCurrent(connection, list = null) {
+  list ??= await throughBridge(connection, () => requestTarget(connection, { path: '/jobs' }));
   const own = list.current ? allJobs().find((j) => j.standaloneId === list.current) : null;
   writeJson(
     currentFile(),
@@ -478,18 +478,45 @@ export async function submitJob(kind, argv, options = {}) {
 
 // ---------------------------------------------------------------- ожидание, результаты
 
+/** Metadata is a view, not a local completion receipt. Do not mark the sender's record terminal
+ * before an explicit collection has validated the result and network proof. Dependencies use waitJob.
+ */
+export function remoteJobView(job, remote) {
+  if (!job || !remote || remote.id !== job.standaloneId || FINAL.has(job.state)) return job;
+  const final = FINAL.has(remote.state);
+  return {
+    ...job,
+    state: remote.state,
+    startedAt: remote.startedAt ?? job.startedAt ?? null,
+    ...(final ? {
+      resultMode: 'metadata',
+      remoteVerdict: remote.verdict,
+      endedAt: remote.endedAt ?? null,
+      // This is the worker's verdict, not the sender's later validation.
+      ok: remote.state === 'done' && remote.verdict === 'passed' ? undefined : false,
+      error: remote.error?.message ?? remote.error ?? job.error,
+      position: null,
+    } : {}),
+  };
+}
+
 /** Новые события задания в worker — в ход задания; окончено — забрать результаты. */
 async function observe(connection, job, timeout, options = {}) {
   const view = await throughBridge(connection, () =>
     waitTarget(connection, job.standaloneId, { timeout, since: job.sdkSeq ?? 0 }),
   );
   job = recordEvents(job.id, view.events ?? []);
-  if (FINAL.has(view.job.state)) return collect(job.id, view.job, options);
+  if (FINAL.has(view.job.state)) {
+    if (options.resultMode === 'metadata') return view.job;
+    await collect(job.id, view.job, options);
+    return view.job;
+  }
   updateJob(job.id, {
     position: view.job.state === 'queued' ? view.position || null : null,
     state: view.job.state === 'running' ? 'running' : job.state,
     startedAt: view.job.startedAt ?? job.startedAt ?? null,
   });
+  return view.job;
 }
 
 /** Оконченное задание: забрать результаты, привести к прежнему виду и закрыть запись. */
@@ -507,7 +534,7 @@ async function collect(id, remote, options = {}) {
     const connection = await bridgeConnection();
     const directory = path.join(jobDir(id), 'standalone');
     const prepared = readJson(path.join(directory, 'prepared.json'));
-    let mode = effectiveResultOptions({ ...remote, args: job.args }, options);
+    const mode = effectiveResultOptions({ ...remote, args: job.args }, options);
     const output = await fetchBridgeResult(connection, remote.id, path.join(directory, 'results'), mode, {
       maxBytes: Infinity,
     });
@@ -522,19 +549,10 @@ async function collect(id, remote, options = {}) {
       });
     }
     const cancelled = remote.state === 'cancelled';
-    let r = await finishStandalone(prepared, { output, result }, cancelled || result.verdict !== 'passed' ? 1 : 0);
-    if (!r.ok && mode.resultMode !== 'full') {
-      // Например, сетевое доказательство отсутствует: это провал приёмки, а не повод скрыть диагностику.
-      mode = { resultMode: 'full', images: true };
-      fs.rmSync(r.result, { recursive: true, force: true });
-      await fetchBridgeResult(connection, remote.id, output, mode, {
-        maxBytes: Infinity,
-      });
-      r = await finishStandalone(prepared, { output, result }, 1);
-    }
+    const r = await finishStandalone(prepared, { output, result }, cancelled || result.verdict !== 'passed' ? 1 : 0);
     fs.rmSync(output, { recursive: true, force: true });
     const out = resultsDir(id);
-    fs.rmSync(out, { recursive: true, force: true });
+    if (fs.existsSync(out)) throw new Error('Локальный результат уже существует; прежние байты сохранены');
     fs.renameSync(r.result, out);
     const summary = `Закреплённый снимок: ${job.snapshot.id}; manifest SHA256 ${
       job.snapshot.sha256
@@ -561,7 +579,7 @@ async function collect(id, remote, options = {}) {
  * old world/candidate may be needed for retry, and remote retention is not archival proof. */
 async function rehydrate(id, options) {
   const job = readJob(id);
-  if (!job.result || !job.standaloneId || !job.resultMode) return job;
+  if (options.resultMode === 'metadata' || !job.result || !job.standaloneId || !job.resultMode) return job;
   const wanted = effectiveResultOptions(job, options);
   if (
     RESULT_MODES.indexOf(wanted.resultMode) <= RESULT_MODES.indexOf(job.resultMode) &&
@@ -605,6 +623,20 @@ async function rehydrate(id, options) {
       errorOnExist: false,
       verbatimSymlinks: true,
     });
+    // The compact summary could not establish that a world was downloaded. A later explicit
+    // hydration has checked the exact passport and world; keep the original and update the
+    // derived legacy view, so addon acceptance sees the real preserved world location.
+    if (fs.existsSync(path.join(resultsDir(id), 'world', 'level.dat'))) {
+      for (const dir of [jobDir(id), resultsDir(id)]) {
+        const summaryFile = path.join(dir, 'summary.txt');
+        const prior = readText(summaryFile);
+        if (prior && !/^мир сохранён: /m.test(prior)) {
+          const saved = path.join(dir, 'summary.before-world.txt');
+          if (!fs.existsSync(saved)) fs.writeFileSync(saved, prior, { flag: 'wx' });
+          fs.writeFileSync(summaryFile, prior.trimEnd() + '\nмир сохранён: ' + path.join(resultsDir(id), 'world') + '\n');
+        }
+      }
+    }
     return updateJob(id, {
       resultMode: mode.resultMode,
       resultImages: Boolean(mode.images),
@@ -626,8 +658,9 @@ const pngs = (dir) =>
     : [];
 
 /** Что отдать ожидающему: задание, место, что идёт сейчас, новые события и сводка по окончании */
-function viewOf(id, since, reason, options = {}) {
-  const job = readJob(id);
+function viewOf(id, since, reason, options = {}, remote = null) {
+  const stored = readJob(id);
+  const job = remoteJobView(stored, remote);
   if (!job) throw new Error(`нет задания ${id}`);
   const all = events(id, since);
   // Длинную сводку (сотни команд) — началом и концом; целиком лежит в summary.txt
@@ -635,7 +668,7 @@ function viewOf(id, since, reason, options = {}) {
   const cut = full && full.length > SUMMARY_MAX;
   // Идущему заданию и снятому до запуска результатов ещё нет
   const results = FINAL.has(job.state) ? resultsDir(id) : null;
-  const local = results && fs.existsSync(results) ? results : null;
+  const local = options.resultMode !== 'metadata' && results && fs.existsSync(results) ? results : null;
   const showImages = effectiveResultOptions(job, options).images;
   return {
     view: {
@@ -655,7 +688,7 @@ function viewOf(id, since, reason, options = {}) {
     local,
     pngs: local && showImages ? pngs(local) : [],
     gameShots: local && showImages ? pngs(path.join(local, 'screenshots')) : [],
-    resultMode: job.resultMode ?? (local ? 'full' : undefined),
+    resultMode: options.resultMode === 'metadata' ? 'metadata' : job.resultMode ?? (local ? 'full' : undefined),
   };
 }
 
@@ -672,8 +705,11 @@ export async function waitJob(id, { timeout = 600, since = 0, until = null, resu
   const connection = await bridgeConnection();
   for (;;) {
     const job = await launch(id, deadline);
+    let remote;
     if (job.standaloneId && !FINAL.has(job.state))
-      await observe(connection, job, Math.max(0, Math.ceil((deadline - Date.now()) / 1000)), options);
+      remote = await observe(connection, job, Math.max(0, Math.ceil((deadline - Date.now()) / 1000)), options);
+    if (options.resultMode === 'metadata' && remote && FINAL.has(remote.state))
+      return viewOf(id, since, 'final', options, remote);
     const current = readJob(id);
     if (FINAL.has(current.state)) {
       await rehydrate(id, options);
@@ -689,9 +725,14 @@ export async function waitJob(id, { timeout = 600, since = 0, until = null, resu
 
 export async function listJobs() {
   const connection = await bridgeConnection();
-  for (const job of allJobs()) if (job.standaloneId && !FINAL.has(job.state)) await observe(connection, job, 0);
-  await markCurrent(connection);
-  return { current: readJson(currentFile()), runtime: await workerState(connection), jobs: allJobs() };
+  const list = await throughBridge(connection, () => requestTarget(connection, { path: '/jobs' }));
+  const byId = new Map((list.jobs ?? []).map((j) => [j.id, j]));
+  await markCurrent(connection, list);
+  return {
+    current: readJson(currentFile()),
+    runtime: await workerState(connection),
+    jobs: allJobs().map((job) => remoteJobView(job, byId.get(job.standaloneId))),
+  };
 }
 
 /** Ограниченный хвост журнала: не многогигабайтный файл целиком */

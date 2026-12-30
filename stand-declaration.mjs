@@ -156,6 +156,7 @@ export function declarationText({ view, local, resultMode }) {
       ? [`Ожидание: ${view.reason}. Продолжить: stand_wait id=${job.id} since=${view.seq}.`]
       : []),
     ...(local ? [`Результаты по шагам и паспорт: ${local}`, ...(resultMode ? [resultModeText(resultMode)] : [])] : []),
+    ...(!local && resultMode === 'metadata' ? [resultModeText(resultMode)] : []),
   ].join('\n');
 }
 export function declarationsText(result) {

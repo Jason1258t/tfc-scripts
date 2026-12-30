@@ -192,6 +192,7 @@ export function pull(view, options = {}, transfer = rsync, localRoot = LOCAL) {
   const { job } = view;
   if (!/^\d{8}-\d{6}-[0-9a-f]{4}$/.test(job.id)) throw new Error('Неверный id результата очереди');
   const mode = effectiveResultOptions(job, options);
+  if (mode.resultMode === 'metadata') return { local: null, pngs: [], gameShots: [], resultMode: 'metadata' };
   // Урезанную в ответе сводку — целиком в ту же папку
   const summary = view.summaryCut && view.summaryFile ? path.join(localRoot, job.id, 'summary.txt') : null;
   const contractFiles = view.contractFiles ?? [];
@@ -314,6 +315,8 @@ export function viewText(r) {
         `Сводка длинная, ниже — начало и конец; целиком: ${r.local ? path.join(r.local, 'summary.txt') : view.summaryFile}`,
       );
     if (view.summary?.trim()) out.push('', view.summary.trim());
+    if (!r.local && r.resultMode === 'metadata') out.push(resultModeText(r.resultMode));
+    if (j.remoteVerdict) out.push('Вердикт worker: ' + j.remoteVerdict + '; локальная приёмка не выполнялась.');
     if (r.local) {
       const all = [...r.pngs, ...r.gameShots];
       out.push(
@@ -347,7 +350,8 @@ export function listText(r) {
     rows.push(
       `${j.id}  ${STATE_RU[j.state] ?? j.state}${j.position ? ` #${j.position}` : ''}  ${KIND_RU[j.kind]}  ${j.by}` +
         `${j.after ? ` (после ${j.after})` : ''}` +
-        `${j.note ? ` — ${j.note}` : ''}${j.state === 'running' && j.stage ? `  [${j.stage}]` : ''}`,
+        `${j.note ? ` — ${j.note}` : ''}${j.state === 'running' && j.stage ? `  [${j.stage}]` : ''}` +
+        (j.remoteVerdict ? ` [worker: ${j.remoteVerdict}, без скачивания]` : ''),
     );
   return rows.join('\n');
 }
@@ -424,7 +428,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
           timeout: Number(one('--timeout') ?? 600),
           since: Number(one('--since') ?? 0),
           until: one('--until') ?? null,
-          resultMode: one('--result-mode') ?? (argv.includes('--full') ? 'full' : 'compact'),
+          resultMode: one('--result-mode') ?? (argv.includes('--full') ? 'full' : 'metadata'),
           images: argv.includes('--no-images') ? 0 : undefined,
         }),
       );
@@ -470,7 +474,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     }
     if (cmd === 'cancel') return JSON.stringify(await cancelJob(argv[0]));
     throw new Error(
-      'команда: submit server|client … | wait <id> [--result-mode compact|acceptance|full] [--no-images] | list | log <id> | cancel <id> | runtime | update-runtime [--no-wait] | cache-prune --archive <dir> [--apply] | cache-restore <id> --archive <dir>',
+      'команда: submit server|client … | wait <id> [--result-mode metadata|compact|acceptance|full] [--no-images] | list | log <id> | cancel <id> | runtime | update-runtime [--no-wait] | cache-prune --archive <dir> [--apply] | cache-restore <id> --archive <dir>',
     );
   };
   run().then(

@@ -21,7 +21,10 @@ for (const name of ['@tfc/core', '@tfc/pack-server']) {
   assert.equal(manifest.dependencies[name], candidate.dependencies[name], `${name} pin differs from release`);
 }
 assert.ok(!manifest.workspaces?.includes('scripts') && !manifest.workspaces?.some((w) => w.startsWith('server/')));
-const expectedScriptUrl = `https://github.com/Jason1258t/tfc-scripts/releases/download/v${candidate.version}/tfc-scripts-${candidate.version}.tgz`;
+// The pinned consumer snapshot predates the release candidate. Validate its
+// exact original public pin independently of the candidate's new version.
+const expectedScriptUrl = process.env.EXPECTED_SITE_SCRIPTS_URL;
+assert.match(expectedScriptUrl ?? '', /^https:\/\/github\.com\/Jason1258t\/tfc-scripts\/releases\/download\/v(\d+\.\d+\.\d+)\/tfc-scripts-\1\.tgz$/);
 
 if (action === 'prepare') {
   // До публикации выпуска CI ставит его реальные байты из локального архива,

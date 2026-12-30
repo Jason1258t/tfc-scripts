@@ -45,6 +45,7 @@ import { requestTarget } from '@tfc/minecraft-stand/transport';
 import { runtimeStatus, requireCurrentRuntime, updateRuntime, queueWorker } from './stand-runtime.mjs';
 import { legacyPassport, digest } from '@tfc/minecraft-stand/passport';
 import { createResult } from '@tfc/minecraft-stand/contract';
+import { planStandRetention, applyStandRetention, restoreStandRetention } from './stand-cache-retention.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** Корень исходников для runtime: композиция сайта или самостоятельный пакет @tfc/scripts. */
@@ -67,7 +68,8 @@ const CURRENT = path.join(QUEUE, 'current.json');
 const PRINT_EVERY = 10 * 60_000;
 /** Сверка кода с origin/main в простое: изменился — выходим, cron поднимет исполнителя на новом коде */
 const PULL_EVERY = 10 * 60_000;
-const KEEP_JOBS = 40;
+const RETENTION_KEEP = 40;
+const RETENTION_DAYS = 14;
 const FINAL = new Set(['done', 'error', 'cancelled']);
 const ID_RE = /^\d{8}-\d{6}-[0-9a-f]{4}$/;
 /** Папка серверного стенда, как у pack-stand.mjs: там установленный NeoForge */
@@ -910,11 +912,11 @@ async function runPrint() {
   }
 }
 
-/** Старые задания сверх KEEP_JOBS и брошенные входы */
+/** Remove only unreferenced reproducible inputs and snapshots. Queue records, worlds and
+ * results have no count-based expiry: late continuations and retries must find their parents.
+ * Verbose output is eligible for explicit retention only with a verified separate archive.
+ */
 function prune() {
-  const done = allJobs().filter((j) => FINAL.has(j.state));
-  for (const j of done.slice(0, Math.max(0, done.length - KEEP_JOBS)))
-    fs.rmSync(path.join(JOBS, j.id), { recursive: true, force: true });
   const packs = path.join(QUEUE, 'packs');
   const usedPacks = new Set(allJobs().map((j) => j.snapshot?.sha256));
   if (fs.existsSync(packs))
@@ -1070,11 +1072,43 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
           source: one('--source') ?? 'wrapper',
         }),
       ),
+    'retention-plan': async () => {
+      const archive = one('--archive');
+      if (!archive) throw new Error('Нужен --archive <каталог подтверждённого архива>');
+      const options = {
+        root: JOBS,
+        archive,
+        jobs: allJobs(),
+        addonRoot: path.join(QUEUE, 'addon-references'),
+        days: Number(one('--days') ?? RETENTION_DAYS),
+        keep: Number(one('--keep') ?? RETENTION_KEEP),
+        layout: 'server',
+      };
+      // The operator must explicitly request pruning; the daily policy is a dry run.
+      // No live migration or worker restart is needed to read the plan.
+      if (argv.includes('--apply')) {
+        const idleJobs = () => {
+          const fresh = allJobs();
+          if (readJson(CURRENT) || fresh.some((j) => !FINAL.has(j.state)))
+            throw new Error('Очередь не пуста: применение retention запрещено');
+          return fresh;
+        };
+        options.jobs = idleJobs();
+        out(await applyStandRetention({ ...options, refreshJobs: async () => idleJobs() }));
+      } else out(planStandRetention(options));
+    },
+    'retention-restore': async () => {
+      const archive = one('--archive'), id = argv[0];
+      if (!archive) throw new Error('Нужен --archive <каталог из квитанции>');
+      const job = readJob(id);
+      if (!job || !FINAL.has(job.state)) throw new Error('Нужна запись завершённого задания');
+      out(restoreStandRetention({ root: JOBS, archive, id, job, layout: 'server' }));
+    },
     cancel: async () => out(cancel(argv[0])),
   }[cmd];
   if (!run) {
     console.error(
-      'команда: serve | add | wait <id> | list | log <id> | cancel <id> | runtime | update-runtime (см. начало файла)',
+      'команда: serve | add | wait <id> | list | log <id> | cancel <id> | runtime | update-runtime | retention-plan --archive <dir> [--apply] | retention-restore <id> --archive <dir>',
     );
     process.exit(2);
   }

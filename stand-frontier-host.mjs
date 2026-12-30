@@ -118,6 +118,7 @@ function bindServer(owner, ownedJvm, root, run) {
       expected.push(...rows);
       if (action === 'checkpoint' || action === 'interrupt')
         await saveVisitLog(owner.game, root, run, action === 'interrupt' ? 'first' : 'checkpoint', expected);
+      if (action === 'checkpoint') await owner.checkpoint?.(expected);
       return rows;
     } catch (e) {
       await saveVisitLog(owner.game, root, run, 'failed', expected).catch(() => {});

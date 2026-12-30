@@ -561,23 +561,13 @@ async function addonStand(a) {
 }
 
 const historyFields = {
-  sources: {
-    type: 'array',
-    items: { type: 'string' },
-    description: 'Registered names, e.g. pool, legacy. Default all accessible',
-  },
-  key: str('Exact idempotency key, never an access token'),
-  id: str('Job ID'),
-  dev: str('Dev number, e.g. 1205.3'),
-  name: str('Exact name'),
-  ref: str('Declaration SHA256'),
-  nodeId: str('Assigned node'),
-  status: str('State or verdict'),
-  from: str('Inclusive ISO UTC'),
-  to: str('Exclusive ISO UTC'),
+  sources: { type: 'array', items: { type: 'string' } },
+  key: str('Idempotency key only'),
+  ...Object.fromEntries(
+    ['id', 'dev', 'name', 'ref', 'nodeId', 'status', 'from', 'to', 'cursor'].map((k) => [k, { type: 'string' }]),
+  ),
   sort: { type: 'string', enum: ['asc', 'desc'] },
   limit: { type: 'integer', minimum: 1, maximum: 20 },
-  cursor: str('Repeat filters with next cursor'),
 };
 
 export const TOOLS = [
@@ -688,8 +678,7 @@ export const TOOLS = [
   },
   {
     name: 'stand_submit',
-    description:
-      'Freeze/queue job, then stand_wait once. Snapshot pinned/inherited; declaration graph, dedup key, frozen retry. Details: docs/mcp-tool-details.md#stand_submit.',
+    description: 'Freeze and queue, then stand_wait once. See docs/mcp-tool-details.md#stand_submit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -788,7 +777,7 @@ export const TOOLS = [
   {
     name: 'stand_wait',
     description:
-      'Long-poll job to completion, progress regex or timeout; remote metadata by default, downloads nothing. Same id can explicitly fetch evidence. No polling; shell timeout 1800.',
+      'Wait once for completion, regex or timeout. Metadata by default. Fetch evidence by same ID. Shell timeout 1800.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -826,16 +815,16 @@ export const TOOLS = [
   },
   {
     name: 'stand_log',
-    description: 'Bounded remote wrapper/client/latest.log read for active or finished job. Not for polling.',
+    description: 'Bounded job log. Do not poll.',
     inputSchema: {
       type: 'object',
       properties: {
         id: str('job id'),
-        step: str('Standalone declaration step id for per-step console/latest logs'),
+        step: str('Standalone step ID'),
         source: {
           type: 'string',
           enum: ['wrapper', 'client', 'latest'],
-          description: 'Log source (default wrapper); latest is Minecraft, client is client console',
+          description: 'Default wrapper. latest = Minecraft log',
         },
         grep: str('regex filter (case-insensitive)'),
         tail: num('last N lines (80, max 400)'),
@@ -859,8 +848,7 @@ export const TOOLS = [
   },
   {
     name: 'stand_history',
-    description:
-      'Read registered queues by exact filters, including active jobs. Metadata only. Check sources and coverage. Absence never permits resubmission.',
+    description: 'Exact metadata filters, UTC [from,to), default all sources. Check coverage. Never retry on absence.',
     inputSchema: { type: 'object', additionalProperties: false, properties: historyFields },
     handler: async (args) => {
       if (
@@ -877,15 +865,14 @@ export const TOOLS = [
   },
   {
     name: 'stand_jobs',
-    description:
-      'Stand queue metadata on home-server (no result downloads): state, place, who, note. cancel=<id> — cancel a job.',
+    description: 'Queue metadata or cancel by ID. Full search: stand_history.',
     inputSchema: {
       type: 'object',
       properties: {
         cancel: str('job id to cancel (queued — dropped, running — stopped)'),
         standalone: {
           type: 'boolean',
-          description: 'Show standalone jobs and pool nodes, load, pauses and assignment when available. Metadata only',
+          description: 'Standalone jobs, nodes, load, pauses, assignments',
         },
       },
     },

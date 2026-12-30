@@ -65,6 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       EXPECTED_SITE_HEAD: 83fe38c1271a8017773a094583101f1e45e0ee15
+      EXPECTED_SITE_SCRIPTS_URL: https://github.com/Jason1258t/tfc-scripts/releases/download/v0.2.1/tfc-scripts-0.2.1.tgz
     steps:
       - uses: actions/checkout@v7
         with:

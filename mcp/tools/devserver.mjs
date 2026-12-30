@@ -23,6 +23,7 @@ import {
   jobLog,
   listJobs,
   listText,
+  recipes18Remote,
   runtimeText,
   runtimeStatusRemote,
   submit,
@@ -408,6 +409,10 @@ function waitAnswer(r, images = 2) {
 
 /** stand_runtime: статус checkout очереди или одна безопасная команда его обновления (dev #429) */
 async function standRuntime(a) {
+  if (a.recipes18) {
+    if (a.update) throw new Error('Проверка доступа несовместима с обновлением');
+    return JSON.stringify(await recipes18Remote());
+  }
   if (!a.update) return runtimeText(await runtimeStatusRemote());
   return updateText(await updateRuntimeRemote({ wait: a.wait !== false }));
 }
@@ -637,9 +642,7 @@ export const TOOLS = [
           items: { type: 'string' },
           description: 'game/screenshots PNG prefixes to retrieve',
         },
-        scene: str(
-          'devtest scene (jar in mods): own TFC world or inside save; ends at SCENE END; returns shots/logs',
-        ),
+        scene: str('devtest scene (jar in mods): own TFC world or inside save; ends at SCENE END; returns shots/logs'),
         noPack: { type: 'boolean', description: 'direct only: skip syncing the pack cache (already on the host)' },
         direct: {
           type: 'boolean',
@@ -703,8 +706,7 @@ export const TOOLS = [
         levelType: str('server: level type (minecraft:flat; tfc:overworld — real TFC generation)'),
         failFast: {
           type: 'boolean',
-          description:
-            'server: stop on failure; !cmd/expect: docs/mcp-tool-details.md#stand_submit',
+          description: 'server: stop on failure; !cmd/expect: docs/mcp-tool-details.md#stand_submit',
         },
         failOn: { type: 'array', items: { type: 'string' }, description: 'Failure regexes on replies' },
         untilLog: str('Server: after RCON wait for regex in untilFile (logs/kubejs/server.log)'),
@@ -724,9 +726,7 @@ export const TOOLS = [
           items: { type: 'string' },
           description: 'game/screenshots PNG prefixes to retrieve',
         },
-        scene: str(
-          'client devtest (jar in mods): own/world/worldJob; SCENE END; shots/logs',
-        ),
+        scene: str('client devtest (jar in mods): own/world/worldJob; SCENE END; shots/logs'),
         memory: str('-Xmx (server 6G, client 8G)'),
         timeout: num('max seconds to boot / reach menu or world (900)'),
       },
@@ -752,9 +752,7 @@ export const TOOLS = [
         env: str('KEY=VALUE per line for libs.sh/Gradle (DESTROY=1); stand.json scene env is merged in'),
         overlay: str('local folder copied over the game dir'),
         exclude: { type: 'array', items: { type: 'string' }, description: 'more snapshot jars to drop' },
-        timeout: num(
-          'run: SCENE END timeout (1500; chain own); job: wait (1800)',
-        ),
+        timeout: num('run: SCENE END timeout (1500; chain own); job: wait (1800)'),
         wait: num('run: also wait and judge right here up to N seconds (0 — return the job id)'),
         note: str('Check purpose shown in queue'),
       },
@@ -775,15 +773,20 @@ export const TOOLS = [
         images: num('Last PNG count (default 2, max 4)'),
         resultMode: {
           type: 'string',
-          enum: ['metadata', 'compact', 'acceptance', 'full'],
+          enum: ['metadata', 'compact', 'acceptance', 'full', 'recipes18'],
           description:
-            'metadata: no files (default); compact: receipts/RCON/scenario/PNGs; acceptance: add logs/world; full: all. No implicit upgrade.',
+            'metadata: no files (default); compact: receipts/RCON/scenario/PNGs; acceptance: add logs/world; full: all. recipes18: one verified file by completed TFC id only, preflight via stand_runtime recipes18=true.',
         },
       },
       required: ['id'],
     },
-    handler: async (a) =>
-      waitAnswer(
+    handler: async (a) => {
+      if (a.resultMode === 'recipes18') {
+        if (!a.id || Object.keys(a).some((k) => !['resultMode', 'id'].includes(k)))
+          throw new Error('Для recipes18 нужен только ID');
+        return JSON.stringify(await recipes18Remote(a.id));
+      }
+      return waitAnswer(
         await waitJob(String(a.id), {
           timeout: a.timeout ?? 600,
           since: Number(a.since ?? 0),
@@ -792,12 +795,12 @@ export const TOOLS = [
           images: a.images,
         }),
         a.images,
-      ),
+      );
+    },
   },
   {
     name: 'stand_log',
-    description:
-      'Bounded remote wrapper/client/latest.log read for active or finished job. Not for polling.',
+    description: 'Bounded remote wrapper/client/latest.log read for active or finished job. Not for polling.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -858,6 +861,10 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        recipes18: {
+          type: 'boolean',
+          description: 'Check single-file access without submitting or retrieving anything',
+        },
         update: {
           type: 'boolean',
           description: 'perform the safe update (default false — status only)',

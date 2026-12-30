@@ -20,6 +20,7 @@
  * Результаты — в ~/.cache/tfc-plans/stand-queue/<id> на Mac (TFC_STAND_RESULTS — другая папка). Библиотека для MCP
  * (stand_*): в stdout не пишет.
  */
+import metadata from './package.json' with { type: 'json' };
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -62,32 +63,60 @@ const STATE_RU = {
   cancelled: 'отменено',
 };
 
+const sourceCmd = (args) => {
+  if (!/^\d+\.\d+\.\d+$/.test(metadata.version)) throw new Error('Неизвестная версия Scripts');
+  return `exec "$HOME/.local/opt/tfc-stand/node/bin/node" "$HOME/.local/opt/tfc-scripts/${metadata.version}/node_modules/@tfc/scripts/stand-recipes18-source.mjs" ${args.map(q).join(' ')}`;
+};
+
 const hostCmd = (args) =>
   `set -a && . ${ENV_FILE} && set +a && export PATH=${OPT}/node/bin:$PATH && export TFC_STAND_QUEUE="\${TFC_STAND_QUEUE:-$HOME/${REMOTE_QUEUE}}" && if [ -n "\${TFC_QUEUE_SCRIPTS_DIR:-}" ]; then test -n "\${TFC_QUEUE_CODE_ROOT:-}" && test -n "\${TFC_STAND_PROFILE:-}" && cd "$TFC_QUEUE_CODE_ROOT" && entry=$(realpath "$TFC_QUEUE_SCRIPTS_DIR/stand-queue.mjs"); else cd ${REPO} && entry=${q(ENTRY)} && if [ ! -f "$entry" ]; then entry=stand-queue.mjs; fi; fi && exec node "$entry" ${args.map(q).join(' ')}`;
 
 /** Команда stand-queue.mjs на хосте без блокировки процесса (MCP-сервер в это время отвечает другим) → JSON */
-function hostAsync(args, { timeoutSec = 120 } = {}) {
+function hostAsync(args, { timeoutSec = 120, input } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       'ssh',
-      [...SSH, '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', HOST, hostCmd(args)],
+      [
+        ...SSH,
+        '-o',
+        'ConnectTimeout=15',
+        '-o',
+        'ServerAliveInterval=30',
+        HOST,
+        args[0] === 'recipes18' ? sourceCmd(args) : hostCmd(args),
+      ],
       {
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       },
     );
     let out = '';
     let err = '';
-    child.stdout.on('data', (d) => (out += d));
-    child.stderr.on('data', (d) => (err += d));
+    const limited = args[0] === 'recipes18' || args[0] === 'control';
+    if (input) {
+      child.stdin.on('error', () => reject(new Error('Канал закрыт, сверьте квитанцию')));
+      child.stdin.end(input);
+    }
+    let overflow = false;
+    child.stdout.on('data', (d) => {
+      if (limited && out.length + d.length > 2800000) overflow = true;
+      if (!overflow) out += d;
+    });
+    child.stderr.on('data', (d) => {
+      if (!limited || err.length < 2048) err += d;
+    });
     const t = setTimeout(() => child.kill('SIGTERM'), timeoutSec * 1000);
     child.on('error', reject);
     child.on('close', (code) => {
       clearTimeout(t);
+      if (limited && (overflow || code !== 0))
+        return reject(new Error('unsupported или отказ источника. Сверьте допуск и квитанцию по тому же ID.'));
+
       if (code !== 0)
         return reject(new Error(`stand-queue ${args[0]} на ${HOST}: ${(err || out).trim() || `код ${code}`}`));
       try {
-        resolve(JSON.parse(out.trim().split('\n').at(-1)));
+        resolve(JSON.parse(limited ? out : out.trim().split('\n').at(-1)));
       } catch {
+        if (limited) return reject(new Error('Не получена квитанция. Сверьте тот же ID.'));
         reject(
           new Error(
             `stand-queue ${args[0]}: непонятный ответ хоста (${out.length} байт): ${out.slice(0, 200)} … ${out.slice(-200)}`,
@@ -255,6 +284,29 @@ export const updateRuntimeRemote = async ({ wait = true } = {}) => {
     timeoutSec: wait ? 600 : 180,
   });
 };
+export async function controlRemote(command) {
+  await import('@tfc/minecraft-stand/scoped-socket').catch(() => {
+    throw new Error('unsupported: SDK без управления окном');
+  });
+  const token = process.env.TFC_STAND_CONTROL_TOKEN;
+  if (!/^[a-f0-9]{64}$/.test(token) || (await bridgeConnection()))
+    throw new Error('unsupported: нет приватного маршрута окна');
+  const { controlCommand } = await import('./stand-control-channel.mjs');
+  controlCommand(command);
+  const result = await hostAsync(['control'], { input: JSON.stringify({ token, command }) });
+  if (
+    result.run !== command.run ||
+    result.seq !== command.seq ||
+    (command.action !== 'status' && result.action !== command.action)
+  )
+    throw new Error('Неверная квитанция окна');
+  return result;
+}
+export async function recipes18Remote(id) {
+  if (await bridgeConnection()) throw new Error('unsupported: адресное чтение recipes18 требует маршрута очереди TFC');
+  const { receiveRecipes } = await import('./stand-recipes18.mjs');
+  return receiveRecipes(LOCAL, id, hostAsync);
+}
 export const jobLog = async (id, { grep = null, tail = 80, source = 'wrapper', step = null } = {}) =>
   declarationId(id)
     ? logDeclaration(id, { grep, tail, source, step })
@@ -412,6 +464,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const one = (f) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : undefined);
   const without = (list, flags) => list.filter((a, i) => !flags.includes(a) && !flags.includes(list[i - 1]));
   const run = async () => {
+    if (cmd === 'control' && argv.length === 1) return JSON.stringify(await controlRemote(JSON.parse(argv[0])));
+    if (cmd === 'recipes18' && argv.length <= 1) return JSON.stringify(await recipes18Remote(argv[0]));
     if (cmd === 'submit') {
       const [kind, ...rest] = argv;
       const r = await submit(kind, without(rest, ['--note', '--after', '--snapshot', '--runtime']), {
@@ -474,7 +528,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     }
     if (cmd === 'cancel') return JSON.stringify(await cancelJob(argv[0]));
     throw new Error(
-      'команда: submit server|client … | wait <id> [--result-mode metadata|compact|acceptance|full] [--no-images] | list | log <id> | cancel <id> | runtime | update-runtime [--no-wait] | cache-prune --archive <dir> [--apply] | cache-restore <id> --archive <dir>',
+      'команда: submit server|client … | wait <id> [--result-mode metadata|compact|acceptance|full] [--no-images] | recipes18 [id] | list | log <id> | cancel <id> | runtime | update-runtime [--no-wait] | cache-prune --archive <dir> [--apply] | cache-restore <id> --archive <dir>',
     );
   };
   run().then(

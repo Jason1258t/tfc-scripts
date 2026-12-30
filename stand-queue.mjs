@@ -1041,6 +1041,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
         noPrint: argv.includes('--no-print'),
         noPull: argv.includes('--no-pull'),
       }),
+    control: async () => {
+      const { forwardControl } = await import('./stand-control-channel.mjs');
+      out(await forwardControl(process.stdin, process.env.TFC_STAND_CONTROL_ROOT));
+    },
     runtime: async () => out(await queueRuntime(true)),
     'update-runtime': async () => {
       if (installedFrontend)
@@ -1098,7 +1102,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
       } else out(planStandRetention(options));
     },
     'retention-restore': async () => {
-      const archive = one('--archive'), id = argv[0];
+      const archive = one('--archive'),
+        id = argv[0];
       if (!archive) throw new Error('Нужен --archive <каталог из квитанции>');
       const job = readJob(id);
       if (!job || !FINAL.has(job.state)) throw new Error('Нужна запись завершённого задания');

@@ -26,6 +26,8 @@ function fixture(t, kind) {
     lease: 'session',
     until: Date.now() + 30000,
     permit: randomUUID(),
+    guiManifest: 'b'.repeat(64),
+    jar: 'c'.repeat(64),
     diskAccepted: true,
     approved: true,
   };
@@ -46,7 +48,9 @@ function fixture(t, kind) {
     commands: false,
     devtest: false,
     guide: 'GUIDE01',
-    jar: '966a4623849f29cce032150a860703e40c0690c19b1f53bcb1969011732b8794',
+    guiManifest: grant.guiManifest,
+    peerManifest: grant.guiManifest,
+    jar: grant.jar,
     a: A,
     b: B,
     hostA: 'linux',
@@ -101,10 +105,26 @@ test('Нет команд ОС или PID через интерфейс опер
     assert.throws(() => controlCommand({ run: 'r', lease: 'l', generation: 1, seq: 1, ...bad }));
 });
 
+test('Старый профиль и старый JAR отклоняются даже при совпадении с прежним допуском', { skip: !sdk }, (t) => {
+  for (const patch of [
+    { guiManifest: '46b0f2a8' + 'a'.repeat(56) },
+    { jar: '966a4623849f29cce032150a860703e40c0690c19b1f53bcb1969011732b8794' },
+  ]) {
+    const f = fixture(t, 'guiA');
+    Object.assign(f.grant, patch);
+    Object.assign(f.state, patch, { peerManifest: f.grant.guiManifest });
+    assert.throws(() => sdk.openControl({ ...f, preflight: true }));
+    assert.deepEqual(fs.readdirSync(f.root), []);
+  }
+});
+
 test('GUI A ограничен двумя профилями и игрой, отпускание клавиш обязательно', { skip: !sdk }, async (t) => {
   const f = fixture(t, 'guiA');
   for (const patch of [
     { hostB: 'linux' },
+    { peerManifest: 'a'.repeat(64) },
+    { guiManifest: null },
+    { jar: 'd'.repeat(64) },
     { op: true },
     { allowed: [A, B, randomUUID()] },
     { memoryReserved: false },

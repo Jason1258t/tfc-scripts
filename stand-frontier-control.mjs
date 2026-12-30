@@ -64,7 +64,14 @@ export function guiProfile() {
         s.commands === false &&
         s.devtest === false &&
         s.guide === 'GUIDE01' &&
-        s.jar === '966a4623849f29cce032150a860703e40c0690c19b1f53bcb1969011732b8794' &&
+        // Прежний профиль отозван. Паспорт и игровой JAR назначает доверенная сторона при выдаче.
+        /^[a-f0-9]{64}$/.test(grant.guiManifest) &&
+        !grant.guiManifest.startsWith('46b0f2a8') &&
+        s.guiManifest === grant.guiManifest &&
+        s.peerManifest === grant.guiManifest &&
+        /^[a-f0-9]{64}$/.test(grant.jar) &&
+        s.jar === grant.jar &&
+        s.jar !== '966a4623849f29cce032150a860703e40c0690c19b1f53bcb1969011732b8794' &&
         s.a === A &&
         s.b === B &&
         s.hostA !== s.hostB &&

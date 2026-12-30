@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { workerRequest, workerRequestBytes } from '@tfc/minecraft-stand/queue-client';
 import { checkTarget, rsyncArgs } from '@tfc/minecraft-stand/transport';
 import {
   bridgeRequest,
@@ -55,10 +56,11 @@ async function writeBridgeFile(destination, name, bytes, sha256) {
 /** Worker files are individually checked against the bridge listing before writing. */
 export async function fetchBridgeResult(target, id, destination, options, { signal, maxBytes = 1024 ** 3 } = {}) {
   if (options.resultMode === 'metadata') throw new Error('metadata does not transfer files');
-  const token = await bridgeToken(target);
-  const base = `/bridge/jobs/${encodeURIComponent(id)}/files`;
+  const local = target.kind === 'local';
+  const token = local ? null : await bridgeToken(target);
+  const base = (local ? '' : '/bridge') + `/jobs/${encodeURIComponent(id)}/files`;
   const includeWorld = options.resultMode !== 'compact';
-  const listing = await bridgeRequest(target.socket, {
+  const listing = await (local ? workerRequest : bridgeRequest)(target.socket, {
     path: `${base}${includeWorld ? '?includeWorld=true' : ''}`,
     token,
     signal,
@@ -73,7 +75,7 @@ export async function fetchBridgeResult(target, id, destination, options, { sign
   await fs.mkdir(destination, { recursive: true });
   for (const file of files.sort((a, b) => a.size - b.size)) {
     signal?.throwIfAborted();
-    const bytes = await bridgeRequestBytes(target.socket, {
+    const bytes = await (local ? workerRequestBytes : bridgeRequestBytes)(target.socket, {
       path: `${base}/${filePath(file.name)}`,
       token,
       signal,
@@ -89,7 +91,10 @@ export async function pullGraphResult(target, job, destination, options, { signa
   checkTarget(target);
   if (options.resultMode === 'metadata' || !['done', 'error', 'cancelled'].includes(job.state)) return null;
   await fs.mkdir(destination, { recursive: true });
-  if (target.kind === 'bridge') await fetchBridgeResult(target, job.id, destination, options, { signal });
+  if (job.binding && !job.output && target.kind === 'ssh')
+    throw new Error('Выгрузка из пула доступна через локальный сокет или мост');
+  if (target.kind === 'bridge' || (job.binding && !job.output))
+    await fetchBridgeResult(target, job.id, destination, options, { signal });
   else if (job.output && target.kind === 'local') {
     await fs.cp(job.output, destination, {
       recursive: true,

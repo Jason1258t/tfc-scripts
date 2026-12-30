@@ -841,7 +841,7 @@ export const TOOLS = [
         cancel: str('job id to cancel (queued — dropped, running — stopped)'),
         standalone: {
           type: 'boolean',
-          description: 'List the installed standalone declaration worker instead of the legacy queue',
+          description: 'Show standalone jobs and pool nodes, load, pauses and assignment when available. Metadata only',
         },
       },
     },

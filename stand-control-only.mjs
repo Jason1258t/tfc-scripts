@@ -8,7 +8,7 @@ import { controlCommand, requireControlSdk } from './stand-control-channel.mjs';
 try {
   if (process.argv.length !== 3) throw new Error();
   await requireControlSdk();
-  if (process.argv[2] === '--version') console.log(metadata.version, '0.14.1');
+  if (process.argv[2] === '--version') console.log(metadata.version, '0.15.0');
   else {
     const command = controlCommand(JSON.parse(process.argv[2]));
     if (!/^[a-f0-9]{64}$/.test(process.env.TFC_STAND_CONTROL_TOKEN ?? '')) throw new Error();

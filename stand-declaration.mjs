@@ -142,11 +142,18 @@ export async function logDeclaration(id, { step, source = 'wrapper', tail = 80, 
   const lines = grep ? result.lines.filter((line) => new RegExp(grep, 'i').test(line)) : result.lines;
   return { ...result, source, total: lines.length, lines };
 }
+function assignment(job) {
+  if (job.uncertain) return 'Узел ' + job.binding?.nodeId + ' · исход неизвестен, сверять тот же ID';
+  if (job.binding) return 'Узел ' + job.binding.nodeId;
+  return job.state === 'queued' ? job.waiting : '';
+}
+
 export function declarationText({ view, local, resultMode }) {
   const job = view.job;
   return [
     `Задание ${job.id}: ${states[job.state] ?? job.state}; приёмка: ${verdicts[job.verdict] ?? 'ещё не завершена'}.`,
     `Закреплённое задание: SHA256 ${job.ref.sha256}.`,
+    ...(assignment(job) ? [assignment(job)] : []),
     ...(job.stage ? [`Этап: ${job.stage}.`] : []),
     ...(job.state === 'queued' ? [`Место в очереди: ${view.position}.`] : []),
     ...(job.error ? [`Причина: ${job.error}`] : []),
@@ -164,9 +171,42 @@ export function declarationsText(result) {
     result.identity
       ? `Самостоятельный worker ${result.identity.version}; SHA256 ${result.identity.sha256}.`
       : 'Самостоятельный worker недоступен: мост не получает его состояние.',
-    result.current ? `Идёт ${result.current}.` : result.busy ? 'Стенд занят другим заданием.' : 'Стенд свободен.',
+    ...(result.pool?.version === 1
+      ? [
+          'Пул · ревизия ' + result.pool.revision + (result.pool.paused ? ' · выдача приостановлена' : ''),
+          ...result.pool.nodes.map((n) =>
+            [
+              n.nodeId,
+              n.reason ?? 'Свободен',
+              n.current,
+              n.online
+                ? 'CPU ' +
+                  (n.cpu ?? '—') +
+                  '% · доступно ' +
+                  n.freeMiB +
+                  ' МиБ · резерв ' +
+                  n.reserveMiB +
+                  ' МиБ · JVM до ' +
+                  n.memoryMiB +
+                  ' МиБ · ' +
+                  n.profiles.join(', ')
+                : 'нет связи',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          ),
+        ]
+      : []),
+    result.current
+      ? `Идёт ${result.current}.`
+      : result.busy
+        ? 'Стенд занят другим заданием.'
+        : result.pool
+          ? 'Нет активного задания.'
+          : 'Стенд свободен.',
     ...result.jobs.map(
-      (job) => `${job.id} ${states[job.state] ?? job.state} ${verdicts[job.verdict] ?? ''} — ${job.note ?? ''}`,
+      (job) =>
+        `${job.id} ${states[job.state] ?? job.state} ${verdicts[job.verdict] ?? ''} — ${job.note ?? ''}${assignment(job) ? ' · ' + assignment(job) : ''}`,
     ),
   ].join('\n');
 }

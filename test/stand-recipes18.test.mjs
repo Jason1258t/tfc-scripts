@@ -264,7 +264,7 @@ if (supported) {
     }
     assert.deepEqual(await fs.readdir(local), []);
   });
-  test('Отказ локального источника 0.2.4 и интеграция CLI и MCP при наличии 0.2.3', async (t) => {
+  test('Отказ локального источника 0.2.5 и интеграция CLI и MCP при наличии 0.2.3', async (t) => {
     const { root, local, grant, bytes } = await fixture(t);
     const state = path.join(root, '.config/tfc/recipes18');
     await fs.mkdir(state, { recursive: true, mode: 0o700 });
@@ -287,7 +287,7 @@ process.exit(r.status??4);`,
       TFC_STAND_RESULTS: local,
     };
     const run = (args) => JSON.parse(execFileSync(process.execPath, args, { env, encoding: 'utf8' }));
-    // Скрипт управления с SDK 0.14.1 не должен сам становиться вторым источником отчёта.
+    // Скрипт управления с SDK 0.15.0 не должен сам становиться вторым источником отчёта.
     assert.throws(() => run(['stand-recipes18-source.mjs', 'recipes18']));
     if (!env.TFC_TEST_RECIPE_SOURCE) {
       assert.throws(() => run(['stand-queue-remote.mjs', 'recipes18']));

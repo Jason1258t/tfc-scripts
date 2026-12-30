@@ -1,7 +1,7 @@
 {
   "name": "@tfc/scripts",
   "private": true,
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Разборщики сборки «TFC Studio» (данные сайта из jar, KubeJS, конфигов, мира), MCP tfc-pack и tfc-plans-dev, деплой и ui-утилиты",
   "type": "module",
   "engines": {
@@ -22,7 +22,7 @@
     "@jason1258t/mc-resources": "0.1.1",
     "@tfc/cli": "https://github.com/Jason1258t/tfc-cli/releases/download/1.1.1/tfc-cli-1.1.1.tgz",
     "@tfc/core": "https://github.com/Jason1258t/tfc-core/releases/download/v0.1.2/tfc-core-0.1.2.tgz",
-    "@tfc/minecraft-stand": "https://github.com/Jason1258t/minecraft-stand/releases/download/0.14.1/minecraft-stand-0.14.1.tar.gz",
+    "@tfc/minecraft-stand": "https://github.com/Jason1258t/minecraft-stand/releases/download/0.15.0/minecraft-stand-0.15.0.tar.gz",
     "@tfc/pack-server": "https://github.com/Jason1258t/tfc-server/releases/download/v1.1.3/tfc-pack-server-1.1.3.tgz",
     "adm-zip": "^0.6.1",
     "css-module-audit": "0.1.0",

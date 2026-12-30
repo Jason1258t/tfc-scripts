@@ -1,3 +1,11 @@
+import { installedIdentity } from '@tfc/minecraft-stand/identity';
+
+export async function requireControlSdk() {
+  const sdk = await installedIdentity();
+  if (sdk.version !== '0.14.1' || sdk.sha256 !== 'f434b715fa57a8129b9c127f77ebf43349669921678a46e7b830a0325228d835')
+    throw new Error('unsupported: нет проверенного SDK управления');
+}
+
 /** Временный ключ попадает только в stdin закрытого транспорта. */
 export function controlCommand(command) {
   if (
@@ -25,6 +33,7 @@ export async function forwardControl(stream, root) {
   }
   const { token, command } = JSON.parse(Buffer.concat(chunks));
   if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw new Error('Нет ключа окна');
+  await requireControlSdk();
   const { requestControl } = await import('@tfc/minecraft-stand/scoped-socket');
   return requestControl(root, controlCommand(command), token);
 }

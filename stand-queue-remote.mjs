@@ -65,7 +65,9 @@ const STATE_RU = {
 
 const sourceCmd = (args) => {
   if (!/^\d+\.\d+\.\d+$/.test(metadata.version)) throw new Error('Неизвестная версия Scripts');
-  return `exec "$HOME/.local/opt/tfc-stand/node/bin/node" "$HOME/.local/opt/tfc-scripts/${metadata.version}/node_modules/@tfc/scripts/stand-recipes18-source.mjs" ${args.map(q).join(' ')}`;
+  const source = args[0] === 'control' ? 'stand-control-source.mjs' : 'stand-recipes18-source.mjs';
+  const version = args[0] === 'control' ? metadata.version : '0.2.3';
+  return `exec "$HOME/.local/opt/tfc-stand/node/bin/node" "$HOME/.local/opt/tfc-scripts/${version}/node_modules/@tfc/scripts/${source}" ${args.map(q).join(' ')}`;
 };
 
 const hostCmd = (args) =>
@@ -74,6 +76,8 @@ const hostCmd = (args) =>
 /** Команда stand-queue.mjs на хосте без блокировки процесса (MCP-сервер в это время отвечает другим) → JSON */
 function hostAsync(args, { timeoutSec = 120, input } = {}) {
   return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    delete env.TFC_STAND_CONTROL_TOKEN;
     const child = spawn(
       'ssh',
       [
@@ -83,9 +87,10 @@ function hostAsync(args, { timeoutSec = 120, input } = {}) {
         '-o',
         'ServerAliveInterval=30',
         HOST,
-        args[0] === 'recipes18' ? sourceCmd(args) : hostCmd(args),
+        ['control', 'recipes18'].includes(args[0]) ? sourceCmd(args) : hostCmd(args),
       ],
       {
+        env,
         stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       },
     );
@@ -285,13 +290,11 @@ export const updateRuntimeRemote = async ({ wait = true } = {}) => {
   });
 };
 export async function controlRemote(command) {
-  await import('@tfc/minecraft-stand/scoped-socket').catch(() => {
-    throw new Error('unsupported: SDK без управления окном');
-  });
+  const { controlCommand, requireControlSdk } = await import('./stand-control-channel.mjs');
+  await requireControlSdk();
   const token = process.env.TFC_STAND_CONTROL_TOKEN;
   if (!/^[a-f0-9]{64}$/.test(token) || (await bridgeConnection()))
     throw new Error('unsupported: нет приватного маршрута окна');
-  const { controlCommand } = await import('./stand-control-channel.mjs');
   controlCommand(command);
   const result = await hostAsync(['control'], { input: JSON.stringify({ token, command }) });
   if (

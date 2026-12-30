@@ -1,5 +1,6 @@
 /** Подключение только внутри частного супервизора, создавшего процессы. CLI не создаёт исполнителя. */
 import fs from 'node:fs';
+import { requireControlSdk } from './stand-control-channel.mjs';
 import path from 'node:path';
 import { guiProfile, recoveryProfile } from './stand-frontier-control.mjs';
 
@@ -15,6 +16,52 @@ function directory(game) {
     return [stat.dev, stat.ino, stat.birthtimeNs].join('-');
   };
   return key(game) + '/' + key(world);
+}
+
+// Подписка существует до записи команды, в ответ принимается только stdout данной JVM.
+export async function visitResponse(current, child, action) {
+  requireHost(['load', 'baseline', 'six', 'checkpoint', 'interrupt', 'recovered'].includes(action) && child.current());
+  const stream = current.stdout;
+  const rows = [];
+  let partial = '';
+  return new Promise((resolve, reject) => {
+    const done = (ok) => {
+      clearTimeout(timer);
+      stream.off('data', read);
+      stream.off('end', fail);
+      current.stdin.off('error', fail);
+      if (ok) resolve(rows);
+      else reject(new Error('Не получено полное подтверждение JVM'));
+    };
+    const fail = () => done(false);
+    const read = (data) => {
+      partial += data.toString('utf8');
+      if (partial.length > 262144) return fail();
+      const parts = partial.split(/\r?\n/);
+      partial = parts.pop();
+      let complete = false;
+      for (const line of parts) {
+        if (line.includes('ASSERTFAIL')) return fail();
+        const match =
+          /^\[[^\]]+\] \[Server thread\/INFO\] \[STDOUT\/\]: \[frontier\.devtest\.VisitProbe18:[^\]]+\]: (FRONTIER VISIT18 .+)$/.exec(
+            line,
+          );
+        if (!match) {
+          if (line.includes('FRONTIER VISIT18')) return fail();
+          continue;
+        }
+        if (complete || rows.length >= 16) return fail();
+        rows.push(match[1]);
+        complete = match[1].startsWith('FRONTIER VISIT18 ' + (action === 'interrupt' ? 'CRASH_READY' : action) + ' ');
+      }
+      if (complete) done(true);
+    };
+    const timer = setTimeout(fail, action === 'interrupt' ? 7900 : 30000);
+    stream.on('data', read);
+    stream.once('end', fail);
+    current.stdin.once('error', fail);
+    current.stdin.write('frontier-visits18 ' + action + '\n');
+  });
 }
 
 function bindServer(owner, ownedJvm) {
@@ -34,50 +81,7 @@ function bindServer(owner, ownedJvm) {
   let child = bind(current, true);
   let property = true;
 
-  // Подписка существует до записи команды, в ответ принимается только stdout данной JVM.
-  async function probe(action) {
-    requireHost(
-      ['load', 'baseline', 'six', 'checkpoint', 'interrupt', 'recovered'].includes(action) && child.current(),
-    );
-    const stream = current.stdout;
-    const rows = [];
-    let partial = '';
-    return new Promise((resolve, reject) => {
-      const done = (ok) => {
-        clearTimeout(timer);
-        stream.off('data', read);
-        stream.off('end', fail);
-        current.stdin.off('error', fail);
-        if (ok) resolve(rows);
-        else reject(new Error('Не получено полное подтверждение JVM'));
-      };
-      const fail = () => done(false);
-      const read = (data) => {
-        partial += data.toString('utf8');
-        if (partial.length > 262144) return fail();
-        const parts = partial.split(/\r?\n/);
-        partial = parts.pop();
-        let complete = false;
-        for (const line of parts) {
-          if (line.includes('ASSERTFAIL')) return fail();
-          const match =
-            /^\[[^\]]+\] \[Server thread\/INFO\] \[STDOUT\/\]: \[frontier\.devtest\.VisitProbe18:[^\]]+\]: (FRONTIER VISIT18 .+)$/.exec(
-              line,
-            );
-          if (!match) continue;
-          if (complete || rows.length >= 16) return fail();
-          rows.push(match[1]);
-          complete = match[1].startsWith('FRONTIER VISIT18 ' + (action === 'interrupt' ? 'CRASH_READY' : action) + ' ');
-        }
-        if (complete) done(true);
-      };
-      const timer = setTimeout(fail, action === 'interrupt' ? 7900 : 30000);
-      stream.on('data', read);
-      stream.once('end', fail);
-      current.stdin.once('error', fail);
-      current.stdin.write('frontier-visits18 ' + action + '\n');
-    });
-  }
+  const probe = (action) => visitResponse(current, child, action);
   return {
     get child() {
       return child;
@@ -121,6 +125,7 @@ export async function attachFrontierControl({ owner, root, grant, token, preflig
       ['context', 'currentLease', 'owned', 'stop'].every((name) => typeof owner?.[name] === 'function') &&
       ['guiA', 'disposable'].includes(grant?.kind),
   );
+  await requireControlSdk();
   const sdk = await import('@tfc/minecraft-stand/scoped-control').catch(() => null);
   requireHost(sdk);
   const { openControl, ownedJvm } = sdk;

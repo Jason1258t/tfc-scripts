@@ -68,7 +68,7 @@ function fixture(t, kind) {
       id: grant.lease,
       job: grant.run,
       actor: grant.actor,
-      generation: 3,
+      since: 3,
       ref: grant.ref,
       openedAt: Date.now(),
       until: grant.until,
@@ -140,13 +140,15 @@ test('Отправитель, локальный SSH-дубль и закрыт�
   const c = sdk.openControl(f);
   const { serveControl } = await import('@tfc/minecraft-stand/scoped-socket');
   const token = randomBytes(32).toString('hex');
-  const stop = await serveControl(f.root, c, 'operator', token);
+  const socketRoot = path.join(f.root, '.local/state/tfc/frontier');
+  fs.mkdirSync(socketRoot, { recursive: true, mode: 0o700 });
+  const stop = await serveControl(socketRoot, c, 'operator', token);
   try {
     fs.writeFileSync(
       path.join(f.root, 'ssh'),
       `#!${process.execPath}
-if(!process.argv.at(-1).endsWith("'control'") || process.argv.join(' ').includes(process.env.TFC_STAND_CONTROL_TOKEN))process.exit(4);
-const r=require('node:child_process').spawnSync(process.execPath,['stand-queue.mjs','control'],{stdio:'inherit'});
+if(!process.argv.at(-1).includes('/0.2.4/node_modules/@tfc/scripts/stand-control-source.mjs') || !process.argv.at(-1).endsWith("'control'") || process.env.TFC_STAND_CONTROL_TOKEN || process.argv.join(' ').includes('${token}'))process.exit(4);
+const r=require('node:child_process').spawnSync(process.execPath,['stand-control-source.mjs','control'],{stdio:'inherit'});
 process.exit(r.status??4);`,
       { mode: 0o700 },
     );
@@ -154,7 +156,7 @@ process.exit(r.status??4);`,
       JSON.parse(
         (
           await promisify(execFile)(process.execPath, ['stand-queue-remote.mjs', 'control', JSON.stringify(cmd)], {
-            env: { HOME: f.root, PATH: f.root, TFC_STAND_CONTROL_ROOT: f.root, TFC_STAND_CONTROL_TOKEN: token },
+            env: { HOME: f.root, PATH: f.root, TFC_STAND_CONTROL_TOKEN: token },
           })
         ).stdout,
       );
@@ -297,3 +299,98 @@ test('Отсутствие интеграции хоста возвращает 
   const { attachFrontierControl } = await import('../stand-frontier-host.mjs');
   await assert.rejects(attachFrontierControl({ owner: {}, preflight: true }), /unsupported/);
 });
+
+test(
+  'Дочерняя Java без игры, обмен до checkpoint и штатный выход',
+  { skip: !sdk || !probe || !process.env.TFC_TEST_JAVA },
+  async (t) => {
+    const { spawn } = await import('node:child_process');
+    const { once } = await import('node:events');
+    const { visitResponse } = await import('../stand-frontier-host.mjs');
+    const { superviseDisposable } = await import('../stand-frontier-supervisor.mjs');
+    const { requestControl } = await import('@tfc/minecraft-stand/scoped-socket');
+    const f = recovery(t);
+    const game = fs.realpathSync(f.root);
+    fs.mkdirSync(path.join(game, 'world'));
+    fs.writeFileSync(
+      path.join(game, 'server.properties'),
+      'server-ip=127.0.0.1\nlevel-name=world\nenable-query=false\nenable-rcon=false\n',
+    );
+    const actions = ['load', 'baseline', 'six', 'checkpoint'];
+    for (const name of actions) fs.writeFileSync(path.join(game, name), f.steps[name].join('\n'));
+    fs.writeFileSync(
+      path.join(game, 'Fixture.java'),
+      `
+import java.io.*;
+import java.nio.file.*;
+class Fixture {
+  public static void main(String[] args) throws Exception {
+    BufferedReader input = new BufferedReader(new InputStreamReader(System.in));
+    for (String action : new String[]{"load","baseline","six","checkpoint"}) {
+      String command = input.readLine();
+      if ("stop".equals(command)) return;
+      if (!("frontier-visits18 "+action).equals(command)) throw new IOException();
+      for (String row : Files.readAllLines(Path.of(action)))
+        System.out.println("[test] [Server thread/INFO] [STDOUT/]: [frontier.devtest.VisitProbe18:fixture:1]: FRONTIER VISIT18 "+row);
+    }
+    if (!"stop".equals(input.readLine())) throw new IOException();
+  }
+}`,
+    );
+    const child = spawn(
+      process.env.TFC_TEST_JAVA,
+      ['-Djava.awt.headless=true', '-Dfrontier.visit18.disposable=true', 'Fixture.java'],
+      { cwd: game, env: { LANG: 'C', HOME: game }, stdio: ['pipe', 'pipe', 'inherit'] },
+    );
+    const ended = once(child, 'close');
+    await once(child, 'spawn');
+    try {
+      const handle = sdk.ownedJvm(child);
+      assert.ok(handle.current());
+      const slot = {
+        ...f.host,
+        filesReleased: () => !handle.current(),
+        restored: () => true,
+        waitTicks: assert.fail,
+        waitForChunk: () => {},
+        checkCohort: assert.fail,
+        checkNpcFiles: assert.fail,
+        restartSameWorldWithoutProperty: assert.fail,
+      };
+      const token = randomBytes(32).toString('hex');
+      const config = { slot, child, game, disk: f.host.disk, grant: f.grant, token, root: game };
+      if (process.platform === 'linux') {
+        const pre = () => superviseDisposable({ ...config, preflight: true });
+        await assert.rejects(superviseDisposable({ ...config, preflight: true, game: path.join(game, 'world') }));
+        assert.equal((await pre()).supported, true);
+        assert.equal(fs.existsSync(path.join(game, 'slot.lock')), false);
+        const close = await superviseDisposable(config);
+        try {
+          await assert.rejects(requestControl(game, f.command('interrupt'), token));
+          const first = await requestControl(game, f.command('prepare'), token);
+          assert.equal(first.value.identity.pid, child.pid);
+          assert.equal(first.value.cohort.length, 6);
+          assert.deepEqual(await requestControl(game, f.command('status'), token), first);
+          await assert.rejects(requestControl(game, f.command('prepare'), token));
+          await requestControl(game, f.command('stop', 2), token);
+        } finally {
+          await close();
+        }
+      } else {
+        await assert.rejects(superviseDisposable(config), /unsupported/);
+        await assert.rejects(visitResponse(child, handle, 'shell'));
+        for (const action of actions)
+          assert.deepEqual(
+            await visitResponse(child, handle, action),
+            f.steps[action].map((row) => 'FRONTIER VISIT18 ' + row),
+          );
+        child.stdin.end('stop\n');
+      }
+      assert.deepEqual(await ended, [0, null]);
+      assert.equal(handle.current(), false);
+    } finally {
+      if (child.stdin.writable) child.stdin.end('stop\n');
+      await ended;
+    }
+  },
+);

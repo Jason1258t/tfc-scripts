@@ -32,7 +32,13 @@ import {
   viewText,
   waitJob,
 } from '../../stand-queue-remote.mjs';
-import { submitDeclaration, retryDeclaration, listDeclarations, declarationsText } from '../../stand-declaration.mjs';
+import {
+  declarationHistory,
+  submitDeclaration,
+  retryDeclaration,
+  listDeclarations,
+  declarationsText,
+} from '../../stand-declaration.mjs';
 import { NICK, str, num } from '../fmt.mjs';
 import { ADDONS_DIR } from '../resources.mjs';
 
@@ -554,6 +560,26 @@ async function addonStand(a) {
   ].join('\n');
 }
 
+const historyFields = {
+  sources: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'Registered names, e.g. pool, legacy. Default all accessible',
+  },
+  key: str('Exact idempotency key, never an access token'),
+  id: str('Job ID'),
+  dev: str('Dev number, e.g. 1205.3'),
+  name: str('Exact name'),
+  ref: str('Declaration SHA256'),
+  nodeId: str('Assigned node'),
+  status: str('State or verdict'),
+  from: str('Inclusive ISO UTC'),
+  to: str('Exclusive ISO UTC'),
+  sort: { type: 'string', enum: ['asc', 'desc'] },
+  limit: { type: 'integer', minimum: 1, maximum: 20 },
+  cursor: str('Repeat filters with next cursor'),
+};
+
 export const TOOLS = [
   {
     name: 'addon_devserver',
@@ -829,6 +855,24 @@ export const TOOLS = [
         `Задание ${a.id}, журнал ${r.source}: строк${a.grep ? ` по «${a.grep}»` : ''} ${r.total}, последние ${r.lines.length}:`,
         ...r.lines,
       ].join('\n');
+    },
+  },
+  {
+    name: 'stand_history',
+    description:
+      'Read registered queues by exact filters, including active jobs. Metadata only. Check sources and coverage. Absence never permits resubmission.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: historyFields },
+    handler: async (args) => {
+      if (
+        Object.keys(args).some((k) => !Object.hasOwn(historyFields, k)) ||
+        ('limit' in args && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 20))
+      )
+        return JSON.stringify({
+          outcome: 'unknown',
+          coverage: 'partial',
+          reason: 'Проверьте параметры поиска. Лимит от 1 до 20.',
+        });
+      return JSON.stringify(await declarationHistory(args));
     },
   },
   {

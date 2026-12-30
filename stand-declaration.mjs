@@ -127,6 +127,54 @@ export async function cancelDeclaration(id) {
   );
   return { state: result.job.cancelRequested && result.job.state === 'running' ? 'cancelling' : result.job.state };
 }
+// Поиск может читать отдельный диспетчер без переключения маршрута выдачи.
+export async function declarationHistory(query) {
+  const unknown = {
+    outcome: 'unknown',
+    coverage: 'partial',
+    jobs: [],
+    scopes: [],
+    reason: 'Запрос отклонён или источник истории недоступен. Не повторяйте выдачу.',
+  };
+  try {
+    const file = process.env.TFC_STAND_HISTORY_TARGET;
+    const connection = file ? JSON.parse(await fs.readFile(file, 'utf8')) : await target();
+    const result = await requestTarget(
+      connection,
+      { method: 'POST', path: '/history', body: query },
+      { signal: AbortSignal.timeout(12000) },
+    );
+    if (
+      result?.historyVersion !== 1 ||
+      !Array.isArray(result.jobs) ||
+      !Array.isArray(result.scopes) ||
+      !['found', 'not_found_verified', 'unknown'].includes(result.outcome)
+    )
+      return unknown;
+    if (
+      result.outcome === 'not_found_verified' &&
+      (result.coverage !== 'complete' ||
+        !result.scopes.length ||
+        result.total !== 0 ||
+        result.jobs.length ||
+        result.cursor ||
+        result.scopes.some(
+          (s) => s.coverage !== 'complete' || !s.epoch || !s.identity?.sha256 || !s.boot || s.total !== 0,
+        ) ||
+        query.sources?.some((name) => !result.scopes.some((s) => s.source === name)))
+    )
+      return unknown;
+    // Даже при ответе более нового сервера не пропускаем поля вне контракта метаданных.
+    const fields = (
+      'historyVersion outcome coverage reason scopes from to total conflict jobs cursor ' +
+      'source boot epoch identity version sha256 role nodeId peer legacy skipped observedAt ' +
+      'id name state verdict createdAt dev ref submission remoteId uncertain'
+    ).split(' ');
+    return JSON.parse(JSON.stringify(result, fields));
+  } catch {
+    return unknown;
+  }
+}
 export const listDeclarations = async () => {
   const connection = await target();
   return throughBridge(connection, () => requestTarget(connection, { path: '/jobs' }));

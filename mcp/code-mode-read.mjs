@@ -292,6 +292,9 @@ export async function map_regions(a) {
 export async function stand_log(a) {
   return byName.get('stand_log')(a);
 }
+export async function stand_history(a) {
+  return byName.get('stand_history')(a);
+}
 export async function stand_jobs(a) {
   return byName.get('stand_jobs')(a);
 }

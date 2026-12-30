@@ -20,7 +20,6 @@
  * Результаты — в ~/.cache/tfc-plans/stand-queue/<id> на Mac (TFC_STAND_RESULTS — другая папка). Библиотека для MCP
  * (stand_*): в stdout не пишет.
  */
-import metadata from './package.json' with { type: 'json' };
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -64,9 +63,9 @@ const STATE_RU = {
 };
 
 const sourceCmd = (args) => {
-  if (!/^\d+\.\d+\.\d+$/.test(metadata.version)) throw new Error('Неизвестная версия Scripts');
   const source = args[0] === 'control' ? 'stand-control-source.mjs' : 'stand-recipes18-source.mjs';
-  const version = args[0] === 'control' ? metadata.version : '0.2.3';
+  // Обновление поиска не переключает уже принятые источники управления и отчётов.
+  const version = args[0] === 'control' ? '0.2.5' : '0.2.3';
   return `exec "$HOME/.local/opt/tfc-stand/node/bin/node" "$HOME/.local/opt/tfc-scripts/${version}/node_modules/@tfc/scripts/${source}" ${args.map(q).join(' ')}`;
 };
 

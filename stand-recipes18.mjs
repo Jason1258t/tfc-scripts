@@ -7,6 +7,7 @@ import { digest } from '@tfc/minecraft-stand/passport';
 const ID = /^\d{8}-\d{6}-[a-f0-9]{4}$/;
 const FILE = 'logs/frontier-recipes18.jsonl.gz';
 const LIMIT = 2097152;
+const RUNNER = { version: '0.13.1', sha256: '04051d5b408e4fad9c8c396af001bbc5d81172706f77b10e810c5f856ae2d0ca' };
 const MARK = 'FRONTIER RECIPES18 OBSERVED';
 const FORMAT =
   /^FRONTIER RECIPES18 OBSERVED recipes=[1-9]\d* items=[1-9]\d* fluids=[1-9]\d* blocks=[1-9]\d* codecErrors=\d+ previewErrors=\d+ size=([1-9]\d{0,6}) sha256=([a-f0-9]{64})$/;
@@ -64,11 +65,26 @@ async function bind(root, key, receipt, readBounded) {
   }
 }
 
-export async function sourceRecipes(root, args, grant) {
+export async function sourceRecipes(root, args, grant, state = root) {
   const { readBounded, readArtifact } = await sdk();
   authorize(grant);
-  if (args.length === 0)
-    return { version: 1, artifact: 'recipes18', maxBytes: LIMIT, note: grant.note, expires: grant.end };
+  if (args.length === 0) {
+    const previous = await readBounded(state, 'recipes18-' + digest(grant.note) + '.json', 4096).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    const boundId = previous ? JSON.parse(previous).id : null;
+    check(boundId === null || ID.test(boundId));
+    return {
+      version: 1,
+      artifact: 'recipes18',
+      maxBytes: LIMIT,
+      note: grant.note,
+      expires: grant.end,
+      runner: RUNNER,
+      jars: grant.jars,
+      boundId,
+    };
+  }
   const [id, expected] = args;
   check(args.length <= 2 && typeof id === 'string' && ID.test(id));
   const prefix = 'jobs/' + id + '/';
@@ -123,6 +139,11 @@ export async function sourceRecipes(root, args, grant) {
   const key = digest({ directory: path.join(root, prefix, 'standalone'), ref: submitted.ref });
   check(submitted.key === key && queue.key === key);
   const passport = await json(base + 'passport.json');
+  check(
+    [job.runtime.identity, spec.runner, submitted.worker, queue.worker, passport.worker, passport.runner].every(
+      (identity) => identity?.version === RUNNER.version && identity.sha256 === RUNNER.sha256,
+    ),
+  );
   const result = await json(base + 'result.json');
   const outer = await json('result.json');
   check(
@@ -153,7 +174,7 @@ export async function sourceRecipes(root, args, grant) {
   const bytes = await readArtifact(root, prefix + base + FILE, proof);
   check(bytes[0] === 31 && bytes[1] === 139 && bytes[2] === 8);
   authorize(grant);
-  await bind(root, grant.note, receipt, readBounded);
+  await bind(state, grant.note, receipt, readBounded);
   if (args.length === 1) return receipt;
   check(expected === digest(receipt));
   authorize(grant);
@@ -168,6 +189,7 @@ export async function receiveRecipes(root, id, request) {
       status.version !== 1 ||
       status.artifact !== 'recipes18' ||
       status.maxBytes !== LIMIT ||
+      digest(status.runner) !== digest(RUNNER) ||
       !(status.expires > Date.now())
     )
       throw new Error(UNSUPPORTED);

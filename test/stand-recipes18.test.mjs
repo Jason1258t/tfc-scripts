@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { digest } from '@tfc/minecraft-stand/passport';
 import { sourceRecipes, receiveRecipes } from '../stand-recipes18.mjs';
 
+const runner = { version: '0.13.1', sha256: '04051d5b408e4fad9c8c396af001bbc5d81172706f77b10e810c5f856ae2d0ca' };
 const id = '20300101-000000-abcd';
 const supported = await import('@tfc/minecraft-stand/artifact-v1').then(
   () => true,
@@ -49,7 +50,11 @@ async function fixture(t) {
     note: 'FR18-12345678 frontier-recipes18',
     jars: [1, 2, 3, 4, 5].map((n) => digest(n)),
   };
-  const candidate = { files: grant.jars.map((sha256, i) => ({ path: 'mods/' + i + '.jar', sha256 })) };
+  const candidate = {
+    schemaVersion: 1,
+    type: 'tree',
+    files: grant.jars.map((sha256, i) => ({ path: 'mods/' + i + '.jar', sha256, size: 12, executable: false })),
+  };
   const step = {
     kind: 'server',
     id: 'server',
@@ -58,9 +63,15 @@ async function fixture(t) {
     server: { properties: { 'level-type': 'minecraft\\:flat' } },
     adapters: [{ name: 'rcon', options: { commands: ['sleep 10', 'frontier-recipes18'] } }],
   };
-  const spec = { steps: [step], candidate: { sha256: digest(candidate) } };
+  const spec = {
+    runner,
+    environment: { loader: { version: 'neoforge-21.1.251' } },
+    steps: [step],
+    candidate: { sha256: digest(candidate) },
+  };
   const ref = { sha256: digest(spec) };
   const queue = {
+    worker: runner,
     key: digest({ directory: path.join(dir, 'standalone'), ref }),
     id: 'stand-' + randomUUID(),
     ref,
@@ -68,7 +79,7 @@ async function fixture(t) {
     verdict: 'passed',
     runId: 'tfc-profile-' + randomUUID(),
   };
-  const passport = { runId: queue.runId, job: ref, candidate: spec.candidate };
+  const passport = { runner, worker: runner, runId: queue.runId, job: ref, candidate: spec.candidate };
   const result = {
     runId: queue.runId,
     job: ref,
@@ -82,7 +93,7 @@ async function fixture(t) {
     state: 'done',
     ok: true,
     code: 0,
-    runtime: { standalone: true },
+    runtime: { standalone: true, identity: runner },
     snapshot: {
       id: '20261117-180033-6dff',
       sha256: '283e8d5ce472bfddc661acf3f578a41609c4e33fc132500b810df41dc1fe3029',
@@ -109,10 +120,58 @@ async function fixture(t) {
     assert.equal(cmd, 'recipes18');
     return sourceRecipes(root, args, grant);
   };
-  return { root, grant, bytes, file, log, marker, local, job, spec, save, request, logs };
+  return {
+    root,
+    grant,
+    bytes,
+    file,
+    log,
+    marker,
+    local,
+    job,
+    spec,
+    save,
+    request,
+    logs,
+    dir,
+    passport,
+    result,
+    candidate,
+  };
 }
 
 if (supported) {
+  test('Фактическая раскладка finishStandalone и закреплённые версии runner', async (t) => {
+    const f = await fixture(t);
+    const { ArtifactStore } = await import('@tfc/minecraft-stand/store');
+    const { finishStandalone } = await import('../stand-execute.mjs');
+    const directory = path.join(f.dir, 'standalone');
+    const output = path.join(directory, 'results');
+    const storeRoot = path.join(f.root, 'store');
+    const store = new ArtifactStore(storeRoot);
+    await store.putJSON(f.candidate);
+    await fs.mkdir(path.join(output, 'server'), { recursive: true });
+    await fs.rename(f.logs, path.join(output, 'server', 'logs'));
+    await fs.rename(f.job.result, f.job.result + '-old');
+    await f.save('standalone/results/passport.json', f.passport);
+    await f.save('standalone/results/result.json', f.result);
+    const finished = await finishStandalone(
+      {
+        directory,
+        profile: { storeRoot, identity: runner },
+        frozen: { job: f.spec },
+        metadata: { kind: 'server', mods: f.candidate.files.map((file) => path.basename(file.path)) },
+      },
+      { output, result: f.result },
+      0,
+    );
+    assert.equal(finished.out, f.job.result);
+    assert.equal(finished.ok, true);
+    const got = await receiveRecipes(f.local, id, f.request);
+    assert.deepEqual(await fs.readFile(got.local), f.bytes);
+    await f.save('job.json', { ...f.job, runtime: { standalone: true, identity: { ...runner, version: '0.14.0' } } });
+    await assert.rejects(f.request(['recipes18', id]));
+  });
   test('Адресное чтение, потеря ответа, восстановление по тому же ID без повторной передачи', async (t) => {
     const { local, request, bytes } = await fixture(t);
     assert.equal((await receiveRecipes(local, undefined, request)).version, 1);
@@ -207,26 +266,30 @@ if (supported) {
   });
   test('CLI и обработчик MCP через изолированный транспорт и настоящий CLI источника', async (t) => {
     const { root, local, grant, bytes } = await fixture(t);
+    const state = path.join(root, '.config/tfc/recipes18');
+    await fs.mkdir(state, { recursive: true, mode: 0o700 });
+    const grantFile = path.join(state, 'grant.json');
+    await fs.writeFile(grantFile, JSON.stringify({ ...grant, queue: root }), { mode: 0o600 });
     const ssh = path.join(root, 'ssh');
     await fs.writeFile(
       ssh,
       `#!${process.execPath}
 const m=process.argv.at(-1).match(/'recipes18'(?: '([0-9a-f-]+)')?(?: '([0-9a-f]+)')?$/);
-if(!m)process.exit(3);
-const r=require('node:child_process').spawnSync(process.execPath,['stand-queue.mjs','recipes18',...m.slice(1).filter(Boolean)],{stdio:'inherit'});
+if(!m || !process.argv.at(-1).includes('/stand-recipes18-source.mjs') || process.argv.at(-1).includes('stand-queue.mjs'))process.exit(3);
+const r=require('node:child_process').spawnSync(process.execPath,['stand-recipes18-source.mjs','recipes18',...m.slice(1).filter(Boolean)],{stdio:'inherit'});
 process.exit(r.status??4);`,
       { mode: 0o700 },
     );
     const env = {
       PATH: root,
       HOME: root,
-      TFC_STAND_QUEUE: root,
+
       TFC_STAND_RESULTS: local,
-      TFC_RECIPES18_GRANT: JSON.stringify(grant),
     };
     const run = (args) => JSON.parse(execFileSync(process.execPath, args, { env, encoding: 'utf8' }));
     assert.equal(run(['stand-queue-remote.mjs', 'recipes18']).maxBytes, 2097152);
-    const got = run(['stand-queue-remote.mjs', 'recipes18', id]);
+    assert.throws(() => run(['stand-recipes18-only.mjs', 'submit', 'server']));
+    const got = run(['stand-recipes18-only.mjs', id]);
     assert.deepEqual(await fs.readFile(got.local), bytes);
     const mcp = run([
       '--input-type=module',
@@ -234,6 +297,15 @@ process.exit(r.status??4);`,
       `import {TOOLS} from './mcp/tools/devserver.mjs';console.log(await TOOLS.find(t=>t.name==='stand_wait').handler({id:'${id}',resultMode:'recipes18'}))`,
     ]);
     assert.equal(mcp.recovered, true);
+    assert.equal(run(['stand-queue-remote.mjs', 'recipes18']).boundId, id);
     assert.equal(mcp.sha256, got.sha256);
+    assert.deepEqual(
+      (await fs.readdir(root)).filter((name) => name.startsWith('recipes18-')),
+      [],
+    );
+    await fs.chmod(grantFile, 0o644);
+    assert.throws(() => run(['stand-queue-remote.mjs', 'recipes18']));
+    await fs.unlink(grantFile);
+    assert.throws(() => run(['stand-queue-remote.mjs', 'recipes18', id]));
   });
 }

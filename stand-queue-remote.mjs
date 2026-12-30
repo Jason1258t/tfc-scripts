@@ -20,6 +20,7 @@
  * Результаты — в ~/.cache/tfc-plans/stand-queue/<id> на Mac (TFC_STAND_RESULTS — другая папка). Библиотека для MCP
  * (stand_*): в stdout не пишет.
  */
+import metadata from './package.json' with { type: 'json' };
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -62,6 +63,11 @@ const STATE_RU = {
   cancelled: 'отменено',
 };
 
+const sourceCmd = (args) => {
+  if (!/^\d+\.\d+\.\d+$/.test(metadata.version)) throw new Error('Неизвестная версия Scripts');
+  return `exec "$HOME/.local/opt/tfc-stand/node/bin/node" "$HOME/.local/opt/tfc-scripts/${metadata.version}/node_modules/@tfc/scripts/stand-recipes18-source.mjs" ${args.map(q).join(' ')}`;
+};
+
 const hostCmd = (args) =>
   `set -a && . ${ENV_FILE} && set +a && export PATH=${OPT}/node/bin:$PATH && export TFC_STAND_QUEUE="\${TFC_STAND_QUEUE:-$HOME/${REMOTE_QUEUE}}" && if [ -n "\${TFC_QUEUE_SCRIPTS_DIR:-}" ]; then test -n "\${TFC_QUEUE_CODE_ROOT:-}" && test -n "\${TFC_STAND_PROFILE:-}" && cd "$TFC_QUEUE_CODE_ROOT" && entry=$(realpath "$TFC_QUEUE_SCRIPTS_DIR/stand-queue.mjs"); else cd ${REPO} && entry=${q(ENTRY)} && if [ ! -f "$entry" ]; then entry=stand-queue.mjs; fi; fi && exec node "$entry" ${args.map(q).join(' ')}`;
 
@@ -70,7 +76,15 @@ function hostAsync(args, { timeoutSec = 120, input } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       'ssh',
-      [...SSH, '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', HOST, hostCmd(args)],
+      [
+        ...SSH,
+        '-o',
+        'ConnectTimeout=15',
+        '-o',
+        'ServerAliveInterval=30',
+        HOST,
+        args[0] === 'recipes18' ? sourceCmd(args) : hostCmd(args),
+      ],
       {
         stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       },
@@ -271,6 +285,9 @@ export const updateRuntimeRemote = async ({ wait = true } = {}) => {
   });
 };
 export async function controlRemote(command) {
+  await import('@tfc/minecraft-stand/scoped-socket').catch(() => {
+    throw new Error('unsupported: SDK без управления окном');
+  });
   const token = process.env.TFC_STAND_CONTROL_TOKEN;
   if (!/^[a-f0-9]{64}$/.test(token) || (await bridgeConnection()))
     throw new Error('unsupported: нет приватного маршрута окна');

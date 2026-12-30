@@ -150,12 +150,12 @@ test('GUI A ограничен двумя профилями и игрой, от
     { type: 'clipboard' },
   ])
     await assert.rejects(request('input', 1, input));
-  await request('input', 1, { type: 'tap', key: 'W', ms: 200 });
+  await request('input', 1, { type: 'tap', key: 'F9', ms: 200 });
   assert.equal((await request('frame', 2)).value.png, 'iVBORw0KGgo=');
   f.host.client.identity.start = '11';
   await assert.rejects(request('frame', 3));
   await request('stop', 3);
-  assert.deepEqual(f.events, ['W', 'release', 'stop']);
+  assert.deepEqual(f.events, ['F9', 'release', 'stop']);
 });
 test('Отправитель, локальный SSH-дубль и закрытый сокет супервизора', { skip: !sdk }, async (t) => {
   const f = fixture(t, 'guiA');
@@ -174,7 +174,7 @@ test('Отправитель, локальный SSH-дубль и закрыт�
     fs.writeFileSync(
       path.join(f.root, 'ssh'),
       `#!${process.execPath}
-if(!process.argv.at(-1).includes('/0.2.4/node_modules/@tfc/scripts/stand-control-source.mjs') || !process.argv.at(-1).endsWith("'control'") || process.env.TFC_STAND_CONTROL_TOKEN || process.argv.join(' ').includes('${token}'))process.exit(4);
+if(!process.argv.at(-1).includes('/0.2.5/node_modules/@tfc/scripts/stand-control-source.mjs') || !process.argv.at(-1).endsWith("'control'") || process.env.TFC_STAND_CONTROL_TOKEN || process.argv.join(' ').includes('${token}'))process.exit(4);
 const r=require('node:child_process').spawnSync(process.execPath,['stand-control-source.mjs','control'],{stdio:'inherit'});
 process.exit(r.status??4);`,
       { mode: 0o700 },

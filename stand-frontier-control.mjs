@@ -33,9 +33,26 @@ function guiInput(input, width, height) {
   if (input.type === 'tap')
     check(
       Object.keys(input).length === 3 &&
-        ['W', 'A', 'S', 'D', 'E', 'SPACE', 'ESCAPE', 'SHIFT', '1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(
-          input.key,
-        ) &&
+        [
+          'W',
+          'A',
+          'S',
+          'D',
+          'E',
+          'F9',
+          'SPACE',
+          'ESCAPE',
+          'SHIFT',
+          '1',
+          '2',
+          '3',
+          '4',
+          '5',
+          '6',
+          '7',
+          '8',
+          '9',
+        ].includes(input.key) &&
         Number.isInteger(input.ms) &&
         input.ms > 0 &&
         input.ms <= 500,

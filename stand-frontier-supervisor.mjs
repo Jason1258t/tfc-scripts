@@ -71,6 +71,8 @@ export function clientSupervisor({ slot, queueRoot, stepId, grant: input, token,
           lease.job === grant.run &&
           lease.ref === ref &&
           lease.actor === grant.actor &&
+          lease.client === GUI.player &&
+          grant.client === GUI.player &&
           lease.since === grant.generation &&
           lease.since > 0 &&
           lease.openedAt >= lease.since &&
@@ -89,7 +91,8 @@ export function clientSupervisor({ slot, queueRoot, stepId, grant: input, token,
     await verifyPlayerDirectory(game, checksums, signal);
     guard();
     verifiedGame = game;
-    return { player: GUI.player, uuid: GUI.uuid };
+    check(Number.isInteger(grant.port) && grant.port >= 1024 && grant.port <= 65535);
+    return { player: GUI.player, uuid: GUI.uuid, loopbackPort: grant.port, shortcut: 'key.ftbquests.quests' };
   }
   async function onClientReady({ child, display, java, ref, game, stepId: actual, signal }) {
     check(verifiedGame && verifiedGame === game);
@@ -101,6 +104,7 @@ export function clientSupervisor({ slot, queueRoot, stepId, grant: input, token,
         !signal.aborted &&
         fs.realpathSync('/proc/' + child.pid + '/cwd') === game,
     );
+    slot.bind(child, display, java);
     const ending = Promise.withResolvers();
     const exited = once(child, 'close');
     const owner = {
@@ -144,7 +148,7 @@ export function clientSupervisor({ slot, queueRoot, stepId, grant: input, token,
   return { prepareClient, onClientReady };
 }
 
-function checkServer(game) {
+export function checkServer(game) {
   const file = path.join(game, 'server.properties');
   check(fs.realpathSync(file) === file && fs.statSync(file).size < 65536);
   const text = fs.readFileSync(file, 'utf8');
@@ -161,6 +165,7 @@ function checkServer(game) {
       values.get('server-ip') === '127.0.0.1' &&
       ['enable-rcon', 'enable-query'].every((key) => values.get(key) === 'false'),
   );
+  return values;
 }
 
 // Для отдельного процесса вне очереди. Первый запуск создаёт сам владелец, повторно применяется тот же план.
@@ -199,6 +204,7 @@ export async function superviseDisposable({
     child,
     game,
     disk,
+    checkpoint: slot.checkpoint?.bind(slot),
     owned: () => slot.owned(),
     context: () => slot.context(),
     currentLease: () => slot.currentLease(),

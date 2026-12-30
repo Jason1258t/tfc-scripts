@@ -1,0 +1,127 @@
+/** Наблюдения из stdout дочернего процесса и с диска нового мира. */
+import fs from 'node:fs/promises';
+import { gunzipSync, inflateSync } from 'node:zlib';
+import { setTimeout as delay } from 'node:timers/promises';
+import { readNbt } from '@tfc/core/nbt';
+import { readBounded } from '@tfc/minecraft-stand/artifact-v1';
+import { requireOwner as check, hash } from './stand-frontier-guard.mjs';
+
+const limit = 8 * 1024 * 1024;
+const pos = (3202n << 38n) | (3207n << 12n) | 200n;
+function uuid(row, key) {
+  const data = row.get(key)?.value;
+  check(data instanceof Int32Array && data.length === 4);
+  const hex = Array.from(data, (n) => (n >>> 0).toString(16).padStart(8, '0')).join('');
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
+function same(ids, expected) {
+  check(ids.length === expected.length && new Set(ids).size === ids.length && expected.every((id) => ids.includes(id)));
+}
+export async function inspectWorld(game, expected) {
+  check([5, 6].includes(expected.length) && new Set(expected).size === expected.length);
+  const bytes = await readBounded(game, 'world/data/frontier_visitor_recovery.dat', limit);
+  const data = (await readNbt(gunzipSync(bytes, { maxOutputLength: limit }))).root.value.get('data').value;
+  const rows = data.get('Intents').value.map((t) => t.value);
+  const intents = rows.map((row) => {
+    check(
+      uuid(row, 'Owner') === '00000000-0000-04ae-0000-000000000001' &&
+        row.get('Core')?.value === pos &&
+        row.get('Dimension')?.value === 'minecraft:overworld' &&
+        row.get('Retiring')?.value === 0,
+    );
+    return uuid(row, 'Npc');
+  });
+  same(intents, expected);
+  const traders = rows.filter((row) => row.has('Stall'));
+  same(
+    traders.map((row) => uuid(row, 'Npc')),
+    expected.slice(0, expected.length - 3),
+  );
+  check(new Set(traders.map((row) => row.get('Stall').value)).size === traders.length);
+  const entities = [],
+    files = [];
+  const regions = await fs.readdir(game + '/world/entities');
+  for (const name of regions) {
+    check(/^r\.-?\d+\.-?\d+\.mca$/.test(name));
+    const region = await readBounded(game, 'world/entities/' + name, 64 * 1024 * 1024);
+    check(region.length >= 8192 && region.length % 4096 === 0);
+    files.push({ name, sha256: hash(region) });
+    for (let i = 0; i < 4096; i += 4) {
+      const offset = region.readUIntBE(i, 3) * 4096,
+        size = region[i + 3] * 4096;
+      if (!offset && !size) continue;
+      check(offset >= 8192 && size && offset + size <= region.length);
+      const n = region.readUInt32BE(offset);
+      check(n > 1 && n + 4 <= size && region[offset + 4] === 2);
+      const chunk = inflateSync(region.subarray(offset + 5, offset + 4 + n), { maxOutputLength: limit });
+      check(chunk[0] === 10);
+      const list = (await readNbt(chunk)).root.value.get('Entities').value;
+      for (const { value } of list)
+        if (value.get('id')?.value?.startsWith('easy_npc:')) entities.push(uuid(value, 'UUID'));
+    }
+  }
+  same(entities, expected);
+  return { intents, entities, files, registry: hash(bytes) };
+}
+
+// Не использовать задержку по часам в качестве доказательства тиков.
+export async function observeTime(query, start = null) {
+  const until = performance.now() + 35000;
+  let previous = start;
+  while (performance.now() < until) {
+    const tick = await query();
+    if (tick !== null) {
+      check(Number.isSafeInteger(tick) && tick >= 0 && (previous === null || tick >= previous));
+      if (start === null || tick - start >= 200) return tick;
+      previous = tick;
+    }
+    await delay(250);
+  }
+  throw new Error('Не подтверждены загрузка чанка и ход игровых тиков');
+}
+
+function answer(child, text, pattern, timeout) {
+  return new Promise((resolve, reject) => {
+    let partial = '';
+    const end = (result) => {
+      clearTimeout(timer);
+      child.stdout.off('data', read);
+      child.stdout.off('end', fail);
+      child.stdin.off('error', fail);
+      if (!result) reject(new Error('Нет наблюдения от своей JVM'));
+      else resolve(result);
+    };
+    const fail = () => end(null);
+    const read = (data) => {
+      partial += data.toString('utf8');
+      if (partial.length > 262144) return fail();
+      const lines = partial.split('\n');
+      partial = lines.pop();
+      for (const line of lines) {
+        if (line.includes('ASSERTFAIL')) return fail();
+        if (!/^\[[^\]]+\] \[Server thread\/INFO\]/.test(line)) continue;
+        const match = pattern.exec(line.trimEnd());
+        if (match) return end(match);
+      }
+    };
+    const timer = setTimeout(fail, timeout);
+    child.stdout.on('data', read);
+    child.stdout.once('end', fail);
+    child.stdin.once('error', fail);
+    if (text) child.stdin.write(text + '\n');
+  });
+}
+export const ready = (child) => answer(child, null, /: Done \([0-9.]+s\)! For help, type "help"$/, 600000);
+export async function loadedTime(child) {
+  const m = await answer(
+    child,
+    'execute if loaded 3202 200 3207 run time query gametime',
+    /: (?:The time is (\d+)|Test failed)$/,
+    5000,
+  );
+  return m[1] === undefined ? null : Number(m[1]);
+}
+export const flush = (child) => answer(child, 'save-all flush', /: Saved the game$/, 30000);
+
+export const emptyServer = (child) =>
+  answer(child, 'list', /: There are 0 of a max of [0-9]+ players online:\s*$/, 5000);

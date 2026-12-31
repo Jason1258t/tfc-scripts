@@ -79,15 +79,27 @@ export async function inspectWorld(game, expected) {
     const region = await regionBytes(game, name);
     files.push({ name, sha256: hash(region) });
     if (region.length === 0) continue;
-    check(region.length >= 8192 && region.length % 4096 === 0);
+    // RegionFile.flush() синхронизирует данные, но padToFullSector выполняется только при close().
+    // Допускаем отсутствие хвостового выравнивания, никогда не дописываем байты в доказательство.
+    check(region.length >= 8192);
+    const sectors = Math.ceil(region.length / 4096);
+    const used = new Set();
     for (let i = 0; i < 4096; i += 4) {
       const offset = region.readUIntBE(i, 3) * 4096,
         size = region[i + 3] * 4096;
       if (!offset && !size) continue;
-      check(offset >= 8192 && size && offset + size <= region.length);
+      check(offset >= 8192 && size && offset + 5 <= region.length && offset + size <= sectors * 4096);
+      for (let pos = offset; pos < offset + size; pos += 4096) {
+        check(!used.has(pos));
+        used.add(pos);
+      }
       const n = region.readUInt32BE(offset);
-      check(n > 1 && n + 4 <= size && region[offset + 4] === 2);
-      const chunk = inflateSync(region.subarray(offset + 5, offset + 4 + n), { maxOutputLength: limit });
+      check(n > 1 && n + 4 <= size && offset + 4 + n <= region.length && region[offset + 4] === 2);
+      const { buffer: chunk, engine } = inflateSync(region.subarray(offset + 5, offset + 4 + n), {
+        maxOutputLength: limit,
+        info: true,
+      });
+      check(engine.bytesWritten === n - 1);
       check(chunk[0] === 10);
       const list = (await readNbt(chunk)).root.value.get('Entities').value;
       for (const { value } of list)

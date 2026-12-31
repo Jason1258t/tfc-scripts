@@ -4,8 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
 const original = '/var/lib/stand-admission/home.lock';
-const previous = '/var/lib/stand-admission/home-03.lock';
-export const gate = '/var/lib/stand-admission/home-04.lock';
+const third = '/var/lib/stand-admission/home-03.lock';
+const previous = '/var/lib/stand-admission/home-04.lock';
+export const gate = '/var/lib/stand-admission/home-05.lock';
 export const checksum = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const legacy = '04051d5b408e4fad9c8c396af001bbc5d81172706f77b10e810c5f856ae2d0ca';
 export const history = 'e580481c2c24e8bea6729146ea9025331e970a8a2a339f28246ce76de54777ca';
@@ -155,12 +156,14 @@ export function priorLock(exclusive, file = previous, pin = gate + '.previous.js
 // Порядок одинаков для очередей, владельца и команд изменения состояния.
 // Старые журналы открываются без права записи. Их inode сохраняются после освобождения.
 export function priorLocks(exclusive, admin = 0) {
-  const first = priorLock(exclusive, original, previous + '.previous.json', 1000, admin);
+  const paths = [original, third, previous, gate];
+  const held = [];
   try {
-    const second = priorLock(exclusive, previous, gate + '.previous.json', 1000, admin);
-    return [first, second];
+    for (let i = 0; i < paths.length - 1; i++)
+      held.push(priorLock(exclusive, paths[i], paths[i + 1] + '.previous.json', 1000, admin));
+    return held;
   } catch (error) {
-    fs.closeSync(first.fd);
+    for (const entry of held) fs.closeSync(entry.fd);
     throw error;
   }
 }

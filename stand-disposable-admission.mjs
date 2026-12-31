@@ -5,7 +5,7 @@ import { processIdentity } from '@tfc/minecraft-stand/process-identity';
 import { demand, gate, priorLocks, lock, verifyReceipt } from './stand-admission.mjs';
 import { seal } from './stand-frontier-guard.mjs';
 
-export const stateRoot = '/var/lib/frontier-disposable-04/.local/state/tfc/frontier';
+export const stateRoot = '/var/lib/frontier-disposable-05/.local/state/tfc/frontier';
 export function verifyAdmission(state, g, system) {
   const t = state.ticket;
   demand(
@@ -28,8 +28,8 @@ export function verifyAdmission(state, g, system) {
   demand(
     system.uid > 0 &&
       system.uid !== 1000 &&
-      system.user === 'frontier-disposable-04' &&
-      system.cgroup === '0::/system.slice/frontier-disposable-04.service',
+      system.user === 'frontier-disposable-05' &&
+      system.cgroup === '0::/system.slice/frontier-disposable-05.service',
   );
   demand(
     t.host.boot === system.process.boot &&

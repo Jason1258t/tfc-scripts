@@ -34,11 +34,11 @@ function fixture(t) {
     host = { boot, net: 'net:[99]' };
   const system = {
     uid: 987,
-    user: 'frontier-disposable-04',
+    user: 'frontier-disposable-05',
     net: 'net:[100]',
     process: processIdentity(),
     interfaces: { lo: [{ address: '127.0.0.1', internal: true }] },
-    cgroup: '0::/system.slice/frontier-disposable-04.service',
+    cgroup: '0::/system.slice/frontier-disposable-05.service',
   };
   const queues = idle(paths, true);
   const receipt = {
@@ -251,7 +251,7 @@ test('Явный режим JVM передаёт только stdin по фик�
     dir + '/ssh',
     `#!${process.execPath}
 const fs=require('node:fs');
-if(process.argv.at(-1)!=='exec /opt/frontier-1198-04/bin/node /opt/frontier-1198-04/node_modules/@tfc/scripts/stand-control-source.mjs disposable'||process.env.TFC_STAND_CONTROL_TOKEN||process.argv.join(' ').includes('b'.repeat(64)))process.exit(4);
+if(process.argv.at(-1)!=='exec /opt/frontier-1198-05/bin/node /opt/frontier-1198-05/node_modules/@tfc/scripts/stand-control-source.mjs disposable'||process.env.TFC_STAND_CONTROL_TOKEN||process.argv.join(' ').includes('b'.repeat(64)))process.exit(4);
 const {token,command}=JSON.parse(fs.readFileSync(0,'utf8'));
 if(token!=='b'.repeat(64))process.exit(5);
 console.log(JSON.stringify(command));`,

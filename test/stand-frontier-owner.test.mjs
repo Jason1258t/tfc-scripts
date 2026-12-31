@@ -312,7 +312,7 @@ test('Родитель с двумя потоковыми дублями JVM и 
   const supervisor = new URL('../stand-frontier-supervisor.mjs', import.meta.url).href;
   const sources = {
     'node:child_process': 'export const spawn=globalThis.fixture1249.spawn;',
-    'node:os': 'export const networkInterfaces=()=>({lo:[{internal:true}]});',
+    './stand-disposable-admission.mjs': 'export const admitDisposable=()=>()=>true;',
     'node:fs':
       "import fs from 'node:fs';export default {...fs,readlinkSync:p=>p,readFileSync:(p,...a)=>p==='/proc/locks'?'':fs.readFileSync(p,...a)};",
     './stand-frontier-guard.mjs':

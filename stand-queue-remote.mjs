@@ -63,6 +63,8 @@ const STATE_RU = {
 };
 
 const sourceCmd = (args) => {
+  if (args[0] === 'disposable')
+    return 'exec /opt/frontier-1198/bin/node /opt/frontier-1198/node_modules/@tfc/scripts/stand-control-source.mjs disposable';
   const source = args[0] === 'control' ? 'stand-control-source.mjs' : 'stand-recipes18-source.mjs';
   // Обновление поиска не переключает уже принятые источники управления и отчётов.
   const version = args[0] === 'control' ? '0.2.5' : '0.2.3';
@@ -86,7 +88,7 @@ function hostAsync(args, { timeoutSec = 120, input } = {}) {
         '-o',
         'ServerAliveInterval=30',
         HOST,
-        ['control', 'recipes18'].includes(args[0]) ? sourceCmd(args) : hostCmd(args),
+        ['control', 'recipes18', 'disposable'].includes(args[0]) ? sourceCmd(args) : hostCmd(args),
       ],
       {
         env,
@@ -288,14 +290,18 @@ export const updateRuntimeRemote = async ({ wait = true } = {}) => {
     timeoutSec: wait ? 600 : 180,
   });
 };
-export async function controlRemote(command) {
+export async function controlRemote(command, { disposable = false } = {}) {
   const { controlCommand, requireControlSdk } = await import('./stand-control-channel.mjs');
   await requireControlSdk();
   const token = process.env.TFC_STAND_CONTROL_TOKEN;
   if (!/^[a-f0-9]{64}$/.test(token) || (await bridgeConnection()))
     throw new Error('unsupported: нет приватного маршрута окна');
   controlCommand(command);
-  const result = await hostAsync(['control'], { input: JSON.stringify({ token, command }) });
+  if (disposable && ['input', 'frame'].includes(command.action))
+    throw new Error('Владелец JVM не принимает команды GUI');
+  const result = await hostAsync([disposable ? 'disposable' : 'control'], {
+    input: JSON.stringify({ token, command }),
+  });
   if (
     result.run !== command.run ||
     result.seq !== command.seq ||

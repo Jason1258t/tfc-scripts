@@ -32,7 +32,13 @@ import {
   viewText,
   waitJob,
 } from '../../stand-queue-remote.mjs';
-import { submitDeclaration, retryDeclaration, listDeclarations, declarationsText } from '../../stand-declaration.mjs';
+import {
+  declarationHistory,
+  submitDeclaration,
+  retryDeclaration,
+  listDeclarations,
+  declarationsText,
+} from '../../stand-declaration.mjs';
 import { NICK, str, num } from '../fmt.mjs';
 import { ADDONS_DIR } from '../resources.mjs';
 
@@ -554,6 +560,16 @@ async function addonStand(a) {
   ].join('\n');
 }
 
+const historyFields = {
+  sources: { type: 'array', items: { type: 'string' } },
+  key: str('Idempotency key only'),
+  ...Object.fromEntries(
+    ['id', 'dev', 'name', 'ref', 'nodeId', 'status', 'from', 'to', 'cursor'].map((k) => [k, { type: 'string' }]),
+  ),
+  sort: { type: 'string', enum: ['asc', 'desc'] },
+  limit: { type: 'integer', minimum: 1, maximum: 20 },
+};
+
 export const TOOLS = [
   {
     name: 'addon_devserver',
@@ -662,8 +678,7 @@ export const TOOLS = [
   },
   {
     name: 'stand_submit',
-    description:
-      'Freeze/queue job, then stand_wait once. Snapshot pinned/inherited; declaration graph, dedup key, frozen retry. Details: docs/mcp-tool-details.md#stand_submit.',
+    description: 'Freeze and queue, then stand_wait once. See docs/mcp-tool-details.md#stand_submit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -762,7 +777,7 @@ export const TOOLS = [
   {
     name: 'stand_wait',
     description:
-      'Long-poll job to completion, progress regex or timeout; remote metadata by default, downloads nothing. Same id can explicitly fetch evidence. No polling; shell timeout 1800.',
+      'Wait once for completion, regex or timeout. Metadata by default. Fetch evidence by same ID. Shell timeout 1800.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -800,16 +815,16 @@ export const TOOLS = [
   },
   {
     name: 'stand_log',
-    description: 'Bounded remote wrapper/client/latest.log read for active or finished job. Not for polling.',
+    description: 'Bounded job log. Do not poll.',
     inputSchema: {
       type: 'object',
       properties: {
         id: str('job id'),
-        step: str('Standalone declaration step id for per-step console/latest logs'),
+        step: str('Standalone step ID'),
         source: {
           type: 'string',
           enum: ['wrapper', 'client', 'latest'],
-          description: 'Log source (default wrapper); latest is Minecraft, client is client console',
+          description: 'Default wrapper. latest = Minecraft log',
         },
         grep: str('regex filter (case-insensitive)'),
         tail: num('last N lines (80, max 400)'),
@@ -832,16 +847,32 @@ export const TOOLS = [
     },
   },
   {
+    name: 'stand_history',
+    description: 'Exact metadata filters, UTC [from,to), default all sources. Check coverage. Never retry on absence.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: historyFields },
+    handler: async (args) => {
+      if (
+        Object.keys(args).some((k) => !Object.hasOwn(historyFields, k)) ||
+        ('limit' in args && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 20))
+      )
+        return JSON.stringify({
+          outcome: 'unknown',
+          coverage: 'partial',
+          reason: 'Проверьте параметры поиска. Лимит от 1 до 20.',
+        });
+      return JSON.stringify(await declarationHistory(args));
+    },
+  },
+  {
     name: 'stand_jobs',
-    description:
-      'Stand queue metadata on home-server (no result downloads): state, place, who, note. cancel=<id> — cancel a job.',
+    description: 'Queue metadata or cancel by ID. Full search: stand_history.',
     inputSchema: {
       type: 'object',
       properties: {
         cancel: str('job id to cancel (queued — dropped, running — stopped)'),
         standalone: {
           type: 'boolean',
-          description: 'Show standalone jobs and pool nodes, load, pauses and assignment when available. Metadata only',
+          description: 'Standalone jobs, nodes, load, pauses, assignments',
         },
       },
     },

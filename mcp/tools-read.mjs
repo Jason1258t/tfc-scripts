@@ -104,6 +104,7 @@ const READ_NAMES = new Set([
   'map_regions',
   // --- стенд (только чтение логов/очереди) ---
   'stand_log',
+  'stand_history',
   'stand_jobs',
   // --- стенд (построение команд и проверка статуса) ---
   'stand_command',

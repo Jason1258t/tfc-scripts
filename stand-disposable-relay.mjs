@@ -4,7 +4,7 @@ import net from 'node:net';
 import { controlCommand } from './stand-control-channel.mjs';
 import { demand } from './stand-admission.mjs';
 
-export async function relay(stream, socket = '/run/frontier-1198-03.sock') {
+export async function relay(stream, socket = '/run/frontier-1198-04.sock') {
   const stat = fs.lstatSync(socket);
   demand(
     stat.isSocket() && stat.uid === process.getuid() && !(stat.mode & 0o077) && fs.realpathSync(socket) === socket,

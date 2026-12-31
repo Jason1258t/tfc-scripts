@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import { requireControlSdk } from './stand-control-channel.mjs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { guiProfile, recoveryProfile } from './stand-frontier-control.mjs';
 
 function requireHost(ok) {
@@ -65,13 +66,15 @@ export async function visitResponse(current, child, action) {
       else reject(new Error('Не получено полное подтверждение JVM'));
     };
     const fail = () => done(false);
+    // sendSuccess часто приходит отдельным пакетом уже после исходной строки.
+    // Держим подписку до точного эха. CRASH_READY предшествует сну и эха не имеет.
+    let complete = false,
+      echoSeen = false;
     const read = (data) => {
       partial += data.toString('utf8');
       if (partial.length > 262144) return fail();
       const parts = partial.split(/\r?\n/);
       partial = parts.pop();
-      let complete = false,
-        echoSeen = false;
       for (const line of parts) {
         if (line.includes('ASSERTFAIL')) return fail();
         if (complete && echoOf(line, rows.at(-1)) && !echoSeen) {
@@ -87,7 +90,7 @@ export async function visitResponse(current, child, action) {
         rows.push(match[1]);
         complete = match[1].startsWith('FRONTIER VISIT18 ' + (action === 'interrupt' ? 'CRASH_READY' : action) + ' ');
       }
-      if (complete) done(true);
+      if (complete && (action === 'interrupt' || echoSeen)) done(true);
     };
     const timer = setTimeout(fail, action === 'interrupt' ? 7900 : 30000);
     stream.on('data', read);
@@ -101,12 +104,27 @@ export async function visitResponse(current, child, action) {
 export async function saveVisitLog(game, root, run, phase, expected) {
   requireHost(/^[a-f0-9-]{36}$/.test(run) && ['checkpoint', 'first', 'second', 'failed', 'stopped'].includes(phase));
   const { readBounded } = await import('@tfc/minecraft-stand/artifact-v1');
-  const bytes = await readBounded(game, 'logs/latest.log', 64 * 1024 * 1024);
-  const rows = bytes
-    .toString('utf8')
-    .split(/\r?\n/)
-    .filter((line) => /FRONTIER VISIT18|ASSERTFAIL/.test(line));
-  requireHost(rows.length <= 256 && rows.every((line) => Buffer.byteLength(line) <= 4096));
+  // Консоль и файл журнала могут записываться в разном порядке.
+  // Дожидаемся только публикации уже полученных строк диском, не повторяем команду JVM.
+  const deadline = performance.now() + 1000;
+  let rows;
+  for (;;) {
+    const bytes = await readBounded(game, 'logs/latest.log', 64 * 1024 * 1024);
+    rows = bytes
+      .toString('utf8')
+      .split(/\r?\n/)
+      .filter((line) => /FRONTIER VISIT18|ASSERTFAIL/.test(line));
+    requireHost(rows.length <= 256 && rows.every((line) => Buffer.byteLength(line) <= 4096));
+    if (
+      phase === 'failed' ||
+      phase === 'stopped' ||
+      rows.some((line) => line.includes('ASSERTFAIL')) ||
+      performance.now() >= deadline ||
+      (bytes.at(-1) === 10 && rows.filter((line) => primary.test(line)).length >= expected.length)
+    )
+      break;
+    await delay(25);
+  }
   function write(suffix, lines) {
     const fd = fs.openSync(path.join(root, run + '-' + phase + '-' + suffix + '.txt'), 'wx', 0o600);
     try {

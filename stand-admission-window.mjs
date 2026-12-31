@@ -5,7 +5,7 @@ import { hostname } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { workerRequest } from '@tfc/minecraft-stand/queue-client';
 import { processAlive, processIdentity } from '@tfc/minecraft-stand/process-identity';
-import { gate, priorLock, demand, checksum, legacy, pool, history, lock, verifyReceipt } from './stand-admission.mjs';
+import { gate, priorLocks, demand, checksum, legacy, pool, history, lock, verifyReceipt } from './stand-admission.mjs';
 
 const home = '/home/master';
 export const roots = [
@@ -181,11 +181,12 @@ export function releaseGate(guard, run, digest) {
 async function main([action, run, digest, ...extra]) {
   demand(process.platform === 'linux' && hostname() === 'home-server' && process.getuid() === 1000 && !extra.length);
   const write = action === 'close' || action === 'release';
-  priorLock(write);
+  priorLocks(write);
   const guard = lock(gate, write, write);
   if (action === 'release') {
     inactive('frontier-disposable', false);
     inactive('frontier-disposable-03', false);
+    inactive('frontier-disposable-04', false);
     noWorkers();
     idle(roots, true);
     return releaseGate(guard, run, digest);
@@ -197,6 +198,7 @@ async function main([action, run, digest, ...extra]) {
   demand(action === 'close');
   inactive('frontier-disposable', false);
   inactive('frontier-disposable-03', false);
+  inactive('frontier-disposable-04', false);
   noWorkers();
   const input = fs.fstatSync(0);
   demand(input.isFile() && input.size <= 16384 && input.uid === process.getuid() && !(input.mode & 0o077));

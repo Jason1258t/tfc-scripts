@@ -16,7 +16,7 @@ export function stage() {
     fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
     manifest[to] = checksum(bytes);
   }
-  for (const name of ['frontier-disposable-03.service', 'frontier-command-03.socket', 'frontier-command-03@.service'])
+  for (const name of ['frontier-disposable-04.service', 'frontier-command-04.socket', 'frontier-command-04@.service'])
     copy(name, 'etc/systemd/system/' + name);
   for (const unit of ['minecraft-stand', 'minecraft-stand-pool-home', 'minecraft-stand-pool-queue'])
     copy('admission.conf', 'home/master/.config/systemd/user/' + unit + '.service.d/90-admission.conf');

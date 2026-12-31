@@ -250,7 +250,7 @@ test('Родитель с двумя потоковыми дублями JVM и 
   const { EventEmitter } = await import('node:events');
   const { SNAPSHOT } = await import('../stand-frontier-guard.mjs');
   const root = temp(t);
-  const g = { ...grant(), kind: 'disposable', diskAccepted: true, permit: 'FR18-VISIT-8f55dc90-1198-04' };
+  const g = { ...grant(), kind: 'disposable', diskAccepted: true, permit: 'FR18-VISIT-8f55dc90-1198-05' };
   const base = path.join(root, g.run),
     game = base + '/game',
     files = {},
@@ -394,5 +394,33 @@ test('Родитель с двумя потоковыми дублями JVM и 
   } finally {
     hooks.deregister();
     delete globalThis.fixture1249;
+  }
+});
+
+test('Anvil после flush до close: сохранён весь чанк, выравнивание последнего сектора отложено', async (t) => {
+  const root = temp(t);
+  const six = Array.from({ length: 6 }, () => randomUUID());
+  for (const ids of [six, six.slice(1)]) {
+    makeWorld(root, ids);
+    const file = path.join(root, 'world/entities/r.6.6.mca');
+    const closed = fs.readFileSync(file);
+    const open = closed.subarray(0, 8196 + closed.readUInt32BE(8192));
+    assert(open.length < closed.length);
+    fs.writeFileSync(file, open);
+    const record = await inspectWorld(root, ids);
+    assert.deepEqual(record.entities, ids);
+    assert.equal(record.files[0].sha256, hash(open));
+    assert.deepEqual(fs.readFileSync(file), open);
+    const short = Buffer.from(open.subarray(0, -1));
+    const overlap = Buffer.from(open);
+    overlap.writeUInt32BE(513, 0);
+    const excess = Buffer.from(open);
+    excess.writeUInt32BE(514, 4 * (8 + 8 * 32));
+    const trailing = Buffer.from(open);
+    trailing.writeUInt32BE(trailing.readUInt32BE(8192) - 1, 8192);
+    for (const broken of [short, overlap, excess, trailing, open.subarray(0, 8194)]) {
+      fs.writeFileSync(file, broken);
+      await assert.rejects(inspectWorld(root, ids));
+    }
   }
 });

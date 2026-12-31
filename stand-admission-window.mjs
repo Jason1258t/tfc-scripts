@@ -187,6 +187,7 @@ async function main([action, run, digest, ...extra]) {
     inactive('frontier-disposable', false);
     inactive('frontier-disposable-03', false);
     inactive('frontier-disposable-04', false);
+    inactive('frontier-disposable-05', false);
     noWorkers();
     idle(roots, true);
     return releaseGate(guard, run, digest);
@@ -199,6 +200,7 @@ async function main([action, run, digest, ...extra]) {
   inactive('frontier-disposable', false);
   inactive('frontier-disposable-03', false);
   inactive('frontier-disposable-04', false);
+  inactive('frontier-disposable-05', false);
   noWorkers();
   const input = fs.fstatSync(0);
   demand(input.isFile() && input.size <= 16384 && input.uid === process.getuid() && !(input.mode & 0o077));

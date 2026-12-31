@@ -1,0 +1,10 @@
+[Unit]
+Description=Закрытая передача команды Frontier единственного оператора
+
+[Socket]
+ListenStream=/run/frontier-1198.sock
+SocketUser=master
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes

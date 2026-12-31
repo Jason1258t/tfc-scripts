@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
-import { networkInterfaces } from 'node:os';
+import { admitDisposable } from './stand-disposable-admission.mjs';
 import { processIdentity } from '@tfc/minecraft-stand/process-identity';
 import { superviseDisposable, checkServer } from './stand-frontier-supervisor.mjs';
 import { ready, inspectWorld, loadedTime, observeTime, flush, emptyServer } from './stand-frontier-observe.mjs';
@@ -29,14 +29,6 @@ const argsFile = 'libraries/net/neoforged/neoforge/21.1.251/unix_args.txt';
 const runKey = 'FR18-VISIT-8f55dc90-1198-02';
 const disposableFlag = '-Dfrontier.visit18.disposable=true';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-function isolated() {
-  return (
-    fs.readlinkSync('/proc/self/ns/net') !== fs.readlinkSync('/proc/1/ns/net') &&
-    Object.values(networkInterfaces())
-      .flat()
-      .every((address) => address.internal)
-  );
-}
 export function serverArgs(memory, first) {
   check(Number.isSafeInteger(memory) && memory >= 4096 && memory <= 32768 && typeof first === 'boolean');
   return [
@@ -115,7 +107,7 @@ function properties(game) {
   );
 }
 export async function startDisposable(root) {
-  check(process.platform === 'linux' && isolated());
+  check(process.platform === 'linux');
   const { grant: g, lease, active, token } = authority(root, 'disposable');
   checkLease(lease, g);
   check(g.diskAccepted === true && g.permit === runKey && uuid.test(g.run) && lease.client === 'disposable');
@@ -127,6 +119,7 @@ export async function startDisposable(root) {
   check(plan.run === g.run && plan.snapshot === SNAPSHOT && plan.exclusive === true && plan.legacyFenced === true);
   for (const [name, value] of Object.entries(pins)) check(plan.files['game/' + name] === value);
   check(plan.files['java/bin/java'] && plan.files['game/' + argsFile]);
+  const fenced = admitDisposable(root, g);
   const release = acquireSlot(root, g.run);
   const base = path.join(root, g.run),
     game = path.join(base, 'game'),
@@ -141,7 +134,7 @@ export async function startDisposable(root) {
     firstChild;
   try {
     const reserved = capacity(plan.memoryMiB + 1536);
-    const owned = () => active() && ownsSlot(root, g.run, process.pid) && isolated() && reserved();
+    const owned = () => active() && ownsSlot(root, g.run, process.pid) && fenced() && reserved();
     const demand = () => check(owned());
     const audit = (event, value) => seal(root, g.run + '-' + event + '.json', { at: Date.now(), ...value });
     const start = async (first) => {

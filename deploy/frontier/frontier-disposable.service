@@ -1,0 +1,36 @@
+[Unit]
+Description=Одноразовый владелец Frontier 1198.2
+ConditionPathExists=/var/lib/stand-admission/home.lock
+ConditionPathExists=/var/lib/frontier-disposable/.local/state/tfc/frontier/window.json
+
+[Service]
+Type=exec
+User=frontier-disposable
+Group=frontier-disposable
+SupplementaryGroups=stand-admission
+StateDirectory=frontier-disposable
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/frontier-disposable
+WorkingDirectory=/var/lib/frontier-disposable
+ExecStart=/opt/frontier-1198/bin/node /opt/frontier-1198/node_modules/@tfc/scripts/stand-frontier-owner.mjs disposable
+Restart=no
+UMask=0077
+MemoryAccounting=yes
+MemoryMax=10G
+MemorySwapMax=0
+TasksMax=512
+CPUQuota=200%
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadOnlyPaths=/var/lib/stand-admission

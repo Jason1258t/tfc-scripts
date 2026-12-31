@@ -1,18 +1,18 @@
 [Unit]
 Description=Одноразовый владелец Frontier 1198.2
-ConditionPathExists=/var/lib/stand-admission/home.lock
-ConditionPathExists=/var/lib/frontier-disposable/.local/state/tfc/frontier/window.json
+ConditionPathExists=/var/lib/stand-admission/home-03.lock
+ConditionPathExists=/var/lib/frontier-disposable-03/.local/state/tfc/frontier/window.json
 
 [Service]
 Type=exec
-User=frontier-disposable
-Group=frontier-disposable
+User=frontier-disposable-03
+Group=frontier-disposable-03
 SupplementaryGroups=stand-admission
-StateDirectory=frontier-disposable
+StateDirectory=frontier-disposable-03
 StateDirectoryMode=0700
-Environment=HOME=/var/lib/frontier-disposable
-WorkingDirectory=/var/lib/frontier-disposable
-ExecStart=/opt/frontier-1198/bin/node /opt/frontier-1198/node_modules/@tfc/scripts/stand-frontier-owner.mjs disposable
+Environment=HOME=/var/lib/frontier-disposable-03
+WorkingDirectory=/var/lib/frontier-disposable-03
+ExecStart=/opt/frontier-1198-03/bin/node /opt/frontier-1198-03/node_modules/@tfc/scripts/stand-frontier-owner.mjs disposable
 Restart=no
 UMask=0077
 MemoryAccounting=yes
@@ -26,6 +26,7 @@ PrivateDevices=yes
 PrivateNetwork=yes
 PrivateTmp=yes
 ProtectSystem=strict
+InaccessiblePaths=/var/lib/frontier-disposable
 ProtectHome=yes
 ProtectControlGroups=yes
 ProtectKernelTunables=yes

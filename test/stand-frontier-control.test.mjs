@@ -484,7 +484,7 @@ test('Две полные выборки latest, все 18 id и отказ пр
   await save('second', after);
   write([...after, 'ASSERTFAIL']);
   await assert.rejects(save('failed', after));
-  assert.match(fs.readFileSync(path.join(f.root, run + '-failed-latest.txt'), 'utf8'), /ASSERTFAIL/);
+  assert.match(fs.readFileSync(path.join(f.root, run + '-failed-raw.txt'), 'utf8'), /ASSERTFAIL/);
 });
 
 test('Профиль A требует паспорт и полный перечень ae80caf6', async (t) => {
@@ -526,4 +526,46 @@ test('До запуска отклоняются другие байты, ссы
   fs.writeFileSync(path.join(root, 'target'), 'abc');
   fs.symlinkSync(path.join(root, 'target'), file);
   await assert.rejects(verifyFiles(root, list));
+});
+
+test('Два источника одного ответа load, только VisitProbe18 доказывает событие', async (t) => {
+  const { visitResponse, saveVisitLog } = await import('../stand-frontier-host.mjs');
+  const { PassThrough } = await import('node:stream');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'visit-pair-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const prefix = '[31Dec2026 09:08:26.903] [Server thread/INFO] ';
+  const event = 'FRONTIER VISIT18 load fixtureTickets=1 tick=276';
+  const first = prefix + '[STDOUT/]: [frontier.devtest.VisitProbe18:lambda$register$2:45]: ' + event;
+  const echo = prefix + '[net.minecraft.server.MinecraftServer/]: ' + event;
+  const pair = first + '\n' + echo + '\n';
+  const read = (raw) => {
+    const current = { stdin: new PassThrough(), stdout: new PassThrough() };
+    const result = visitResponse(current, { current: () => true }, 'load');
+    current.stdout.end(raw);
+    return result;
+  };
+  assert.deepEqual(await read(pair), [event]);
+  assert.deepEqual(await read(pair.replace('net.minecraft.server.MinecraftServer/', 'minecraft/MinecraftServer')), [
+    event,
+  ]);
+  fs.mkdirSync(root + '/logs');
+  const save = (raw, run = randomUUID()) => {
+    fs.writeFileSync(root + '/logs/latest.log', raw);
+    return saveVisitLog(root, root, run, 'checkpoint', [event]);
+  };
+  const id = randomUUID();
+  await save(pair, id);
+  assert.equal(fs.readFileSync(root + '/' + id + '-checkpoint-latest.txt', 'utf8'), first + '\n');
+  assert.equal(fs.readFileSync(root + '/' + id + '-checkpoint-raw.txt', 'utf8'), pair);
+  for (const raw of [
+    echo + '\n',
+    pair + echo + '\n',
+    pair.replace(/276\n$/, '999\n'),
+    pair.replace('net.minecraft.server.MinecraftServer', 'other'),
+    first + '\n' + first + '\n',
+    pair + 'ASSERTFAIL\n',
+  ]) {
+    await assert.rejects(read(raw));
+    await assert.rejects(save(raw));
+  }
 });

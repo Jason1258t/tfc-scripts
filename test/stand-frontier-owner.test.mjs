@@ -11,7 +11,7 @@ import { acquireSlot, authority, claim, ownsSlot, checkLease, hash, seal } from 
 import { checkPeer } from '../stand-frontier-client-owner.mjs';
 import { GUI } from '../stand-frontier-passport.mjs';
 import { serverArgs, diskPins, verifyTree } from '../stand-frontier-disposable.mjs';
-import { observeTime, inspectWorld, ready, loadedTime, flush, emptyServer } from '../stand-frontier-observe.mjs';
+import { observeTime, inspectWorld, ready, waitLoaded, savedTime, emptyServer } from '../stand-frontier-observe.mjs';
 import { ownerMain } from '../stand-frontier-owner.mjs';
 
 function temp(t) {
@@ -130,7 +130,7 @@ test('Свойство только в первой JVM. Отказ без пр�
   if (process.env.TFC_TEST_DISK_PROOF)
     assert.equal(Object.keys(diskPins(fs.readFileSync(process.env.TFC_TEST_DISK_PROOF))).length, 5);
 });
-test('Загрузка чанка, тики, отсутствие игроков и сброс привязаны к ответам дочернего потока', async () => {
+test('Загрузка чанка, тики, отсутствие игроков и сброс привязаны к ответам дочернего потока', async (t) => {
   const child = { stdout: new PassThrough(), stdin: new PassThrough() };
   function emit(text) {
     child.stdout.write('[10:02:03] [Server thread/INFO] [minecraft/MinecraftServer]: ' + text + '\n');
@@ -144,12 +144,30 @@ test('Загрузка чанка, тики, отсутствие игроков
     lines.push(command);
     if (command === 'list') emit('There are 0 of a max of 20 players online: ');
     else if (command === 'save-all flush') emit('Saved the game');
-    else emit('The time is 500');
+    else if (command === 'execute if loaded 3202 200 3207') emit(lines.length === 2 ? 'Test failed' : 'Test passed');
+    else assert.fail(command);
   });
+  const dir = temp(t);
+  fs.mkdirSync(dir + '/world');
+  const saveTick = (tagValue) =>
+    fs.writeFileSync(
+      dir + '/world/level.dat',
+      gzipSync(nbt({ Data: compound({ Time: tagValue, DayTime: tag(T.Long, 12000n) }) })),
+    );
+  saveTick(tag(T.Long, 500n));
   await emptyServer(child);
-  assert.equal(await observeTime(() => loadedTime(child), 300), 500);
-  await flush(child);
-  assert.deepEqual(lines, ['list', 'execute if loaded 3202 200 3207 run time query gametime', 'save-all flush']);
+  assert.equal(await observeTime(() => savedTime(child, dir), 300), 500);
+  assert.deepEqual(lines, [
+    'list',
+    'execute if loaded 3202 200 3207',
+    'execute if loaded 3202 200 3207',
+    'save-all flush',
+  ]);
+  saveTick(tag(T.String, '500'));
+  await assert.rejects(savedTime(child, dir));
+  child.stdin.removeAllListeners();
+  child.stdin.on('data', () => emit('Incorrect argument for command'));
+  await assert.rejects(waitLoaded(child));
   await assert.rejects(observeTime(async () => 99, 100));
 });
 function tag(type, value) {
@@ -213,7 +231,7 @@ test('Родитель с двумя потоковыми дублями JVM и 
   const { EventEmitter } = await import('node:events');
   const { SNAPSHOT } = await import('../stand-frontier-guard.mjs');
   const root = temp(t);
-  const g = { ...grant(), kind: 'disposable', diskAccepted: true, permit: 'FR18-VISIT-8f55dc90-1198-02' };
+  const g = { ...grant(), kind: 'disposable', diskAccepted: true, permit: 'FR18-VISIT-8f55dc90-1198-03' };
   const base = path.join(root, g.run),
     game = base + '/game',
     files = {},
@@ -278,9 +296,13 @@ test('Родитель с двумя потоковыми дублями JVM и 
       child.stdin.on('data', (bytes) => {
         const text = bytes.toString().trim();
         if (text === 'list') line('There are 0 of a max of 20 players online: ');
-        else if (text === 'save-all flush') line('Saved the game');
-        else if (text === 'execute if loaded 3202 200 3207 run time query gametime')
-          line('The time is ' + (tick += 201));
+        else if (text === 'save-all flush') {
+          fs.writeFileSync(
+            game + '/world/level.dat',
+            gzipSync(nbt({ Data: compound({ Time: tag(T.Long, BigInt((tick += 201))) }) })),
+          );
+          line('Saved the game');
+        } else if (text === 'execute if loaded 3202 200 3207') line('Test passed');
         else assert.fail(text);
       });
       setImmediate(() => {

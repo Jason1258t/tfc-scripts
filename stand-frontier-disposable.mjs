@@ -8,7 +8,15 @@ import { createHash } from 'node:crypto';
 import { admitDisposable } from './stand-disposable-admission.mjs';
 import { processIdentity } from '@tfc/minecraft-stand/process-identity';
 import { superviseDisposable, checkServer } from './stand-frontier-supervisor.mjs';
-import { ready, inspectWorld, loadedTime, observeTime, flush, emptyServer } from './stand-frontier-observe.mjs';
+import {
+  ready,
+  inspectWorld,
+  savedTime,
+  waitLoaded,
+  observeTime,
+  flush,
+  emptyServer,
+} from './stand-frontier-observe.mjs';
 import {
   acquireSlot,
   authority,
@@ -26,7 +34,7 @@ import {
 } from './stand-frontier-guard.mjs';
 
 const argsFile = 'libraries/net/neoforged/neoforge/21.1.251/unix_args.txt';
-const runKey = 'FR18-VISIT-8f55dc90-1198-02';
+const runKey = 'FR18-VISIT-8f55dc90-1198-03';
 const disposableFlag = '-Dfrontier.visit18.disposable=true';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 export function serverArgs(memory, first) {
@@ -191,7 +199,7 @@ export async function startDisposable(root) {
       devtest = pins['mods/frontier-0.1.0-beta.1-devtest.jar'];
     const query = () => {
       demand();
-      return loadedTime(current);
+      return savedTime(current, game);
     };
     const slot = {
       owned,
@@ -222,7 +230,9 @@ export async function startDisposable(root) {
       restored: () => released(current, game),
       async waitForChunk(x, z) {
         check(x === 200 && z === 200);
-        await observeTime(query);
+        demand();
+        await waitLoaded(current);
+        demand();
         return true;
       },
       async checkpoint(rows) {

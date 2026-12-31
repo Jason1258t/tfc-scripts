@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
-export const gate = '/var/lib/stand-admission/home.lock';
+const previous = '/var/lib/stand-admission/home.lock';
+export const gate = '/var/lib/stand-admission/home-03.lock';
 export const checksum = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const legacy = '04051d5b408e4fad9c8c396af001bbc5d81172706f77b10e810c5f856ae2d0ca';
 export const history = 'e580481c2c24e8bea6729146ea9025331e970a8a2a339f28246ce76de54777ca';
@@ -118,4 +119,34 @@ export function verifyReceipt(receipt, boot, at) {
         (q) => q.active === 0 && Number.isSafeInteger(q.jobs) && q.jobs >= 0 && /^[a-f0-9]{64}$/.test(q.digest),
       ),
   );
+}
+
+// Предыдущий журнал не изменяем. Перед выдачей всегда захватываем его первым.
+// Эксклюзивное открытие выявляет даже оставшегося исполнителя с загрузчиком 0.4.0.
+export function priorLock(exclusive, file = previous, pin = gate + '.previous.json', uid = 1000, admin = 0) {
+  const prior = lock(file, exclusive, false, uid);
+  try {
+    const st = fs.lstatSync(pin);
+    demand(
+      st.isFile() &&
+        st.uid === admin &&
+        st.nlink === 1 &&
+        !(st.mode & 0o022) &&
+        st.size < 1024 &&
+        fs.realpathSync(pin) === pin,
+    );
+    const expected = JSON.parse(fs.readFileSync(pin, 'utf8'));
+    const actual = fs.fstatSync(prior.fd);
+    demand(
+      prior.before.state === 'released' &&
+        prior.before.digest === expected.sha256 &&
+        prior.before.ticket.run === expected.run &&
+        actual.dev === expected.dev &&
+        actual.ino === expected.inode,
+    );
+    return prior;
+  } catch (e) {
+    fs.closeSync(prior.fd);
+    throw e;
+  }
 }

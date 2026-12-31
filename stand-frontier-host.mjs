@@ -18,6 +18,37 @@ function directory(game) {
   return key(game) + '/' + key(world);
 }
 
+// Команда сообщает итог сначала через VisitProbe18, затем тем же текстом через sendSuccess.
+// Серверный ответ никогда не доказывает событие без исходной строки пробы.
+const primary =
+  /^\[[^\]]+\] \[Server thread\/INFO\] \[STDOUT\/\]: \[frontier\.devtest\.VisitProbe18:[^\]]+\]: (FRONTIER VISIT18 .+)$/;
+const server =
+  /^\[[^\]]+\] \[Server thread\/INFO\] \[(?:net\.minecraft\.server\.MinecraftServer\/|minecraft\/MinecraftServer)\]: (FRONTIER VISIT18 .+)$/;
+function echoOf(line, previous) {
+  return (
+    previous &&
+    /^FRONTIER VISIT18 (?:load|baseline|six|checkpoint|recovered) .+ tick=\d+$/.test(previous) &&
+    server.exec(line)?.[1] === previous
+  );
+}
+
+function primaryRows(rows) {
+  const result = [];
+  let previous;
+  for (const line of rows) {
+    requireHost(!line.includes('ASSERTFAIL'));
+    if (echoOf(line, previous)) {
+      previous = undefined;
+      continue;
+    }
+    const match = primary.exec(line);
+    requireHost(match);
+    previous = match[1];
+    result.push(line);
+  }
+  return result;
+}
+
 // Подписка существует до записи команды, в ответ принимается только stdout данной JVM.
 export async function visitResponse(current, child, action) {
   requireHost(['load', 'baseline', 'six', 'checkpoint', 'interrupt', 'recovered'].includes(action) && child.current());
@@ -39,13 +70,15 @@ export async function visitResponse(current, child, action) {
       if (partial.length > 262144) return fail();
       const parts = partial.split(/\r?\n/);
       partial = parts.pop();
-      let complete = false;
+      let complete = false,
+        echoSeen = false;
       for (const line of parts) {
         if (line.includes('ASSERTFAIL')) return fail();
-        const match =
-          /^\[[^\]]+\] \[Server thread\/INFO\] \[STDOUT\/\]: \[frontier\.devtest\.VisitProbe18:[^\]]+\]: (FRONTIER VISIT18 .+)$/.exec(
-            line,
-          );
+        if (complete && echoOf(line, rows.at(-1)) && !echoSeen) {
+          echoSeen = true;
+          continue;
+        }
+        const match = primary.exec(line);
         if (!match) {
           if (line.includes('FRONTIER VISIT18')) return fail();
           continue;
@@ -74,24 +107,21 @@ export async function saveVisitLog(game, root, run, phase, expected) {
     .split(/\r?\n/)
     .filter((line) => /FRONTIER VISIT18|ASSERTFAIL/.test(line));
   requireHost(rows.length <= 256 && rows.every((line) => Buffer.byteLength(line) <= 4096));
-  const file = path.join(root, run + '-' + phase + '-latest.txt');
-  const fd = fs.openSync(file, 'wx', 0o600);
-  try {
-    fs.writeFileSync(fd, rows.join('\n') + '\n');
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
+  function write(suffix, lines) {
+    const fd = fs.openSync(path.join(root, run + '-' + phase + '-' + suffix + '.txt'), 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, lines.join('\n') + '\n');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
   }
+  write('raw', rows);
+  const originals = primaryRows(rows);
   requireHost(
-    rows.length === expected.length &&
-      rows.every((line, i) => {
-        const matched =
-          /^\[[^\]]+\] \[Server thread\/INFO\] \[STDOUT\/\]: \[frontier\.devtest\.VisitProbe18:[^\]]+\]: (FRONTIER VISIT18 .+)$/.exec(
-            line,
-          );
-        return !line.includes('ASSERTFAIL') && matched && matched[1] === expected[i];
-      }),
+    originals.length === expected.length && originals.every((line, i) => primary.exec(line)[1] === expected[i]),
   );
+  write('latest', originals);
 }
 
 function bindServer(owner, ownedJvm, root, run) {

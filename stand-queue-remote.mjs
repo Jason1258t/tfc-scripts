@@ -64,7 +64,7 @@ const STATE_RU = {
 
 const sourceCmd = (args) => {
   if (args[0] === 'disposable')
-    return 'exec /opt/frontier-1198/bin/node /opt/frontier-1198/node_modules/@tfc/scripts/stand-control-source.mjs disposable';
+    return 'exec /opt/frontier-1198-03/bin/node /opt/frontier-1198-03/node_modules/@tfc/scripts/stand-control-source.mjs disposable';
   const source = args[0] === 'control' ? 'stand-control-source.mjs' : 'stand-recipes18-source.mjs';
   // Обновление поиска не переключает уже принятые источники управления и отчётов.
   const version = args[0] === 'control' ? '0.2.5' : '0.2.3';

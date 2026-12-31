@@ -75,7 +75,7 @@ export async function observeTime(query, start = null) {
       if (start === null || tick - start >= 200) return tick;
       previous = tick;
     }
-    await delay(250);
+    await delay(2000);
   }
   throw new Error('Не подтверждены загрузка чанка и ход игровых тиков');
 }
@@ -98,7 +98,11 @@ function answer(child, text, pattern, timeout) {
       const lines = partial.split('\n');
       partial = lines.pop();
       for (const line of lines) {
-        if (line.includes('ASSERTFAIL')) return fail();
+        if (
+          line.includes('ASSERTFAIL') ||
+          /Incorrect argument for command|Unknown or incomplete command|<--\[HERE\]/.test(line)
+        )
+          return fail();
         if (!/^\[[^\]]+\] \[Server thread\/INFO\]/.test(line)) continue;
         const match = pattern.exec(line.trimEnd());
         if (match) return end(match);
@@ -112,14 +116,27 @@ function answer(child, text, pattern, timeout) {
   });
 }
 export const ready = (child) => answer(child, null, /: Done \([0-9.]+s\)! For help, type "help"$/, 600000);
-export async function loadedTime(child) {
-  const m = await answer(
-    child,
-    'execute if loaded 3202 200 3207 run time query gametime',
-    /: (?:The time is (\d+)|Test failed)$/,
-    5000,
-  );
-  return m[1] === undefined ? null : Number(m[1]);
+// У отдельной проверки чанка есть явные ответы даже при отсутствии загрузки.
+export async function waitLoaded(child) {
+  const end = performance.now() + 35000;
+  while (performance.now() < end) {
+    const m = await answer(child, 'execute if loaded 3202 200 3207', /: Test (passed|failed)$/, 5000);
+    if (m[1] === 'passed') return;
+    await delay(250);
+  }
+  throw new Error('Чанк проверяемого мира не загружен');
+}
+
+// В сборке 6dff time query gametime отвергается. Читаем именно счётчик игровых тиков сохранённого мира.
+export async function savedTime(child, game) {
+  await waitLoaded(child);
+  await flush(child);
+  const bytes = await readBounded(game, 'world/level.dat', limit);
+  const tick = (await readNbt(gunzipSync(bytes, { maxOutputLength: limit }))).root.value
+    .get('Data')
+    ?.value.get('Time')?.value;
+  check(typeof tick === 'bigint' && tick >= 0n && tick <= BigInt(Number.MAX_SAFE_INTEGER));
+  return Number(tick);
 }
 export const flush = (child) => answer(child, 'save-all flush', /: Saved the game$/, 30000);
 

@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { processIdentity } from '@tfc/minecraft-stand/process-identity';
-import { lock, admit, legacy, pool, history } from '../stand-admission.mjs';
+import { lock, priorLock, admit, legacy, pool, history } from '../stand-admission.mjs';
 import { idle, closeGate, releaseGate, checkHealth } from '../stand-admission-window.mjs';
 import { verifyAdmission } from '../stand-disposable-admission.mjs';
 import { relay } from '../stand-disposable-relay.mjs';
@@ -34,11 +34,11 @@ function fixture(t) {
     host = { boot, net: 'net:[99]' };
   const system = {
     uid: 987,
-    user: 'frontier-disposable',
+    user: 'frontier-disposable-03',
     net: 'net:[100]',
     process: processIdentity(),
     interfaces: { lo: [{ address: '127.0.0.1', internal: true }] },
-    cgroup: '0::/system.slice/frontier-disposable.service',
+    cgroup: '0::/system.slice/frontier-disposable-03.service',
   };
   const queues = idle(paths, true);
   const receipt = {
@@ -251,7 +251,7 @@ test('Явный режим JVM передаёт только stdin по фик�
     dir + '/ssh',
     `#!${process.execPath}
 const fs=require('node:fs');
-if(process.argv.at(-1)!=='exec /opt/frontier-1198/bin/node /opt/frontier-1198/node_modules/@tfc/scripts/stand-control-source.mjs disposable'||process.env.TFC_STAND_CONTROL_TOKEN||process.argv.join(' ').includes('b'.repeat(64)))process.exit(4);
+if(process.argv.at(-1)!=='exec /opt/frontier-1198-03/bin/node /opt/frontier-1198-03/node_modules/@tfc/scripts/stand-control-source.mjs disposable'||process.env.TFC_STAND_CONTROL_TOKEN||process.argv.join(' ').includes('b'.repeat(64)))process.exit(4);
 const {token,command}=JSON.parse(fs.readFileSync(0,'utf8'));
 if(token!=='b'.repeat(64))process.exit(5);
 console.log(JSON.stringify(command));`,
@@ -265,4 +265,38 @@ console.log(JSON.stringify(command));`,
   const cmd = { action: 'status', run: g.run, lease: g.lease, generation: g.generation, seq: 1 };
   assert.deepEqual(JSON.parse((await run(cmd)).stdout), cmd);
   await assert.rejects(run({ ...cmd, action: 'frame' }));
+});
+
+test('Профиль 03 требует исходный освобождённый inode 02 и не обходит старого читателя', (t) => {
+  const { file, writer, g, queues, host } = fixture(t);
+  const pin = file + '.previous.json';
+  const open = (exclusive = true) => priorLock(exclusive, file, pin, uid, uid);
+  const save = (value) => fs.writeFileSync(pin, JSON.stringify(value), { mode: 0o600 });
+  const st = fs.statSync(file);
+  const meta = { run: g.run, dev: st.dev, inode: st.ino };
+  save(meta);
+  assert.throws(open);
+  const w = writer();
+  const closed = closeGate(w, g, queues, host);
+  fs.closeSync(w.fd);
+  save({ ...meta, sha256: closed.digest });
+  assert.throws(open);
+  const end = writer();
+  const released = releaseGate(end, g.run, closed.digest);
+  fs.closeSync(end.fd);
+  const expected = { ...meta, sha256: released.digest };
+  for (const wrong of [{ inode: 0 }, { dev: -1 }, { run: randomUUID() }, { sha256: 'f'.repeat(64) }]) {
+    save({ ...expected, ...wrong });
+    assert.throws(open);
+  }
+  save(expected);
+  const fd = admit(file, uid);
+  assert.throws(open);
+  fs.closeSync(open(false).fd);
+  fs.closeSync(fd);
+  const owner = open();
+  assert.throws(() => admit(file, uid));
+  fs.closeSync(owner.fd);
+  fs.rmSync(pin);
+  assert.throws(open);
 });

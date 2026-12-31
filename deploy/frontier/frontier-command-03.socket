@@ -2,7 +2,7 @@
 Description=Закрытая передача команды Frontier единственного оператора
 
 [Socket]
-ListenStream=/run/frontier-1198.sock
+ListenStream=/run/frontier-1198-03.sock
 SocketUser=master
 SocketMode=0600
 Accept=yes

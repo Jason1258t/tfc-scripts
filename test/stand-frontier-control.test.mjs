@@ -389,6 +389,10 @@ class Fixture {
         String line="[test] [Server thread/INFO] [STDOUT/]: [frontier.devtest.VisitProbe18:fixture:1]: FRONTIER VISIT18 "+row;
         Files.writeString(Path.of("logs/latest.log"),line+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND);
         System.out.println(line);
+        if (row.startsWith(action+" ")) {
+          Thread.sleep(25);
+          System.out.println("[test] [Server thread/INFO] [minecraft/MinecraftServer]: FRONTIER VISIT18 "+row);
+        }
       }
     }
     if (!"stop".equals(input.readLine())) throw new IOException();
@@ -545,6 +549,20 @@ test('Два источника одного ответа load, только Vis
     return result;
   };
   assert.deepEqual(await read(pair), [event]);
+  await assert.rejects(read(first + '\n'));
+  const child = { stdin: new PassThrough(), stdout: new PassThrough() };
+  const handle = { current: () => true };
+  const query = visitResponse(child, handle, 'baseline');
+  const baseline = (s) => s.replace('load fixtureTickets=1', 'baseline npc=0');
+  child.stdout.write(baseline(first) + '\n');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(child.stdout.listenerCount('data'), 1);
+  for (const c of baseline(echo) + '\n') child.stdout.write(c);
+  assert.deepEqual(await query, [baseline(event)]);
+  const interrupt = visitResponse(child, handle, 'interrupt');
+  const marker = first.replace('load fixtureTickets=1 tick=276', 'CRASH_READY fixture');
+  child.stdout.write(marker + '\n');
+  assert.deepEqual(await interrupt, ['FRONTIER VISIT18 CRASH_READY fixture']);
   assert.deepEqual(await read(pair.replace('net.minecraft.server.MinecraftServer/', 'minecraft/MinecraftServer')), [
     event,
   ]);
@@ -554,6 +572,10 @@ test('Два источника одного ответа load, только Vis
     return saveVisitLog(root, root, run, 'checkpoint', [event]);
   };
   const id = randomUUID();
+  fs.writeFileSync(root + '/logs/latest.log', 'начало\n');
+  const late = saveVisitLog(root, root, randomUUID(), 'first', [event]);
+  setTimeout(() => fs.appendFileSync(root + '/logs/latest.log', pair), 50);
+  await late;
   await save(pair, id);
   assert.equal(fs.readFileSync(root + '/' + id + '-checkpoint-latest.txt', 'utf8'), first + '\n');
   assert.equal(fs.readFileSync(root + '/' + id + '-checkpoint-raw.txt', 'utf8'), pair);

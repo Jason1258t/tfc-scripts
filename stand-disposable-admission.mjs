@@ -2,10 +2,10 @@
 import fs from 'node:fs';
 import { networkInterfaces, userInfo } from 'node:os';
 import { processIdentity } from '@tfc/minecraft-stand/process-identity';
-import { demand, gate, priorLock, lock, verifyReceipt } from './stand-admission.mjs';
+import { demand, gate, priorLocks, lock, verifyReceipt } from './stand-admission.mjs';
 import { seal } from './stand-frontier-guard.mjs';
 
-export const stateRoot = '/var/lib/frontier-disposable-03/.local/state/tfc/frontier';
+export const stateRoot = '/var/lib/frontier-disposable-04/.local/state/tfc/frontier';
 export function verifyAdmission(state, g, system) {
   const t = state.ticket;
   demand(
@@ -28,8 +28,8 @@ export function verifyAdmission(state, g, system) {
   demand(
     system.uid > 0 &&
       system.uid !== 1000 &&
-      system.user === 'frontier-disposable-03' &&
-      system.cgroup === '0::/system.slice/frontier-disposable-03.service',
+      system.user === 'frontier-disposable-04' &&
+      system.cgroup === '0::/system.slice/frontier-disposable-04.service',
   );
   demand(
     t.host.boot === system.process.boot &&
@@ -56,7 +56,7 @@ function observe() {
 }
 export function admitDisposable(root, g) {
   demand(root === stateRoot);
-  const prior = priorLock(true);
+  const prior = priorLocks(true);
   const guard = lock(gate, true);
   const first = observe();
   verifyAdmission(guard.before, g, first);
@@ -70,7 +70,7 @@ export function admitDisposable(root, g) {
     const state = guard.read(),
       system = observe();
     demand(
-      prior.read().digest === prior.before.digest &&
+      prior.every((guard) => guard.read().digest === guard.before.digest) &&
         state.digest === guard.before.digest &&
         first.net === system.net &&
         first.process.start === system.process.start,

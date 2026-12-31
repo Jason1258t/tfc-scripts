@@ -217,6 +217,25 @@ test('Диск NBT и Anvil: шесть исходных и пять остав�
     five = six.slice(1);
   makeWorld(root, six);
   assert.deepEqual((await inspectWorld(root, six)).entities, six);
+  const empty = root + '/world/entities/r.0.-1.mca';
+  fs.writeFileSync(empty, '');
+  const snapshot = await inspectWorld(root, six);
+  assert.equal(
+    snapshot.files.find((f) => f.name === 'r.0.-1.mca').sha256,
+    'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+  );
+  const other = root + '/other';
+  fs.linkSync(empty, other);
+  await assert.rejects(inspectWorld(root, six));
+  fs.unlinkSync(empty);
+  fs.symlinkSync(other, empty);
+  await assert.rejects(inspectWorld(root, six));
+  fs.unlinkSync(empty);
+  for (const size of [1, 4096, 8191]) {
+    fs.writeFileSync(empty, Buffer.alloc(size));
+    await assert.rejects(inspectWorld(root, six));
+  }
+  fs.unlinkSync(empty);
   makeWorld(root, five);
   assert.deepEqual((await inspectWorld(root, five)).intents, five);
   for (const bad of [six, [...five, five[0]], [randomUUID(), ...five.slice(1)]]) {
@@ -231,7 +250,7 @@ test('Родитель с двумя потоковыми дублями JVM и 
   const { EventEmitter } = await import('node:events');
   const { SNAPSHOT } = await import('../stand-frontier-guard.mjs');
   const root = temp(t);
-  const g = { ...grant(), kind: 'disposable', diskAccepted: true, permit: 'FR18-VISIT-8f55dc90-1198-03' };
+  const g = { ...grant(), kind: 'disposable', diskAccepted: true, permit: 'FR18-VISIT-8f55dc90-1198-04' };
   const base = path.join(root, g.run),
     game = base + '/game',
     files = {},

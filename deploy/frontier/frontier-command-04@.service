@@ -2,13 +2,13 @@
 Description=Одно сообщение действующему владельцу Frontier
 
 [Service]
-User=frontier-disposable-03
-Group=frontier-disposable-03
-Environment=HOME=/var/lib/frontier-disposable-03
+User=frontier-disposable-04
+Group=frontier-disposable-04
+Environment=HOME=/var/lib/frontier-disposable-04
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
-ExecStart=/opt/frontier-1198-03/bin/node /opt/frontier-1198-03/node_modules/@tfc/scripts/stand-control-source.mjs control
+ExecStart=/opt/frontier-1198-04/bin/node /opt/frontier-1198-04/node_modules/@tfc/scripts/stand-control-source.mjs control
 UMask=0077
 Restart=no
 RuntimeMaxSec=110
@@ -18,7 +18,7 @@ PrivateDevices=yes
 PrivateNetwork=yes
 PrivateTmp=yes
 ProtectSystem=strict
-InaccessiblePaths=/var/lib/frontier-disposable
+InaccessiblePaths=/var/lib/frontier-disposable /var/lib/frontier-disposable-03
 ProtectHome=yes
 ProtectControlGroups=yes
 ProtectKernelTunables=yes

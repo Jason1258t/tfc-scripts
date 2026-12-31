@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
-const previous = '/var/lib/stand-admission/home.lock';
-export const gate = '/var/lib/stand-admission/home-03.lock';
+const original = '/var/lib/stand-admission/home.lock';
+const previous = '/var/lib/stand-admission/home-03.lock';
+export const gate = '/var/lib/stand-admission/home-04.lock';
 export const checksum = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const legacy = '04051d5b408e4fad9c8c396af001bbc5d81172706f77b10e810c5f856ae2d0ca';
 export const history = 'e580481c2c24e8bea6729146ea9025331e970a8a2a339f28246ce76de54777ca';
@@ -122,7 +123,7 @@ export function verifyReceipt(receipt, boot, at) {
 }
 
 // Предыдущий журнал не изменяем. Перед выдачей всегда захватываем его первым.
-// Эксклюзивное открытие выявляет даже оставшегося исполнителя с загрузчиком 0.4.0.
+// Эксклюзивное открытие выявляет даже оставшегося исполнителя с загрузчиком 0.4.0 или 0.4.1.
 export function priorLock(exclusive, file = previous, pin = gate + '.previous.json', uid = 1000, admin = 0) {
   const prior = lock(file, exclusive, false, uid);
   try {
@@ -148,5 +149,18 @@ export function priorLock(exclusive, file = previous, pin = gate + '.previous.js
   } catch (e) {
     fs.closeSync(prior.fd);
     throw e;
+  }
+}
+
+// Порядок одинаков для очередей, владельца и команд изменения состояния.
+// Старые журналы открываются без права записи. Их inode сохраняются после освобождения.
+export function priorLocks(exclusive, admin = 0) {
+  const first = priorLock(exclusive, original, previous + '.previous.json', 1000, admin);
+  try {
+    const second = priorLock(exclusive, previous, gate + '.previous.json', 1000, admin);
+    return [first, second];
+  } catch (error) {
+    fs.closeSync(first.fd);
+    throw error;
   }
 }

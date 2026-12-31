@@ -1,5 +1,7 @@
 /** Наблюдения из stdout дочернего процесса и с диска нового мира. */
 import fs from 'node:fs/promises';
+import path from 'node:path';
+import { constants as flags } from 'node:fs';
 import { gunzipSync, inflateSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readNbt } from '@tfc/core/nbt';
@@ -16,6 +18,36 @@ function uuid(row, key) {
 }
 function same(ids, expected) {
   check(ids.length === expected.length && new Set(ids).size === ids.length && expected.every((id) => ids.includes(id)));
+}
+// У созданных Minecraft регионов без сохранённых сущностей может не быть даже заголовка.
+// Исключение ограничено файлами Anvil. К общему чтению артефактов оно не применяется.
+async function regionBytes(game, name) {
+  check(/^r\.-?\d+\.-?\d+\.mca$/.test(name));
+  const relative = 'world/entities/' + name;
+  const file = path.resolve(game, relative);
+  const before = await fs.lstat(file, { bigint: true });
+  check(before.isFile() && before.nlink === 1n && (await fs.realpath(file)) === file);
+  if (before.size !== 0n) return readBounded(game, relative, 64 * 1024 * 1024);
+  const sameEmpty = (st) =>
+    check(
+      st.isFile() &&
+        st.size === 0n &&
+        st.nlink === 1n &&
+        st.dev === before.dev &&
+        st.ino === before.ino &&
+        st.ctimeNs === before.ctimeNs,
+    );
+  const fd = await fs.open(file, flags.O_RDONLY | flags.O_NOFOLLOW | flags.O_NONBLOCK);
+  try {
+    sameEmpty(await fd.stat({ bigint: true }));
+    check((await fd.read(Buffer.alloc(1), 0, 1, 0)).bytesRead === 0);
+    sameEmpty(await fd.stat({ bigint: true }));
+    sameEmpty(await fs.lstat(file, { bigint: true }));
+    check((await fs.realpath(file)) === file);
+    return Buffer.alloc(0);
+  } finally {
+    await fd.close();
+  }
 }
 export async function inspectWorld(game, expected) {
   check([5, 6].includes(expected.length) && new Set(expected).size === expected.length);
@@ -40,12 +72,14 @@ export async function inspectWorld(game, expected) {
   check(new Set(traders.map((row) => row.get('Stall').value)).size === traders.length);
   const entities = [],
     files = [];
-  const regions = await fs.readdir(game + '/world/entities');
+  const directory = path.resolve(game, 'world/entities');
+  check((await fs.realpath(directory)) === directory);
+  const regions = await fs.readdir(directory);
   for (const name of regions) {
-    check(/^r\.-?\d+\.-?\d+\.mca$/.test(name));
-    const region = await readBounded(game, 'world/entities/' + name, 64 * 1024 * 1024);
-    check(region.length >= 8192 && region.length % 4096 === 0);
+    const region = await regionBytes(game, name);
     files.push({ name, sha256: hash(region) });
+    if (region.length === 0) continue;
+    check(region.length >= 8192 && region.length % 4096 === 0);
     for (let i = 0; i < 4096; i += 4) {
       const offset = region.readUIntBE(i, 3) * 4096,
         size = region[i + 3] * 4096;
@@ -60,6 +94,7 @@ export async function inspectWorld(game, expected) {
         if (value.get('id')?.value?.startsWith('easy_npc:')) entities.push(uuid(value, 'UUID'));
     }
   }
+  same(await fs.readdir(directory), regions);
   same(entities, expected);
   return { intents, entities, files, registry: hash(bytes) };
 }
